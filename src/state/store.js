@@ -31,10 +31,6 @@ import {
   upsertSingleMealPlanItem,
 } from '../services/supabaseDb.js';
 import { processRagChatMessage } from '../services/ragChatbotService.js';
-import {
-  resetChatStreamBuffer,
-  updateChatStreamDOM,
-} from '../components/ragChatbot.js';
 import { showToast } from '../components/toast.js';
 import {
   DEFAULT_HYDRATION_GOAL,
@@ -1290,8 +1286,6 @@ class NutriStore {
   }
 
   async clearChatHistory() {
-    resetChatStreamBuffer();
-    this.ui = { ...this.ui, chatTyping: false };
     const welcomeMsg = createWelcomeChatMessage();
     this.setState({ chatHistory: [welcomeMsg] });
     if (this.isSupabaseUser()) {
@@ -1307,22 +1301,13 @@ class NutriStore {
     const trimmed = String(text || '').trim();
     if (!trimmed || this.ui.chatTyping) return;
 
-    const nowLabel = new Date().toLocaleTimeString('en-US', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-    const userMsg = {
-      id: `chat-u-${Date.now()}`,
-      role: 'user',
-      text: trimmed,
-      timeLabel: nowLabel,
-    };
+    const nowLabel = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const userMsg = { id: `chat-u-${Date.now()}`, role: 'user', text: trimmed, timeLabel: nowLabel };
 
-    resetChatStreamBuffer();
-    this.ui = { ...this.ui, chatTyping: true };
     this.setState((prev) => ({
       chatHistory: [...prev.chatHistory, userMsg],
     }));
+    this.setUI({ chatTyping: true });
 
     if (this.isSupabaseUser()) {
       const userId = this.state.authUserId;
@@ -1337,40 +1322,17 @@ class NutriStore {
         });
     }
 
-    let streamedText = '';
-
     try {
-      const result = await processRagChatMessage(trimmed, this, {
-        onStatus: () => {
-          if (!streamedText) {
-            updateChatStreamDOM('');
-          }
-        },
-        onChunk: (fullTextSoFar) => {
-          if (typeof fullTextSoFar !== 'string') return;
-          streamedText = fullTextSoFar;
-          updateChatStreamDOM(streamedText);
-        },
-      });
-
-      const finalText =
-        (typeof result?.text === 'string' && result.text.trim()) ||
-        streamedText ||
-        'Done.';
-      const replyTime = new Date().toLocaleTimeString('en-US', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
+      const result = await processRagChatMessage(trimmed, this);
+      const replyTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
       const assistantMsg = {
         id: `chat-a-${Date.now()}`,
         role: 'assistant',
-        text: finalText,
+        text: result.text,
         timeLabel: replyTime,
-        meta: result?.meta || null,
+        meta: result.meta || null,
       };
 
-      resetChatStreamBuffer();
-      this.ui = { ...this.ui, chatTyping: false };
       this.setState((prev) => ({
         chatHistory: [...prev.chatHistory, assistantMsg],
       }));
@@ -1390,12 +1352,7 @@ class NutriStore {
           });
       }
     } catch {
-      resetChatStreamBuffer();
-      this.ui = { ...this.ui, chatTyping: false };
-      const replyTime = new Date().toLocaleTimeString('en-US', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
+      const replyTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
       this.setState((prev) => ({
         chatHistory: [
           ...prev.chatHistory,
@@ -1408,10 +1365,7 @@ class NutriStore {
         ],
       }));
     } finally {
-      resetChatStreamBuffer();
-      if (this.ui.chatTyping) {
-        this.setUI({ chatTyping: false });
-      }
+      this.setUI({ chatTyping: false });
     }
   }
 
