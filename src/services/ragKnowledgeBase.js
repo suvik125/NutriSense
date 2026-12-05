@@ -1,5 +1,5 @@
 // src/services/ragKnowledgeBase.js
-// Hybrid RAG Knowledge Base & BM25-style Retriever for NutriSense (English + Bangla/Banglish)
+// Hybrid RAG Knowledge Base & Pre-Indexed BM25 Retriever for NutriSense (English + Bangla/Banglish)
 
 import {
   ANALYZER_PRESETS,
@@ -21,7 +21,7 @@ const STOP_WORDS = new Set([
   'tumi', 'koro', 'korbo', 'ki', 'kemon', 'koto', 'ache', 'khabo', 'chai', 'dao', 'daw', 'er', 'ta',
 ]);
 
-// Bangla & Banglish -> English domain expansion map for accurate hybrid retrieval
+// Bangla & Banglish -> English domain expansion map for hybrid retrieval
 const SYNONYM_MAP = {
   jor: ['fever', 'jau', 'porridge', 'recovery'],
   'জ্বর': ['fever', 'jau', 'porridge', 'recovery'],
@@ -31,6 +31,7 @@ const SYNONYM_MAP = {
   'ঠান্ডা': ['cold', 'congestion', 'ginger'],
   pet: ['stomach', 'gut', 'khichuri', 'congee'],
   gastric: ['stomach', 'bland', 'congee', 'khichuri'],
+  acidity: ['stomach', 'bland', 'recovery'],
   'পেট': ['stomach', 'gut', 'congee'],
   gola: ['sore_throat', 'throat', 'honey', 'soothing'],
   'গলা': ['sore_throat', 'throat', 'honey'],
@@ -56,14 +57,24 @@ const SYNONYM_MAP = {
   'ভর্তা': ['alu_bhorta_platter', 'bhorta'],
   shak: ['shak_bhaji', 'spinach', 'iron', 'greens'],
   'শাক': ['shak_bhaji', 'spinach', 'iron'],
+  shobji: ['vegetable', 'vegetables', 'fiber', 'bhaji'],
+  'সবজি': ['vegetable', 'vegetables', 'fiber', 'bhaji'],
   biryani: ['kacchi_biryani', 'chicken_biryani', 'biryani'],
   kacchi: ['kacchi_biryani', 'mutton', 'biryani'],
   'কাচ্চি': ['kacchi_biryani', 'biryani'],
+  tehari: ['beef_tehari', 'tehari', 'rice'],
+  polao: ['morog_polao', 'polao', 'rice'],
   khichuri: ['bhuna_khichuri', 'khichuri'],
-  'খিচুড়ি': ['bhuna_khichuri', 'khichuri'],
-  ruti: ['roti_paratha', 'paratha', 'haluwa'],
+  'খিচুড়ি': ['bhuna_khichuri', 'khichuri'],
+  ruti: ['roti_paratha', 'roti', 'paratha'],
   porotha: ['roti_paratha', 'paratha'],
-  'রুটি': ['roti_paratha', 'paratha'],
+  'রুটি': ['roti_paratha', 'roti', 'paratha'],
+  chira: ['chira', 'flattened', 'rice', 'energy'],
+  muri: ['muri', 'puffed', 'rice', 'snack'],
+  doi: ['yogurt', 'curd', 'doi', 'probiotic'],
+  nasta: ['breakfast', 'snack'],
+  dupur: ['lunch'],
+  rat: ['dinner'],
   pani: ['hydration', 'water', 'glasses'],
   jol: ['hydration', 'water', 'glasses'],
   'পানি': ['hydration', 'water', 'glasses'],
@@ -76,7 +87,21 @@ const SYNONYM_MAP = {
   pressure: ['hypertension', 'sodium', 'salt'],
 };
 
-let staticDocsCache = null;
+const DAY_TOKEN_MAP = {
+  mon: 'Mon', monday: 'Mon',
+  tue: 'Tue', tuesday: 'Tue',
+  wed: 'Wed', wednesday: 'Wed',
+  thu: 'Thu', thursday: 'Thu',
+  fri: 'Fri', friday: 'Fri',
+  sat: 'Sat', saturday: 'Sat',
+  sun: 'Sun', sunday: 'Sun',
+};
+
+const MIN_SCORE_THRESHOLD = 0.45;
+const BM25_K1 = 1.4;
+const BM25_B = 0.7;
+
+let staticIndexCache = null;
 
 function tokenize(text) {
   const rawTokens = String(text || '')
@@ -86,251 +111,396 @@ function tokenize(text) {
     .split(/\s+/)
     .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
 
-  const expanded = [...rawTokens];
-  rawTokens.forEach((tok) => {
-    if (SYNONYM_MAP[tok]) {
-      expanded.push(...SYNONYM_MAP[tok]);
+  const expanded = [];
+  for (let i = 0; i < rawTokens.length; i += 1) {
+    const tok = rawTokens[i];
+    expanded.push(tok);
+
+    if (tok.includes('_')) {
+      tok.split('_').forEach((part) => {
+        if (part.length >= 2 && !STOP_WORDS.has(part)) expanded.push(part);
+      });
     }
-  });
+
+    const syns = SYNONYM_MAP[tok];
+    if (syns) {
+      for (let j = 0; j < syns.length; j += 1) {
+        const s = syns[j];
+        expanded.push(s);
+        if (s.includes('_')) {
+          s.split('_').forEach((part) => {
+            if (part.length >= 2 && !STOP_WORDS.has(part)) expanded.push(part);
+          });
+        }
+      }
+    }
+  }
   return expanded;
 }
 
-function buildStaticDocuments() {
-  if (staticDocsCache) return staticDocsCache;
-  const docs = [];
+function normalizeDedupeKey(name, category) {
+  if (!['Nutrition DB', 'Meal Catalog', 'Scanner Preset'].includes(category)) return null;
+  const cleaned = String(name || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, '')
+    .replace(/[^a-z0-9\u0980-\u09FF]+/g, ' ')
+    .trim();
+  return cleaned || null;
+}
+
+function indexDocument(doc) {
+  const tokens = tokenize(`${doc.title} ${doc.category} ${doc.content}`);
+  const tfMap = new Map();
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i];
+    tfMap.set(tok, (tfMap.get(tok) || 0) + 1);
+  }
+  return {
+    ...doc,
+    titleLower: String(doc.title || '').toLowerCase(),
+    dedupeKey: normalizeDedupeKey(doc.title, doc.category),
+    tfMap,
+    tokenLen: tokens.length,
+  };
+}
+
+function getStaticIndex() {
+  if (staticIndexCache) return staticIndexCache;
+  const rawDocs = [];
 
   // 1. Meal Catalog (Breakfast, Lunch, Snack, Dinner)
-  Object.entries(MEAL_CATALOG).forEach(([slot, items]) => {
-    items.forEach((m) => {
-      docs.push({
+  Object.entries(MEAL_CATALOG || {}).forEach(([slot, items]) => {
+    (items || []).forEach((m) => {
+      const tags = (m.tags || []).join(', ');
+      const allergens = (m.allergens || []).join(', ') || 'None';
+      rawDocs.push({
         id: `catalog:${m.id}`,
         category: 'Meal Catalog',
         title: `${m.name} (${slot})`,
         allergens: m.allergens || [],
-        content: `Meal Catalog [${slot}]: ${m.name}. Portion: ${m.portion}. Calories: ${m.calories} kcal, Protein: ${m.proteinG}g, Carbs: ${m.carbsG}g, Fat: ${m.fatG}g, Fiber: ${m.fiberG}g. Prep: ${m.prepMins} mins. Tags: ${(m.tags || []).join(', ')}. Allergens: ${(m.allergens || []).join(', ') || 'None'}.`,
+        content: `${m.name} [${slot}, ${m.portion}]: ${m.calories} kcal | P:${m.proteinG}g C:${m.carbsG}g F:${m.fatG}g Fib:${m.fiberG || 0}g | Prep:${m.prepMins}m${tags ? ` | Tags:${tags}` : ''} | Allergens:${allergens}`,
       });
     });
   });
 
   // 2. Illness Options & Recovery Meals
-  ILLNESS_OPTIONS.forEach((opt) => {
-    const rec = RECOVERY_MEALS[opt.id];
+  (ILLNESS_OPTIONS || []).forEach((opt) => {
+    const rec = RECOVERY_MEALS?.[opt.id];
     const mealsSummary = rec
       ? Object.entries(rec)
           .map(
             ([slot, m]) =>
-              `${slot}: ${m.name} (${m.calories} kcal, P ${m.proteinG}g, C ${m.carbsG}g, F ${m.fatG}g, allergens: ${(m.allergens || []).join(', ') || 'none'})`
+              `${slot}:${m.name} (${m.calories}kcal, P:${m.proteinG}g C:${m.carbsG}g F:${m.fatG}g${
+                m.allergens?.length ? `, allergens:${m.allergens.join('/')}` : ''
+              })`
           )
-          .join(' | ')
-      : 'Standard balanced meals.';
+          .join('; ')
+      : 'Standard balanced meals';
 
-    docs.push({
+    rawDocs.push({
       id: `illness:${opt.id}`,
       category: 'Recovery & Illness Guide',
       title: `Illness Mode: ${opt.label}`,
       allergens: [],
-      content: `Illness Recovery Protocol for ${opt.label} (${opt.id}): ${opt.guidance} Recommended Bangladeshi recovery meals: ${mealsSummary}`,
+      content: `${opt.label} (${opt.id}) guidance: ${opt.guidance} Meals: ${mealsSummary}`,
     });
   });
 
   // 3. YOLO 39+ Bangladeshi & Global Food Nutrition DB
-  Object.values(YOLO_NUTRITION_DB).forEach((food) => {
-    docs.push({
+  Object.values(YOLO_NUTRITION_DB || {}).forEach((food) => {
+    const ingredients = (food.ingredients || []).slice(0, 6).join(', ');
+    const allergens = (food.allergens || []).join(', ') || 'None';
+    rawDocs.push({
       id: `fooddb:${food.key}`,
       category: 'Nutrition DB',
       title: food.name,
       foodKey: food.key,
       allergens: food.allergens || [],
-      content: `Food Nutrition Database (${food.key}): ${food.name}. Typical meal: ${food.mealType}. Portion: ${food.portion}. Calories: ${food.calories} kcal, Protein: ${food.proteinG}g, Carbs: ${food.carbsG}g, Fat: ${food.fatG}g, Fiber: ${food.fiberG}g, Sodium: ${food.sodiumMg}mg, Iron: ${food.ironMg}mg. Ingredients: ${(food.ingredients || []).join(', ')}. Allergens: ${(food.allergens || []).join(', ') || 'None'}.`,
+      content: `${food.name} (${food.key}, ${food.mealType}, ${food.portion}): ${food.calories} kcal | P:${food.proteinG}g C:${food.carbsG}g F:${food.fatG}g Fib:${food.fiberG || 0}g Na:${food.sodiumMg || 0}mg Fe:${food.ironMg || 0}mg${ingredients ? ` | Key ingredients:${ingredients}` : ''} | Allergens:${allergens}`,
     });
   });
 
   // 4. Analyzer Presets
-  ANALYZER_PRESETS.forEach((p) => {
-    docs.push({
+  (ANALYZER_PRESETS || []).forEach((p) => {
+    const ingredients = (p.ingredients || []).slice(0, 5).join(', ');
+    rawDocs.push({
       id: `preset:${p.id}`,
       category: 'Scanner Preset',
       title: p.name,
       allergens: p.allergens || [],
-      content: `Photo Scanner Preset: ${p.name} (${p.mealType}). Portion: ${p.portion}. Calories: ${p.calories} kcal, Protein: ${p.proteinG}g, Carbs: ${p.carbsG}g, Fat: ${p.fatG}g, Fiber: ${p.fiberG}g, Sodium: ${p.sodiumMg}mg, Iron: ${p.ironMg}mg. Ingredients: ${(p.ingredients || []).join(', ')}.`,
+      content: `${p.name} (${p.mealType}, ${p.portion}): ${p.calories} kcal | P:${p.proteinG}g C:${p.carbsG}g F:${p.fatG}g Fib:${p.fiberG || 0}g Na:${p.sodiumMg || 0}mg Fe:${p.ironMg || 0}mg${ingredients ? ` | Ingredients:${ingredients}` : ''}`,
     });
   });
 
   // 5. Nutrition Notes
-  NUTRI_NOTES.forEach((n, idx) => {
-    docs.push({
+  (NUTRI_NOTES || []).forEach((n, idx) => {
+    rawDocs.push({
       id: `note:${idx + 1}`,
       category: 'Nutrition Science',
       title: n.topic,
       allergens: [],
-      content: `Nutrition Insight — ${n.topic}: ${n.note}`,
+      content: `${n.topic}: ${n.note}`,
     });
   });
 
-  // 6. System Capabilities Doc
-  docs.push({
+  // 6. System Capabilities Doc (compact)
+  rawDocs.push({
     id: 'system:capabilities',
     category: 'App Guide',
-    title: 'NutriSense System Controls & PDF Export',
+    title: 'NutriSense Features & Controls',
     allergens: [],
     content:
-      'NutriSense features: 1) Home Dashboard (calories, macros, hydration), 2) Calculator (Mifflin-St Jeor BMR/TDEE/BMI, conditions, allergies), 3) Meal Planner (7-day adaptive Bangladeshi plan, illness recovery modes: fever, cold, stomach, sore_throat, fatigue, swap/regenerate meals), 4) Photo Scanner (YOLOv8n ONNX food recognition & nutrition estimation), 5) My Foods (logged food history & 7/30-day charts). Chatbot can directly switch pages, toggle dark/light theme, activate illness mode, log water glasses, log meals from the database, swap or regenerate meal plans, and export PDF reports (meal_plan, food_logs, nutrition_profile, full_report).',
+      'Pages: Home (calories/macros/water), Calculator (BMR/TDEE/BMI, conditions, allergies), Planner (7-day BD meal plan, illness modes: fever/cold/stomach/sore_throat/fatigue, swap/regenerate), Scanner (YOLOv8n photo nutrition), My Foods (logs & charts). Copilot can switch views, toggle theme, set illness mode, log water/food, swap/regenerate plans, and export PDF (meal_plan, food_logs, nutrition_profile, full_report).',
   });
 
-  // Pre-tokenize static docs
-  staticDocsCache = docs.map((d) => ({
-    ...d,
-    tokens: tokenize(`${d.title} ${d.category} ${d.content}`),
-  }));
-  return staticDocsCache;
+  const docs = rawDocs.map(indexDocument);
+  const staticDf = new Map();
+  let staticTotalLen = 0;
+
+  for (let i = 0; i < docs.length; i += 1) {
+    const doc = docs[i];
+    staticTotalLen += doc.tokenLen;
+    doc.tfMap.forEach((_freq, tok) => {
+      staticDf.set(tok, (staticDf.get(tok) || 0) + 1);
+    });
+  }
+
+  staticIndexCache = { docs, staticDf, staticTotalLen };
+  return staticIndexCache;
 }
 
-function buildLiveUserDocuments(state) {
-  const docs = [];
+function detectMentionedDay(rawQueryLower, fallbackDay) {
+  const match = rawQueryLower.match(
+    /\b(mon|monday|tue|tuesday|wed|wednesday|thu|thursday|fri|friday|sat|saturday|sun|sunday)\b/i
+  );
+  if (match) return DAY_TOKEN_MAP[match[1].toLowerCase()] || fallbackDay || 'Mon';
+  return DAYS_OF_WEEK.includes(fallbackDay) ? fallbackDay : 'Mon';
+}
+
+function buildLiveUserDocuments(state, rawQueryLower) {
+  const rawDocs = [];
   const profile = state?.profile || {};
   const bio = profile.biometrics || {};
   const targets = state?.nutritionTargets || {};
   const today = getTodayISO();
-  const todaySummary = summarizeDailyLogs(state?.foodLogs || [], today);
+  const allLogs = Array.isArray(state?.foodLogs) ? state.foodLogs : [];
+  const todaySummary = summarizeDailyLogs(allLogs, today);
   const hydration = state?.hydration || { glasses: 0, goalGlasses: 8 };
 
-  const remainingCalories = Math.max(0, (targets.targetCalories || 2000) - todaySummary.calories);
-  const remainingProtein = Math.max(0, (targets.proteinG || 140) - todaySummary.proteinG);
+  const targetKcal = targets.targetCalories || 2000;
+  const targetProtein = targets.proteinG || 140;
+  const remainingCalories = Math.max(0, targetKcal - todaySummary.calories);
+  const remainingProtein = Math.max(0, targetProtein - todaySummary.proteinG);
 
-  const userSummaryDoc = {
-    id: 'live:user_profile',
+  const conditions = (profile.healthConditions || []).join(', ') || 'None';
+  const allergies = (profile.allergies || []).join(', ') || 'None';
+
+  // ID uses live:profile so ragChatbotService budget guard always preserves it
+  rawDocs.push({
+    id: 'live:profile',
     category: 'Live User Profile',
-    title: `${profile.name || 'User'} Profile & Targets`,
+    title: `${profile.name || 'User'} Profile & Today`,
     allergens: [],
-    content: `Current User: ${profile.name || 'Member'} | Goal: ${bio.goal || 'recomp'} | Age: ${bio.age}, Gender: ${bio.gender}, Height: ${bio.heightCm}cm, Weight: ${bio.weightKg}kg, Activity: ${bio.activityLevel}, Job: ${bio.jobType}. Health Conditions: ${(profile.healthConditions || []).join(', ') || 'None'}. Allergies: ${(profile.allergies || []).join(', ') || 'None'}. Active Illness Mode: ${profile.illnessMode || 'none'}. Daily Targets: ${targets.targetCalories} kcal (BMR ${targets.bmr}, TDEE ${targets.tdee}, BMI ${targets.bmi} ${targets.bmiCategory}), Protein ${targets.proteinG}g, Carbs ${targets.carbsG}g, Fat ${targets.fatG}g, Fiber ${targets.fiberG}g, Iron ${targets.ironMg}mg, Calcium ${targets.calciumMg}mg, Vitamin D ${targets.vitaminDMcg}mcg, Sodium max ${targets.sodiumMg}mg. Today (${today}) Consumed: ${todaySummary.calories} kcal, ${todaySummary.proteinG}g protein, ${todaySummary.carbsG}g carbs, ${todaySummary.fatG}g fat, ${todaySummary.fiberG}g fiber across ${todaySummary.count} logs. Remaining Today: ${remainingCalories} kcal and ${remainingProtein}g protein. Hydration Today: ${hydration.glasses}/${hydration.goalGlasses} glasses of water.`,
-  };
+    content: [
+      `User:${profile.name || 'Member'} | Goal:${bio.goal || 'recomp'} | ${bio.age || '-'}y ${bio.gender || '-'}, ${bio.heightCm || '-'}cm, ${bio.weightKg || '-'}kg, ${bio.activityLevel || '-'}`,
+      `Conditions:${conditions} | Allergies:${allergies} | IllnessMode:${profile.illnessMode || 'none'}`,
+      `Targets:${targetKcal}kcal (BMR:${targets.bmr || '-'}, TDEE:${targets.tdee || '-'}, BMI:${targets.bmi || '-'} ${targets.bmiCategory || ''}), P:${targetProtein}g C:${targets.carbsG || '-'}g F:${targets.fatG || '-'}g Fib:${targets.fiberG || '-'}g NaMax:${targets.sodiumMg || '-'}mg`,
+      `Today(${today}): ${todaySummary.calories}kcal, P:${todaySummary.proteinG}g C:${todaySummary.carbsG}g F:${todaySummary.fatG}g (${todaySummary.count} logs) | Left:${remainingCalories}kcal, P:${remainingProtein}g | Water:${hydration.glasses}/${hydration.goalGlasses}`,
+    ].join(' | '),
+  });
 
-  docs.push(userSummaryDoc);
-
-  // Recent Food Logs doc
-  const recentLogs = (state?.foodLogs || []).slice(0, 12);
-  if (recentLogs.length > 0) {
-    const logLines = recentLogs
+  // Recent Food Logs (prioritize today's logs, max 8 compact entries)
+  if (allLogs.length > 0) {
+    const todayLogs = allLogs.filter((l) => l.dateISO === today);
+    const otherLogs = allLogs.filter((l) => l.dateISO !== today);
+    const selectedLogs = [...todayLogs, ...otherLogs].slice(0, 8);
+    const logLines = selectedLogs
       .map(
         (l) =>
-          `${l.dateISO} ${l.timeLabel} [${l.mealType}] ${l.name} (${l.calories} kcal, P ${l.proteinG}g, C ${l.carbsG}g, F ${l.fatG}g)`
+          `${l.dateISO === today ? 'Today' : l.dateISO} ${l.mealType}: ${l.name} (${l.calories}kcal P:${l.proteinG}g C:${l.carbsG}g F:${l.fatG}g)`
       )
-      .join(' ; ');
-    docs.push({
+      .join('; ');
+
+    rawDocs.push({
       id: 'live:food_logs',
       category: 'Live Food Logs',
       title: 'Recent Logged Meals',
       allergens: [],
-      content: `User's Recent Food Logs: ${logLines}`,
+      content: `Recent Food Logs: ${logLines}`,
     });
   }
 
-  // Active Weekly Meal Plan doc (per selected day + full summary)
+  // Split Meal Plan: focused selected/mentioned day + compact 7-day summary
   const planDays = state?.mealPlan?.days || {};
-  const planLines = DAYS_OF_WEEK.map((day) => {
+  const focusDay = detectMentionedDay(rawQueryLower, state?.selectedPlannerDay);
+  const adaptedFor = state?.mealPlan?.adaptedForIllness || 'none';
+  const fd = planDays[focusDay];
+
+  if (fd) {
+    const fmtMeal = (m) =>
+      m ? `${m.name} (${m.calories || 0}kcal, P:${m.proteinG || 0}g C:${m.carbsG || 0}g F:${m.fatG || 0}g)` : '-';
+    rawDocs.push({
+      id: 'live:meal_plan_day',
+      category: 'Live Meal Plan',
+      title: `${focusDay} Meal Plan`,
+      allergens: [],
+      content: `${focusDay} Plan (Illness:${adaptedFor}): Breakfast=${fmtMeal(fd.breakfast)} | Lunch=${fmtMeal(fd.lunch)} | Snack=${fmtMeal(fd.snack)} | Dinner=${fmtMeal(fd.dinner)}`,
+    });
+  }
+
+  const weekLines = DAYS_OF_WEEK.map((day) => {
     const d = planDays[day] || {};
-    return `${day}: Breakfast=${d.breakfast?.name || '-'} (${d.breakfast?.calories || 0}kcal), Lunch=${d.lunch?.name || '-'} (${d.lunch?.calories || 0}kcal), Snack=${d.snack?.name || '-'} (${d.snack?.calories || 0}kcal), Dinner=${d.dinner?.name || '-'} (${d.dinner?.calories || 0}kcal)`;
+    return `${day}: B=${d.breakfast?.name || '-'}(${d.breakfast?.calories || 0}), L=${d.lunch?.name || '-'}(${d.lunch?.calories || 0}), S=${d.snack?.name || '-'}(${d.snack?.calories || 0}), D=${d.dinner?.name || '-'}(${d.dinner?.calories || 0})`;
   }).join(' | ');
 
-  docs.push({
-    id: 'live:meal_plan',
+  rawDocs.push({
+    id: 'live:meal_plan_week',
     category: 'Live Meal Plan',
-    title: `Active 7-Day Meal Plan (Selected: ${state?.selectedPlannerDay || 'Mon'})`,
+    title: 'Weekly 7-Day Meal Plan',
     allergens: [],
-    content: `User's Active Weekly Meal Plan (Adapted for: ${state?.mealPlan?.adaptedForIllness || 'none'}): ${planLines}`,
+    content: `Weekly Plan (Illness:${adaptedFor}): ${weekLines}`,
   });
 
-  return docs.map((d) => ({
-    ...d,
-    tokens: tokenize(`${d.title} ${d.category} ${d.content}`),
-  }));
+  return rawDocs.map(indexDocument);
 }
 
 /**
- * Retrieves top-K grounded knowledge chunks using BM25-inspired TF-IDF scoring + allergy tagging.
+ * Retrieves top-K grounded knowledge chunks using pre-indexed BM25 scoring + deduplication + allergy tagging
  */
-export function retrieveRagContext(query, state, topK = 6) {
-  const staticDocs = buildStaticDocuments();
-  const liveDocs = buildLiveUserDocuments(state);
-  const allDocs = [...liveDocs, ...staticDocs];
+export function retrieveRagContext(query, state, topK = 5) {
+  const { docs: staticDocs, staticDf, staticTotalLen } = getStaticIndex();
+  const rawQueryLower = String(query || '').toLowerCase().trim();
+  const liveDocs = buildLiveUserDocuments(state, rawQueryLower);
 
-  const queryTokens = tokenize(query);
+  const queryTokens = tokenize(rawQueryLower);
   const uniqueQueryTokens = Array.from(new Set(queryTokens));
-  const rawQueryLower = String(query || '').toLowerCase();
   const userAllergies = state?.profile?.allergies || [];
 
-  // Document frequency for IDF calculation
-  const N = allDocs.length;
-  const df = new Map();
-  allDocs.forEach((doc) => {
-    const seen = new Set(doc.tokens);
-    seen.forEach((tok) => df.set(tok, (df.get(tok) || 0) + 1));
-  });
+  // Compute live-doc DF delta only (fast: 3-4 docs)
+  const liveDf = new Map();
+  let liveTotalLen = 0;
+  for (let i = 0; i < liveDocs.length; i += 1) {
+    const doc = liveDocs[i];
+    liveTotalLen += doc.tokenLen;
+    doc.tfMap.forEach((_freq, tok) => {
+      liveDf.set(tok, (liveDf.get(tok) || 0) + 1);
+    });
+  }
 
-  const avgLen =
-    allDocs.reduce((sum, d) => sum + d.tokens.length, 0) / Math.max(1, allDocs.length);
-  const k1 = 1.4;
-  const b = 0.7;
+  const totalDocs = Math.max(1, staticDocs.length + liveDocs.length);
+  const avgLen = Math.max(1, (staticTotalLen + liveTotalLen) / totalDocs);
 
-  const scored = allDocs.map((doc) => {
-    const tfMap = new Map();
-    doc.tokens.forEach((tok) => tfMap.set(tok, (tfMap.get(tok) || 0) + 1));
+  // Precompute IDF for query tokens only
+  const queryIdf = new Map();
+  for (let i = 0; i < uniqueQueryTokens.length; i += 1) {
+    const qTok = uniqueQueryTokens[i];
+    const docFreq = (staticDf.get(qTok) || 0) + (liveDf.get(qTok) || 0);
+    if (docFreq > 0) {
+      queryIdf.set(qTok, Math.log((totalDocs - docFreq + 0.5) / (docFreq + 0.5) + 1));
+    }
+  }
 
+  const wantsPersonal =
+    /\b(my|today|remaining|left|plan|log|logged|eaten|target|calorie|protein|water|bmi|amar|ajker|koto|khaisi|kheyechi)\b/i.test(
+      rawQueryLower
+    );
+  const wantsWeekly = /\b(weekly|week|7[\s-]?day|full\s*plan|all\s*days|soptaho|পুরো\s*সপ্তাহ)\b/i.test(
+    rawQueryLower
+  );
+  const wantsIllness =
+    /\b(fever|cold|stomach|gastric|acidity|throat|fatigue|sick|ill|recovery|jor|sordi|pet|gola|klanto)\b|জ্বর|সর্দি|পেট|গলা/i.test(
+      rawQueryLower
+    );
+
+  const scoreDoc = (doc) => {
     let score = 0;
-    uniqueQueryTokens.forEach((qTok) => {
-      const tf = tfMap.get(qTok) || 0;
-      if (tf > 0) {
-        const docFreq = df.get(qTok) || 1;
-        const idf = Math.log((N - docFreq + 0.5) / (docFreq + 0.5) + 1);
-        const norm = tf * (k1 + 1) / (tf + k1 * (1 - b + (b * doc.tokens.length) / avgLen));
+
+    for (let i = 0; i < uniqueQueryTokens.length; i += 1) {
+      const qTok = uniqueQueryTokens[i];
+      const tf = doc.tfMap.get(qTok);
+      if (tf) {
+        const idf = queryIdf.get(qTok) || 0;
+        const norm =
+          (tf * (BM25_K1 + 1)) /
+          (tf + BM25_K1 * (1 - BM25_B + (BM25_B * doc.tokenLen) / avgLen));
         score += idf * norm;
       }
-    });
-
-    // Exact title or key substring bonus
-    const titleLower = doc.title.toLowerCase();
-    if (rawQueryLower.length >= 3 && titleLower.includes(rawQueryLower)) {
-      score += 4.0;
-    } else {
-      uniqueQueryTokens.forEach((qTok) => {
-        if (qTok.length >= 3 && titleLower.includes(qTok)) {
-          score += 1.2;
-        }
-      });
     }
 
-    // Boost live user docs when query uses personal pronouns or tracking terms
-    if (
-      doc.id.startsWith('live:') &&
-      /\b(my|today|remaining|left|plan|log|target|calorie|protein|water|bmi|amar|ajker|koto)\b/i.test(
-        rawQueryLower
-      )
-    ) {
-      score += 1.8;
+    // Exact title / dish name bonus
+    if (rawQueryLower.length >= 3 && doc.titleLower.includes(rawQueryLower)) {
+      score += 4.0;
+    } else {
+      for (let i = 0; i < uniqueQueryTokens.length; i += 1) {
+        const qTok = uniqueQueryTokens[i];
+        if (qTok.length >= 3 && doc.titleLower.includes(qTok)) {
+          score += 1.2;
+        }
+      }
+    }
+
+    // Intent-aware boosts
+    if (wantsPersonal && doc.id.startsWith('live:')) {
+      score += doc.id === 'live:meal_plan_week' && !wantsWeekly ? 0.5 : 1.6;
+    }
+    if (wantsWeekly && doc.id === 'live:meal_plan_week') {
+      score += 3.0;
+    }
+    if (wantsIllness && doc.id.startsWith('illness:')) {
+      score += 1.5;
+    }
+
+    // Slight preference for rich Nutrition DB over Scanner Preset on ties
+    if (doc.category === 'Nutrition DB' && score > 0) {
+      score += 0.15;
     }
 
     const conflicts = findAllergyConflicts(doc.allergens || [], userAllergies);
 
     return {
-      ...doc,
+      id: doc.id,
+      category: doc.category,
+      title: doc.title,
+      foodKey: doc.foodKey,
+      allergens: doc.allergens,
+      content: doc.content,
+      dedupeKey: doc.dedupeKey,
       score: Math.round(score * 100) / 100,
       allergyConflicts: conflicts,
     };
-  });
+  };
 
-  // Always include live user profile snapshot + top-K highest scoring unique docs
-  const userProfileChunk = scored.find((d) => d.id === 'live:user_profile');
-  const rankedOthers = scored
-    .filter((d) => d.id !== 'live:user_profile' && d.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, topK);
+  const allDocs = [...liveDocs, ...staticDocs];
+  const scored = allDocs.map(scoreDoc);
 
-  // If query was very generic (e.g., "hi"), include live meal plan & capabilities
+  const userProfileChunk = scored.find((d) => d.id === 'live:profile') || null;
+
+  // Sort & deduplicate near-identical food entries across DB/Catalog/Preset
+  const candidates = scored
+    .filter((d) => d.id !== 'live:profile' && d.score >= MIN_SCORE_THRESHOLD)
+    .sort((a, b) => b.score - a.score);
+
+  const rankedOthers = [];
+  const seenDishKeys = new Set();
+  for (let i = 0; i < candidates.length && rankedOthers.length < topK; i += 1) {
+    const item = candidates[i];
+    if (item.dedupeKey) {
+      if (seenDishKeys.has(item.dedupeKey)) continue;
+      seenDishKeys.add(item.dedupeKey);
+    }
+    rankedOthers.push(item);
+  }
+
+  // Minimal fallback only when no chunk met relevance threshold
   if (rankedOthers.length === 0) {
-    const fallbackIds = new Set(['live:meal_plan', 'live:food_logs', 'system:capabilities']);
-    scored
-      .filter((d) => fallbackIds.has(d.id))
-      .forEach((d) => rankedOthers.push({ ...d, score: 0.5 }));
+    const wantsAppHelp = /\b(help|feature|features|can\s*you\s*do|what\s*can|guide|app)\b/i.test(
+      rawQueryLower
+    );
+    const fallbackId = wantsAppHelp ? 'system:capabilities' : 'live:meal_plan_day';
+    const fallbackDoc = scored.find((d) => d.id === fallbackId);
+    if (fallbackDoc) {
+      rankedOthers.push({ ...fallbackDoc, score: 0.5 });
+    }
   }
 
   const retrievedChunks = userProfileChunk ? [userProfileChunk, ...rankedOthers] : rankedOthers;
@@ -339,7 +509,7 @@ export function retrieveRagContext(query, state, topK = 6) {
     .map((chunk, idx) => {
       const warning =
         chunk.allergyConflicts.length > 0
-          ? ` [ALLERGY WARNING FOR USER: contains ${chunk.allergyConflicts.join(', ')}]`
+          ? ` [ALLERGY WARNING: contains ${chunk.allergyConflicts.join(', ')}]`
           : '';
       return `[S${idx + 1} | ${chunk.category} | ${chunk.title}]${warning}\n${chunk.content}`;
     })
