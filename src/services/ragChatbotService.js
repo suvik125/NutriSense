@@ -1,5 +1,5 @@
 // src/services/ragChatbotService.js
-// Agentic RAG Copilot: Grounded Q&A + Live System Control + PDF Export
+// Agentic RAG Copilot: Grounded Q&A + Live System Control + PDF Export (Token & Latency Optimized)
 
 import { DAYS_OF_WEEK, ILLNESS_OPTIONS, MEAL_CATALOG } from '../data/catalog.js';
 import { YOLO_NUTRITION_DB } from '../data/yoloFoodCatalog.js';
@@ -22,6 +22,20 @@ const VALID_ILLNESSES = new Set(['none', 'fever', 'cold', 'stomach', 'sore_throa
 const VALID_SLOTS = new Set(['breakfast', 'lunch', 'snack', 'dinner']);
 const VALID_REPORTS = new Set(['meal_plan', 'food_logs', 'nutrition_profile', 'full_report']);
 
+const API_TIMEOUT_MS = 20000;
+
+const COMPACT_ACTION_SCHEMA = `ACTIONS (include ONLY if requested):
+navigate(view:home|calculator|planner|scanner|myfoods)
+set_theme(theme:dark|light|toggle)
+set_illness_mode(illnessMode:none|fever|cold|stomach|sore_throat|fatigue)
+regenerate_meal_plan()
+regenerate_day_plan(day:Mon..Sun)
+swap_meal(day:Mon..Sun,slot:breakfast|lunch|snack|dinner)
+log_water(glasses:1..8,reset?:bool)
+log_food(foodName:string,mealType:Breakfast|Lunch|Snack|Dinner)
+open_notifications() | mark_notifications_read()
+export_pdf(reportType:meal_plan|food_logs|nutrition_profile|full_report)`;
+
 function cleanEnv(val) {
   return String(val || '')
     .trim()
@@ -41,6 +55,15 @@ function normalizeDay(input, fallbackDay = 'Mon') {
     sun: 'Sun', sunday: 'Sun',
   };
   return map[raw] || (DAYS_OF_WEEK.includes(fallbackDay) ? fallbackDay : 'Mon');
+}
+
+function detectLanguageStyle(text) {
+  const s = String(text || '');
+  if (/[\u0980-\u09FF]/.test(s)) return 'bn';
+  if (/\b(ami|amar|tumi|koto|khabo|khaisi|kheyechi|ajker|pani|jor|sordi|bhalo|kemon|ekta|ar|na|hobe)\b/i.test(s)) {
+    return 'banglish';
+  }
+  return 'en';
 }
 
 function findFoodInDatabases(foodQuery) {
@@ -83,8 +106,9 @@ function findFoodInDatabases(foodQuery) {
 function detectDeterministicActions(userMessage, state) {
   const q = String(userMessage || '').toLowerCase();
   const actions = [];
+  const isHypotheticalQuestion = /\b(should i|can i|could i|would it|is it safe|is it ok|what if)\b/i.test(q);
 
-  if (/\b(pdf|download|export|print|report)\b/i.test(q)) {
+  if (/\b(pdf|download|export|print)\b/i.test(q)) {
     let reportType = 'full_report';
     if (/\b(meal\s*plan|weekly|diet\s*plan|routine)\b/i.test(q)) {
       reportType = 'meal_plan';
@@ -93,9 +117,7 @@ function detectDeterministicActions(userMessage, state) {
     } else if (/\b(profile|target|bmi|macro|biometric)\b/i.test(q)) {
       reportType = 'nutrition_profile';
     }
-    if (/\b(pdf|export|download|print)\b/i.test(q)) {
-      actions.push({ type: 'export_pdf', reportType });
-    }
+    actions.push({ type: 'export_pdf', reportType });
   }
 
   if (/\b(dark\s*mode|dark\s*theme)\b/i.test(q)) {
@@ -108,10 +130,10 @@ function detectDeterministicActions(userMessage, state) {
 
   const wantsIllnessChange =
     /\b(mode|activate|set|switch|turn\s*on|have|feeling|sick|ill|recover|recovering|amar|ache|hoyeche)\b/i.test(q);
-  if (wantsIllnessChange) {
-    if (/\b(fever|jor|জ্বর)\b/i.test(q)) {
+  if (wantsIllnessChange && !isHypotheticalQuestion) {
+    if (/\b(fever|jor)\b|জ্বর/i.test(q)) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'fever' });
-    } else if (/\b(cold|congestion|sordi|thanda|সর্দি|ঠান্ডা)\b/i.test(q)) {
+    } else if (/\b(cold|congestion|sordi|thanda)\b|সর্দি|ঠান্ডা/i.test(q)) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'cold' });
     } else if (/\b(stomach|upset|gastric|acidity|diarrhea|pet\s*kharap)\b/i.test(q)) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'stomach' });
@@ -124,8 +146,10 @@ function detectDeterministicActions(userMessage, state) {
     }
   }
 
-  const waterMatch = q.match(/(?:log|add|drank|drink|khaisi|kheyechi)\s+(\d+)?\s*(?:glass|glasses|cup|cups)?\s*(?:of\s+)?(?:water|pani|jol)/i);
-  if (waterMatch) {
+  const waterMatch = q.match(
+    /(?:log|add|drank|drink|khaisi|kheyechi)\s+(\d+)?\s*(?:glass|glasses|cup|cups)?\s*(?:of\s+)?(?:water|pani|jol)/i
+  );
+  if (waterMatch && !isHypotheticalQuestion) {
     const qty = Math.max(1, Math.min(8, Number(waterMatch[1]) || 1));
     actions.push({ type: 'log_water', glasses: qty });
   } else if (/\b(reset\s*water|clear\s*water)\b/i.test(q)) {
@@ -143,17 +167,26 @@ function detectDeterministicActions(userMessage, state) {
   } else if (/\b(swap|change|replace)\b.*\b(breakfast|lunch|snack|dinner)\b/i.test(q)) {
     const slotMatch = q.match(/\b(breakfast|lunch|snack|dinner)\b/i);
     const dayMatch = q.match(/\b(mon|monday|tue|tuesday|wed|wednesday|thu|thursday|fri|friday|sat|saturday|sun|sunday)\b/i);
-    actions.push({
-      type: 'swap_meal',
-      day: dayMatch ? normalizeDay(dayMatch[1], state?.selectedPlannerDay) : state?.selectedPlannerDay || 'Mon',
-      slot: slotMatch[1].toLowerCase(),
-    });
+    if (slotMatch) {
+      actions.push({
+        type: 'swap_meal',
+        day: dayMatch ? normalizeDay(dayMatch[1], state?.selectedPlannerDay) : state?.selectedPlannerDay || 'Mon',
+        slot: slotMatch[1].toLowerCase(),
+      });
+    }
   }
 
-  if (/\b(log|add|record|track)\b/i.test(q) && !/\b(water|pani|jol|pdf|food\s*log)\b/i.test(q)) {
+  if (
+    /\b(log|add|record|track)\b/i.test(q) &&
+    !/\b(water|pani|jol|pdf|food\s*log)\b/i.test(q) &&
+    !isHypotheticalQuestion
+  ) {
     const mealTypeMatch = q.match(/\b(breakfast|lunch|snack|dinner)\b/i);
     const cleanedFoodPhrase = q
-      .replace(/\b(please|can you|log|add|record|track|me|my|for|as|to|1|2|plate|bowl|cup|piece|pieces|serving|of|breakfast|lunch|snack|dinner|food)\b/gi, ' ')
+      .replace(
+        /\b(please|can you|log|add|record|track|me|my|for|as|to|1|2|plate|bowl|cup|piece|pieces|serving|of|breakfast|lunch|snack|dinner|food)\b/gi,
+        ' '
+      )
       .replace(/\s+/g, ' ')
       .trim();
     const matchedFood = findFoodInDatabases(cleanedFoodPhrase);
@@ -188,6 +221,36 @@ function detectDeterministicActions(userMessage, state) {
   return actions;
 }
 
+function getActionSignature(act) {
+  if (!act || !act.type) return '';
+  switch (act.type) {
+    case 'navigate':
+      return `navigate:${String(act.view || '').toLowerCase()}`;
+    case 'set_theme':
+      return `set_theme:${String(act.theme || 'toggle').toLowerCase()}`;
+    case 'set_illness_mode':
+      return `set_illness_mode:${String(act.illnessMode || 'none').toLowerCase()}`;
+    case 'regenerate_meal_plan':
+    case 'open_notifications':
+    case 'mark_notifications_read':
+      return act.type;
+    case 'regenerate_day_plan':
+      return `regenerate_day_plan:${normalizeDay(act.day)}`;
+    case 'swap_meal':
+      return `swap_meal:${normalizeDay(act.day)}:${String(act.slot || '').toLowerCase()}`;
+    case 'log_water':
+      return act.reset
+        ? 'log_water:reset'
+        : `log_water:${Math.max(1, Math.min(8, Number(act.glasses) || 1))}`;
+    case 'log_food':
+      return `log_food:${String(act.foodKey || act.foodName || '').toLowerCase().trim()}:${String(act.mealType || '').toLowerCase()}`;
+    case 'export_pdf':
+      return `export_pdf:${String(act.reportType || 'full_report').toLowerCase()}`;
+    default:
+      return JSON.stringify(act);
+  }
+}
+
 async function executeSystemActions(rawActions = [], storeInstance) {
   const executed = [];
   let pdfAction = null;
@@ -195,8 +258,8 @@ async function executeSystemActions(rawActions = [], storeInstance) {
 
   for (const act of rawActions) {
     if (!act || !act.type) continue;
-    const sig = JSON.stringify(act);
-    if (seen.has(sig)) continue;
+    const sig = getActionSignature(act);
+    if (!sig || seen.has(sig)) continue;
     seen.add(sig);
 
     const state = storeInstance.getState();
@@ -213,7 +276,11 @@ async function executeSystemActions(rawActions = [], storeInstance) {
 
       case 'set_theme': {
         const desired = String(act.theme || 'toggle').toLowerCase();
-        if (desired === 'toggle' || (desired === 'dark' && state.theme !== 'dark') || (desired === 'light' && state.theme !== 'light')) {
+        if (
+          desired === 'toggle' ||
+          (desired === 'dark' && state.theme !== 'dark') ||
+          (desired === 'light' && state.theme !== 'light')
+        ) {
           storeInstance.toggleTheme();
           const nextTheme = storeInstance.getState().theme;
           executed.push(`Switched theme to ${nextTheme} mode`);
@@ -278,7 +345,8 @@ async function executeSystemActions(rawActions = [], storeInstance) {
       case 'log_food': {
         const dbMatch = findFoodInDatabases(act.foodKey || act.foodName);
         if (dbMatch) {
-          const conflicts = findAllergyConflicts(dbMatch.allergens || [], state.profile.allergies || []);
+          const allergies = state?.profile?.allergies || [];
+          const conflicts = findAllergyConflicts(dbMatch.allergens || [], allergies);
           const logged = await storeInstance.addFoodLog({
             name: dbMatch.name,
             mealType: act.mealType || dbMatch.mealType || 'Lunch',
@@ -335,55 +403,277 @@ async function executeSystemActions(rawActions = [], storeInstance) {
   return { executed, pdfAction };
 }
 
-async function callGeminiRagEngine(userMessage, ragResult, state) {
-  const recentHistory = (state?.chatHistory || [])
-    .slice(-6)
-    .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text}`)
+function getQueryPlan(userMessage, deterministicActions) {
+  const q = String(userMessage || '').trim();
+  const lower = q.toLowerCase();
+
+  const isGreeting =
+    /^(hi|hello|hey|assalamu\s?alaikum|salam|good\s*(morning|afternoon|evening)|হাই|হ্যালো|সালাম|কেমন\s*আছো?)[!.,\s]*$/i.test(
+      lower
+    );
+
+  const isProgressCheck =
+    /\b(remaining|left|progress|today'?s?\s*(calorie|calories|macro|macros|intake|summary|water|hydration)|koto\s*(calorie|kcal)\s*baki|ajker\s*(calorie|hisab))\b/i.test(
+      lower
+    );
+
+  const hasOpenQuestionOrAdvice =
+    /[?؟]/.test(q) ||
+    /\b(why|how|what|which|compare|vs|versus|suggest|recommend|advice|best|better|healthy|unhealthy|weight|lose|gain|muscle|protein\s*rich|allergy|allergies|diabetes|bp|fever|cold|stomach|sore\s*throat|fatigue|sick|ill|jor|sordi|gastric|recipe|alternative|substitute|diet\s*plan|explain|should\s*i|can\s*i|kivabe|keno|ki\s*khabo|bhalo|kemon)\b/i.test(
+      lower
+    ) ||
+    /(কি\s*খাব|কেন|কিভাবে|ভালো|তুলনা|ডায়েট|এলার্জি|জ্বর|সর্দি)/.test(q);
+
+  const mightNeedActions =
+    deterministicActions.length > 0 ||
+    /\b(open|go\s*to|show|navigate|switch|theme|dark|light|mode|activate|illness|recovery|fever|cold|stomach|throat|fatigue|water|pani|jol|log|add|record|track|khaisi|kheyechi|swap|replace|change|regenerate|refresh|pdf|download|export|print|report|notification|reminder)\b/i.test(
+      lower
+    ) ||
+    /(জ্বর|সর্দি|পানি|খাইছি|খেয়েছি|ডাউনলোড|রিপোর্ট|বদলাও)/.test(q);
+
+  const isComplexPlan =
+    /\b(meal\s*plan|diet\s*plan|weekly|routine|compare|vs|versus|allergy|fever|cold|stomach|sore\s*throat|fatigue|recovery|weight\s*loss|muscle|macro\s*split|explain)\b/i.test(
+      lower
+    ) || /(ডায়েট|রুটিন|তুলনা|এলার্জি|জ্বর|সর্দি)/.test(q);
+
+  const isSimpleLookup =
+    /\b(calorie|calories|kcal|protein|carb|carbs|fat|fiber|nutrition|ক্যালরি|প্রোটিন)\b/i.test(lower) &&
+    q.length < 85 &&
+    !isComplexPlan;
+
+  const hasIllnessAction = deterministicActions.some(
+    (a) => a.type === 'set_illness_mode' && a.illnessMode !== 'none'
+  );
+
+  // Fast path only for greetings or pure deterministic commands/progress checks (never hijacks advisory/open Q&A)
+  const canUseFastPath =
+    isGreeting ||
+    (!hasOpenQuestionOrAdvice &&
+      !hasIllnessAction &&
+      (deterministicActions.length > 0 || isProgressCheck));
+
+  let topK = 3;
+  let maxContextChars = 1400;
+  let historyLimit = 3;
+
+  if (isSimpleLookup) {
+    topK = 2;
+    maxContextChars = 1000;
+    historyLimit = 2;
+  } else if (isComplexPlan) {
+    topK = 5;
+    maxContextChars = 2200;
+    historyLimit = 4;
+  }
+
+  return {
+    isGreeting,
+    isProgressCheck,
+    canUseFastPath,
+    mightNeedActions,
+    topK,
+    maxContextChars,
+    historyLimit,
+  };
+}
+
+function formatTodaySummaryBlock(state) {
+  const today = getTodayISO();
+  const todayTotals = summarizeDailyLogs(state?.foodLogs || [], today);
+  const targets = state?.nutritionTargets || {};
+  const targetKcal = targets.targetCalories || 2000;
+  const targetProtein = targets.proteinG || 140;
+  const remainingKcal = Math.max(0, targetKcal - todayTotals.calories);
+  const remainingProtein = Math.max(0, targetProtein - todayTotals.proteinG);
+  const glasses = state?.hydration?.glasses || 0;
+  const goalGlasses = state?.hydration?.goalGlasses || 8;
+
+  return [
+    `**Today's Progress (${today}):**`,
+    `- **Calories:** ${todayTotals.calories} / ${targetKcal} kcal (**${remainingKcal} kcal remaining**)`,
+    `- **Macros:** ${todayTotals.proteinG}g Protein (${remainingProtein}g left) · ${todayTotals.carbsG}g Carbs · ${todayTotals.fatG}g Fat`,
+    `- **Hydration:** ${glasses}/${goalGlasses} glasses`,
+  ].join('\n');
+}
+
+function buildFastPathReply(userMessage, plan, state, executedActions) {
+  if (plan.isGreeting && executedActions.length === 0) {
+    const lang = detectLanguageStyle(userMessage);
+    const name = state?.profile?.name ? ` ${state.profile.name}` : '';
+    if (lang === 'bn') {
+      return `হ্যালো${name}! আমি আপনার NutriSense AI Copilot। খাবারের ক্যালরি, মিল প্ল্যান, ফুড লগ, বা ডায়েট নিয়ে যেকোনো প্রশ্ন করতে পারেন।`;
+    }
+    if (lang === 'banglish') {
+      return `Hello${name}! Ami tomar NutriSense AI Copilot. Khabarer calorie, meal plan, water/food log, ba diet niye ja janar ache bolo.`;
+    }
+    return `Hello${name}! I'm your NutriSense AI Copilot. Ask me about food calories, meal plans, allergy-safe swaps, or quick app actions.`;
+  }
+
+  const lines = [];
+  if (executedActions.length > 0) {
+    lines.push('**Done!** Executed on NutriSense:');
+    executedActions.forEach((a) => lines.push(`- ${a}`));
+  }
+
+  const loggedFoodAction = executedActions.some((a) => a.startsWith('Logged '));
+  if (plan.isProgressCheck || loggedFoodAction) {
+    if (lines.length > 0) lines.push('');
+    lines.push(formatTodaySummaryBlock(state));
+  }
+
+  return lines.join('\n') || 'Done!';
+}
+
+function buildCompactHistory(chatHistory = [], limit = 3, maxChars = 240) {
+  if (!Array.isArray(chatHistory) || chatHistory.length === 0 || limit <= 0) return '';
+  return chatHistory
+    .slice(-limit)
+    .map((m) => {
+      const role = m?.role === 'user' ? 'U' : 'A';
+      const cleaned = String(m?.text || m?.content || '').replace(/\s+/g, ' ').trim();
+      if (!cleaned) return '';
+      const clipped = cleaned.length > maxChars ? `${cleaned.slice(0, maxChars)}…` : cleaned;
+      return `${role}: ${clipped}`;
+    })
+    .filter(Boolean)
     .join('\n');
+}
 
-  const prompt = `You are NutriSense AI Copilot — an intelligent RAG-powered nutritionist and live app controller tailored for Bangladeshi and global diets.
+function buildBudgetedRagContext(ragResult, state, maxContextChars) {
+  const chunks = Array.isArray(ragResult?.retrievedChunks) ? ragResult.retrievedChunks : [];
+  const rawSources = Array.isArray(ragResult?.sources) ? ragResult.sources : [];
 
-STRICT RULES:
-1. Answer strictly using the RETRIEVED RAG CONTEXT below whenever referencing nutrition values, user stats, meal plans, or food logs. Cite source tags like [S1], [S2] naturally.
-2. Reply in the SAME language the user used (English, Bangla, or Banglish). Keep answers clear, structured with short bullets, and practical.
-3. Always warn if a food triggers any of the user's allergies.
-4. Include a brief 1-line note when giving illness/health suggestions that it is informational and not medical advice.
-5. If the user asks to control the app or export a PDF, include the matching action object(s) in "actions". ONLY include actions the user actually requested.
+  if (chunks.length === 0) {
+    const fallbackText = String(ragResult?.contextText || '').trim();
+    return {
+      contextText: fallbackText.slice(0, maxContextChars),
+      sources: rawSources,
+      keptChunks: [],
+    };
+  }
 
-AVAILABLE ACTIONS SCHEMA:
-- {"type": "navigate", "view": "home" | "calculator" | "planner" | "scanner" | "myfoods"}
-- {"type": "set_theme", "theme": "dark" | "light" | "toggle"}
-- {"type": "set_illness_mode", "illnessMode": "none" | "fever" | "cold" | "stomach" | "sore_throat" | "fatigue"}
-- {"type": "regenerate_meal_plan"}
-- {"type": "regenerate_day_plan", "day": "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun"}
-- {"type": "swap_meal", "day": "Mon".."Sun", "slot": "breakfast" | "lunch" | "snack" | "dinner"}
-- {"type": "log_water", "glasses": 1..8, "reset": false}
-- {"type": "log_food", "foodName": "exact or closest food name", "mealType": "Breakfast" | "Lunch" | "Snack" | "Dinner"}
-- {"type": "open_notifications"}
-- {"type": "mark_notifications_read"}
-- {"type": "export_pdf", "reportType": "meal_plan" | "food_logs" | "nutrition_profile" | "full_report"}
+  const allergies = Array.isArray(state?.profile?.allergies) ? state.profile.allergies : [];
+  const kept = [];
+  const keptSources = [];
+  let usedChars = 0;
 
-RETRIEVED RAG CONTEXT:
-${ragResult.contextText}
+  chunks.forEach((chunk, origIdx) => {
+    const isCriticalLive =
+      String(chunk?.id || '').startsWith('live:profile') ||
+      String(chunk?.id || '').startsWith('live:allergy') ||
+      (Array.isArray(chunk?.allergyConflicts) && chunk.allergyConflicts.length > 0);
 
-RECENT CONVERSATION:
-${recentHistory || 'None'}
+    const title = String(chunk?.title || 'Context').trim();
+    const body = String(chunk?.content || '').replace(/\s+/g, ' ').trim();
+    if (!body) return;
 
-CURRENT USER MESSAGE:
-${userMessage}
+    const warnTag =
+      Array.isArray(chunk?.allergyConflicts) && chunk.allergyConflicts.length > 0
+        ? ` [ALLERGY CONFLICT: ${chunk.allergyConflicts.join(', ')}]`
+        : '';
 
-Return ONLY valid JSON with this exact shape:
-{
-  "reply": "Your helpful grounded markdown response here",
-  "actions": []
-}`;
+    const fullEntry = `${title}${warnTag}: ${body}`;
+    const remaining = maxContextChars - usedChars;
+
+    if (!isCriticalLive && remaining < 120) return;
+
+    let finalBody = body;
+    if (!isCriticalLive && fullEntry.length > remaining) {
+      const allowance = Math.max(80, remaining - title.length - warnTag.length - 6);
+      finalBody = `${body.slice(0, allowance)}…`;
+    }
+
+    const sourceIndex = kept.length + 1;
+    kept.push({
+      chunk,
+      line: `[S${sourceIndex}] ${title}${warnTag}: ${finalBody}`,
+    });
+    if (rawSources[origIdx]) {
+      keptSources.push(rawSources[origIdx]);
+    }
+    usedChars += title.length + warnTag.length + finalBody.length + 8;
+  });
+
+  // Safety guardrail: guarantee user allergies are always visible even if live profile chunk wasn't ranked
+  const allergyGuard =
+    allergies.length > 0 && !kept.some((k) => k.line.toLowerCase().includes(allergies[0].toLowerCase()))
+      ? `USER ALLERGIES (STRICT): ${allergies.join(', ')}\n`
+      : '';
+
+  return {
+    contextText: `${allergyGuard}${kept.map((k) => k.line).join('\n')}`.trim(),
+    sources: keptSources.length > 0 ? keptSources : rawSources,
+    keptChunks: kept.map((k) => k.chunk),
+  };
+}
+
+function safeParseJsonResponse(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return null;
+
+  const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+async function fetchWithTimeout(url, options, timeoutMs = API_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callGeminiRagEngine(userMessage, budgetedContext, plan, state) {
+  const recentHistory = buildCompactHistory(state?.chatHistory, plan.historyLimit, 240);
+
+  const actionRule = plan.mightNeedActions
+    ? `4. Only emit "actions" explicitly requested by the user.\n${COMPACT_ACTION_SCHEMA}`
+    : `4. Return "actions": [] (no app action requested).`;
+
+  const promptParts = [
+    `You are NutriSense AI Copilot (Bangladeshi & global nutrition assistant).`,
+    `RULES:`,
+    `1. Ground nutrition facts, targets, logs, and plans in CONTEXT below; cite [S1], [S2].`,
+    `2. Reply in the user's language (English, Bangla, or Banglish) using concise, practical bullets.`,
+    `3. Always warn on user allergy conflicts. Add a 1-line non-medical-advice note for illness/health advice.`,
+    actionRule,
+    `CONTEXT:\n${budgetedContext.contextText || 'None'}`,
+  ];
+
+  if (recentHistory) {
+    promptParts.push(`RECENT CHAT:\n${recentHistory}`);
+  }
+
+  promptParts.push(
+    `USER: ${userMessage}`,
+    `Return ONLY valid JSON: {"reply":"markdown response","actions":[]}`
+  );
+
+  const prompt = promptParts.join('\n\n');
+  const startedAt = Date.now();
 
   try {
-    const proxyRes = await fetch('/api/chat', {
+    const proxyRes = await fetchWithTimeout('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt }),
     });
+
     if (proxyRes.ok) {
       const contentType = proxyRes.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
@@ -393,26 +683,30 @@ Return ONLY valid JSON with this exact shape:
             reply: parsed.reply,
             actions: Array.isArray(parsed.actions) ? parsed.actions : [],
             mode: parsed.mode || 'gemini-rag-server',
+            apiMs: Date.now() - startedAt,
+            promptChars: prompt.length,
           };
         }
       }
     }
   } catch {
-    // Fall through to local dev fallback if running plain Vite without /api route
+    // Fall through to local DEV fallback only
   }
 
-  const devApiKey = cleanEnv(import.meta.env?.VITE_GEMINI_API_KEY);
+  // Local dev fallback only — never run client-side API key fallback in production
+  const isDev = Boolean(import.meta.env?.DEV);
+  const devApiKey = isDev ? cleanEnv(import.meta.env?.VITE_GEMINI_API_KEY) : '';
   if (!devApiKey) return null;
 
-  const preferredModel = cleanEnv(import.meta.env?.VITE_GEMINI_MODEL) || 'gemini-2.5-flash';
-  const candidateModels = Array.from(
-    new Set([preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'])
-  );
+  const primaryModel = cleanEnv(import.meta.env?.VITE_GEMINI_MODEL) || 'gemini-2.5-flash';
+  const fallbackModel = 'gemini-2.5-flash-lite';
+  const modelsToTry = primaryModel === fallbackModel ? [primaryModel] : [primaryModel, fallbackModel];
 
-  for (const model of candidateModels) {
+  for (let i = 0; i < modelsToTry.length; i += 1) {
+    const model = modelsToTry[i];
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(devApiKey)}`;
-      const response = await fetch(endpoint, {
+      const response = await fetchWithTimeout(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -424,22 +718,26 @@ Return ONLY valid JSON with this exact shape:
         }),
       });
 
-      if (!response.ok) continue;
+      if (response.status === 401 || response.status === 403) break;
+      if (!response.ok) {
+        if (response.status === 404 && i === 0) continue;
+        break;
+      }
+
       const data = await response.json();
       const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) continue;
-
-      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-      const parsed = JSON.parse(cleaned);
+      const parsed = safeParseJsonResponse(rawText);
       if (parsed && typeof parsed.reply === 'string') {
         return {
           reply: parsed.reply,
           actions: Array.isArray(parsed.actions) ? parsed.actions : [],
           mode: `gemini-rag-local (${model})`,
+          apiMs: Date.now() - startedAt,
+          promptChars: prompt.length,
         };
       }
     } catch {
-      // Try next candidate
+      break;
     }
   }
 
@@ -447,34 +745,28 @@ Return ONLY valid JSON with this exact shape:
 }
 
 function buildLocalRagFallbackReply(userMessage, ragResult, state, executedActions) {
-  const today = getTodayISO();
-  const todayTotals = summarizeDailyLogs(state?.foodLogs || [], today);
-  const targets = state?.nutritionTargets || {};
-  const remainingKcal = Math.max(0, (targets.targetCalories || 2000) - todayTotals.calories);
-  const remainingProtein = Math.max(0, (targets.proteinG || 140) - todayTotals.proteinG);
-
   const lines = [];
 
   if (executedActions.length > 0) {
-    lines.push(`**Done!** I executed the requested updates on NutriSense:`);
+    lines.push('**Done!** I executed the requested updates on NutriSense:');
     executedActions.forEach((a) => lines.push(`- ${a}`));
     lines.push('');
   }
 
-  const domainChunks = ragResult.retrievedChunks
-    .filter((c) => !c.id.startsWith('live:'))
-    .slice(0, 3);
+  const chunks = Array.isArray(ragResult?.retrievedChunks) ? ragResult.retrievedChunks : [];
+  const domainChunks = chunks.filter((c) => !String(c?.id || '').startsWith('live:')).slice(0, 3);
 
   if (domainChunks.length > 0) {
-    lines.push(`**Grounded NutriSense Knowledge:**`);
+    lines.push('**Grounded NutriSense Knowledge:**');
     domainChunks.forEach((chunk) => {
-      const idx = ragResult.retrievedChunks.findIndex((c) => c.id === chunk.id) + 1;
+      const idx = chunks.findIndex((c) => c.id === chunk.id) + 1;
       const warn =
-        chunk.allergyConflicts.length > 0
+        Array.isArray(chunk.allergyConflicts) && chunk.allergyConflicts.length > 0
           ? ` *(Allergy Alert: ${chunk.allergyConflicts.join(', ')})*`
           : '';
+      const content = String(chunk.content || '');
       lines.push(
-        `- **${chunk.title} [S${idx}]${warn}:** ${chunk.content.slice(0, 220)}${chunk.content.length > 220 ? '...' : ''}`
+        `- **${chunk.title} [S${idx}]${warn}:** ${content.slice(0, 220)}${content.length > 220 ? '...' : ''}`
       );
     });
     lines.push('');
@@ -484,12 +776,7 @@ function buildLocalRagFallbackReply(userMessage, ragResult, state, executedActio
     domainChunks.length === 0 ||
     /\b(remaining|left|today|target|koto|ajker|progress|compare)\b/i.test(userMessage)
   ) {
-    lines.push(
-      `**Today's Progress (${today}) [S1]:**`,
-      `- **Consumed:** ${todayTotals.calories} / ${targets.targetCalories} kcal (**${remainingKcal} kcal left**)`,
-      `- **Macros Logged:** ${todayTotals.proteinG}g Protein (${remainingProtein}g left) · ${todayTotals.carbsG}g Carbs · ${todayTotals.fatG}g Fat`,
-      `- **Hydration:** ${state?.hydration?.glasses || 0}/${state?.hydration?.goalGlasses || 8} glasses`
-    );
+    lines.push(formatTodaySummaryBlock(state));
   }
 
   lines.push('', '_Informational nutrition guidance only — not medical advice._');
@@ -497,11 +784,41 @@ function buildLocalRagFallbackReply(userMessage, ragResult, state, executedActio
 }
 
 export async function processRagChatMessage(userMessage, storeInstance) {
+  const totalStart = Date.now();
   const stateBefore = storeInstance.getState();
-  const ragResult = retrieveRagContext(userMessage, stateBefore, 6);
-
   const deterministicActions = detectDeterministicActions(userMessage, stateBefore);
-  const geminiResult = await callGeminiRagEngine(userMessage, ragResult, stateBefore);
+  const plan = getQueryPlan(userMessage, deterministicActions);
+
+  // Fast Path: zero Gemini token burn for greetings & pure deterministic commands/progress checks
+  if (plan.canUseFastPath) {
+    const { executed, pdfAction } = await executeSystemActions(deterministicActions, storeInstance);
+    const finalState = storeInstance.getState();
+    const text = buildFastPathReply(userMessage, plan, finalState, executed);
+
+    return {
+      text,
+      meta: {
+        mode: 'fast-path-local',
+        sources: [],
+        actionsExecuted: executed,
+        pdfAction,
+        metrics: {
+          fastPath: true,
+          ragMs: 0,
+          apiMs: 0,
+          totalMs: Date.now() - totalStart,
+          estimatedPromptTokens: 0,
+        },
+      },
+    };
+  }
+
+  const ragStart = Date.now();
+  const ragResult = retrieveRagContext(userMessage, stateBefore, plan.topK);
+  const budgeted = buildBudgetedRagContext(ragResult, stateBefore, plan.maxContextChars);
+  const ragMs = Date.now() - ragStart;
+
+  const geminiResult = await callGeminiRagEngine(userMessage, budgeted, plan, stateBefore);
 
   const combinedActions = [
     ...(geminiResult?.actions || []),
@@ -519,9 +836,18 @@ export async function processRagChatMessage(userMessage, storeInstance) {
     text,
     meta: {
       mode: geminiResult?.mode || 'local-rag',
-      sources: ragResult.sources,
+      sources: budgeted.sources,
       actionsExecuted: executed,
       pdfAction,
+      metrics: {
+        fastPath: false,
+        ragMs,
+        apiMs: geminiResult?.apiMs || 0,
+        totalMs: Date.now() - totalStart,
+        estimatedPromptTokens: geminiResult?.promptChars
+          ? Math.ceil(geminiResult.promptChars / 4)
+          : 0,
+      },
     },
   };
 }
