@@ -1,5 +1,5 @@
 // src/services/ragChatbotService.js
-// Agentic RAG Copilot: Grounded Q&A + Live System Control + PDF Export (Token & Latency Optimized)
+// Agentic RAG Copilot: Grounded Q&A + Live System Control + PDF Export + Real-Time SSE Streaming
 
 import { DAYS_OF_WEEK, ILLNESS_OPTIONS, MEAL_CATALOG } from '../data/catalog.js';
 import { YOLO_NUTRITION_DB } from '../data/yoloFoodCatalog.js';
@@ -22,7 +22,9 @@ const VALID_ILLNESSES = new Set(['none', 'fever', 'cold', 'stomach', 'sore_throa
 const VALID_SLOTS = new Set(['breakfast', 'lunch', 'snack', 'dinner']);
 const VALID_REPORTS = new Set(['meal_plan', 'food_logs', 'nutrition_profile', 'full_report']);
 
-const API_TIMEOUT_MS = 20000;
+const API_TIMEOUT_MS = 25000;
+const ACTION_START = '<<<ACTIONS>>>';
+const ACTION_END = '<<<END_ACTIONS>>>';
 
 const COMPACT_ACTION_SCHEMA = `ACTIONS (include ONLY if requested):
 navigate(view:home|calculator|planner|scanner|myfoods)
@@ -445,7 +447,6 @@ function getQueryPlan(userMessage, deterministicActions) {
     (a) => a.type === 'set_illness_mode' && a.illnessMode !== 'none'
   );
 
-  // Fast path only for greetings or pure deterministic commands/progress checks (never hijacks advisory/open Q&A)
   const canUseFastPath =
     isGreeting ||
     (!hasOpenQuestionOrAdvice &&
@@ -455,15 +456,18 @@ function getQueryPlan(userMessage, deterministicActions) {
   let topK = 3;
   let maxContextChars = 1400;
   let historyLimit = 3;
+  let maxOutputTokens = 700;
 
   if (isSimpleLookup) {
     topK = 2;
     maxContextChars = 1000;
     historyLimit = 2;
+    maxOutputTokens = 450;
   } else if (isComplexPlan) {
     topK = 5;
     maxContextChars = 2200;
     historyLimit = 4;
+    maxOutputTokens = 1000;
   }
 
   return {
@@ -474,6 +478,7 @@ function getQueryPlan(userMessage, deterministicActions) {
     topK,
     maxContextChars,
     historyLimit,
+    maxOutputTokens,
   };
 }
 
@@ -594,7 +599,6 @@ function buildBudgetedRagContext(ragResult, state, maxContextChars) {
     usedChars += title.length + warnTag.length + finalBody.length + 8;
   });
 
-  // Safety guardrail: guarantee user allergies are always visible even if live profile chunk wasn't ranked
   const allergyGuard =
     allergies.length > 0 && !kept.some((k) => k.line.toLowerCase().includes(allergies[0].toLowerCase()))
       ? `USER ALLERGIES (STRICT): ${allergies.join(', ')}\n`
@@ -628,22 +632,195 @@ function safeParseJsonResponse(rawText) {
   }
 }
 
+function parseActionBlock(rawActionSection) {
+  if (!rawActionSection) return [];
+  const cleaned = String(rawActionSection)
+    .replace(ACTION_START, '')
+    .replace(ACTION_END, '')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  const start = cleaned.indexOf('[');
+  const end = cleaned.lastIndexOf(']');
+  if (start === -1 || end <= start) return [];
+  try {
+    const parsed = JSON.parse(cleaned.slice(start, end + 1));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 async function fetchWithTimeout(url, options, timeoutMs = API_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
+    const res = await fetch(url, { ...options, signal: controller.signal });
     clearTimeout(timer);
+    return res;
+  } catch (err) {
+    clearTimeout(timer);
+    throw err;
   }
 }
 
-async function callGeminiRagEngine(userMessage, budgetedContext, plan, state) {
+async function readProxySseStream(response, onChunk) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+
+  let sseBuffer = '';
+  let accumulated = '';
+  let finalReply = null;
+  let finalActions = [];
+  let finalMode = 'gemini-rag-stream';
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+
+    sseBuffer += decoder.decode(value, { stream: true });
+    const lines = sseBuffer.split(/\r?\n/);
+    sseBuffer = lines.pop() || '';
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i].trim();
+      if (!line.startsWith('data:')) continue;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr) continue;
+
+      let evt;
+      try {
+        evt = JSON.parse(dataStr);
+      } catch {
+        continue;
+      }
+
+      if (evt.type === 'delta' && typeof evt.text === 'string') {
+        accumulated += evt.text;
+        onChunk?.(accumulated, evt.text);
+      } else if (evt.type === 'done') {
+        finalReply = typeof evt.reply === 'string' && evt.reply ? evt.reply : accumulated;
+        finalActions = Array.isArray(evt.actions) ? evt.actions : [];
+        if (evt.mode) finalMode = evt.mode;
+      } else if (evt.type === 'error') {
+        throw new Error(evt.error || 'Stream error');
+      }
+    }
+  }
+
+  const reply = (finalReply ?? accumulated).trim();
+  if (!reply) return null;
+  return { reply, actions: finalActions, mode: finalMode };
+}
+
+async function readDevGeminiSseStream(response, model, onChunk) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+
+  let sseBuffer = '';
+  let pendingVisible = '';
+  let fullVisible = '';
+  let actionRaw = '';
+  let inActionBlock = false;
+  const holdbackLen = ACTION_START.length;
+
+  const pushDelta = (delta) => {
+    if (!delta) return;
+    if (inActionBlock) {
+      actionRaw += delta;
+      return;
+    }
+    pendingVisible += delta;
+    const idx = pendingVisible.indexOf(ACTION_START);
+    if (idx !== -1) {
+      const safe = pendingVisible.slice(0, idx);
+      if (safe) {
+        fullVisible += safe;
+        onChunk?.(fullVisible, safe);
+      }
+      actionRaw += pendingVisible.slice(idx);
+      pendingVisible = '';
+      inActionBlock = true;
+      return;
+    }
+    if (pendingVisible.length > holdbackLen) {
+      const cut = pendingVisible.length - holdbackLen;
+      const safe = pendingVisible.slice(0, cut);
+      fullVisible += safe;
+      onChunk?.(fullVisible, safe);
+      pendingVisible = pendingVisible.slice(cut);
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    sseBuffer += decoder.decode(value, { stream: true });
+    const lines = sseBuffer.split(/\r?\n/);
+    sseBuffer = lines.pop() || '';
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i].trim();
+      if (!line.startsWith('data:')) continue;
+      const jsonStr = line.slice(5).trim();
+      if (!jsonStr || jsonStr === '[DONE]') continue;
+      try {
+        const chunkObj = JSON.parse(jsonStr);
+        const parts = chunkObj?.candidates?.[0]?.content?.parts || [];
+        for (let p = 0; p < parts.length; p += 1) {
+          if (!parts[p]?.thought && typeof parts[p]?.text === 'string') {
+            pushDelta(parts[p].text);
+          }
+        }
+      } catch {
+        // Ignore partial chunk
+      }
+    }
+  }
+
+  if (!inActionBlock && pendingVisible) {
+    const idx = pendingVisible.indexOf(ACTION_START);
+    if (idx !== -1) {
+      const safe = pendingVisible.slice(0, idx);
+      if (safe) {
+        fullVisible += safe;
+        onChunk?.(fullVisible, safe);
+      }
+      actionRaw += pendingVisible.slice(idx);
+    } else {
+      fullVisible += pendingVisible;
+      onChunk?.(fullVisible, pendingVisible);
+    }
+  }
+
+  const reply = fullVisible.trim();
+  if (!reply) return null;
+  return {
+    reply,
+    actions: parseActionBlock(actionRaw),
+    mode: `gemini-rag-local-stream (${model})`,
+  };
+}
+
+function buildPrompt(userMessage, budgetedContext, plan, state, wantStream) {
   const recentHistory = buildCompactHistory(state?.chatHistory, plan.historyLimit, 240);
 
-  const actionRule = plan.mightNeedActions
-    ? `4. Only emit "actions" explicitly requested by the user.\n${COMPACT_ACTION_SCHEMA}`
-    : `4. Return "actions": [] (no app action requested).`;
+  let actionRule;
+  let outputFormat;
+
+  if (wantStream) {
+    actionRule = plan.mightNeedActions
+      ? `4. Only emit actions explicitly requested by the user.\n${COMPACT_ACTION_SCHEMA}`
+      : `4. Do NOT emit any action block.`;
+    outputFormat = plan.mightNeedActions
+      ? `Write your response directly in clean Markdown (do NOT wrap in JSON). Only if triggering actions, append at the very end:\n${ACTION_START}[...]${ACTION_END}`
+      : `Write your response directly in clean Markdown (do NOT wrap in JSON).`;
+  } else {
+    actionRule = plan.mightNeedActions
+      ? `4. Only emit "actions" explicitly requested by the user.\n${COMPACT_ACTION_SCHEMA}`
+      : `4. Return "actions": [] (no app action requested).`;
+    outputFormat = `Return ONLY valid JSON: {"reply":"markdown response","actions":[]}`;
+  }
 
   const promptParts = [
     `You are NutriSense AI Copilot (Bangladeshi & global nutrition assistant).`,
@@ -659,26 +836,43 @@ async function callGeminiRagEngine(userMessage, budgetedContext, plan, state) {
     promptParts.push(`RECENT CHAT:\n${recentHistory}`);
   }
 
-  promptParts.push(
-    `USER: ${userMessage}`,
-    `Return ONLY valid JSON: {"reply":"markdown response","actions":[]}`
-  );
+  promptParts.push(`USER: ${userMessage}`, outputFormat);
+  return promptParts.join('\n\n');
+}
 
-  const prompt = promptParts.join('\n\n');
+async function callGeminiRagEngine(userMessage, budgetedContext, plan, state, options = {}) {
+  const { onChunk } = options;
+  const wantStream = typeof onChunk === 'function';
+  const prompt = buildPrompt(userMessage, budgetedContext, plan, state, wantStream);
   const startedAt = Date.now();
 
   try {
     const proxyRes = await fetchWithTimeout('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({
+        prompt,
+        stream: wantStream,
+        maxOutputTokens: plan.maxOutputTokens,
+      }),
     });
 
     if (proxyRes.ok) {
       const contentType = proxyRes.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
+
+      if (wantStream && contentType.includes('text/event-stream') && proxyRes.body) {
+        const streamed = await readProxySseStream(proxyRes, onChunk);
+        if (streamed) {
+          return {
+            ...streamed,
+            apiMs: Date.now() - startedAt,
+            promptChars: prompt.length,
+          };
+        }
+      } else if (contentType.includes('application/json')) {
         const parsed = await proxyRes.json();
         if (parsed && typeof parsed.reply === 'string') {
+          if (wantStream) onChunk(parsed.reply, parsed.reply);
           return {
             reply: parsed.reply,
             actions: Array.isArray(parsed.actions) ? parsed.actions : [],
@@ -693,7 +887,7 @@ async function callGeminiRagEngine(userMessage, budgetedContext, plan, state) {
     // Fall through to local DEV fallback only
   }
 
-  // Local dev fallback only — never run client-side API key fallback in production
+  // Local dev fallback only — skipped in production builds
   const isDev = Boolean(import.meta.env?.DEV);
   const devApiKey = isDev ? cleanEnv(import.meta.env?.VITE_GEMINI_API_KEY) : '';
   if (!devApiKey) return null;
@@ -705,36 +899,67 @@ async function callGeminiRagEngine(userMessage, budgetedContext, plan, state) {
   for (let i = 0; i < modelsToTry.length; i += 1) {
     const model = modelsToTry[i];
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(devApiKey)}`;
-      const response = await fetchWithTimeout(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.3,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
+      if (wantStream) {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(devApiKey)}`;
+        const response = await fetchWithTimeout(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.3,
+              maxOutputTokens: plan.maxOutputTokens,
+            },
+          }),
+        });
 
-      if (response.status === 401 || response.status === 403) break;
-      if (!response.ok) {
-        if (response.status === 404 && i === 0) continue;
-        break;
-      }
+        if (response.status === 401 || response.status === 403) break;
+        if (!response.ok || !response.body) {
+          if (response.status === 404 && i === 0) continue;
+          break;
+        }
 
-      const data = await response.json();
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      const parsed = safeParseJsonResponse(rawText);
-      if (parsed && typeof parsed.reply === 'string') {
-        return {
-          reply: parsed.reply,
-          actions: Array.isArray(parsed.actions) ? parsed.actions : [],
-          mode: `gemini-rag-local (${model})`,
-          apiMs: Date.now() - startedAt,
-          promptChars: prompt.length,
-        };
+        const streamed = await readDevGeminiSseStream(response, model, onChunk);
+        if (streamed) {
+          return {
+            ...streamed,
+            apiMs: Date.now() - startedAt,
+            promptChars: prompt.length,
+          };
+        }
+      } else {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(devApiKey)}`;
+        const response = await fetchWithTimeout(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.3,
+              maxOutputTokens: plan.maxOutputTokens,
+              responseMimeType: 'application/json',
+            },
+          }),
+        });
+
+        if (response.status === 401 || response.status === 403) break;
+        if (!response.ok) {
+          if (response.status === 404 && i === 0) continue;
+          break;
+        }
+
+        const data = await response.json();
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        const parsed = safeParseJsonResponse(rawText);
+        if (parsed && typeof parsed.reply === 'string') {
+          return {
+            reply: parsed.reply,
+            actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+            mode: `gemini-rag-local (${model})`,
+            apiMs: Date.now() - startedAt,
+            promptChars: prompt.length,
+          };
+        }
       }
     } catch {
       break;
@@ -783,17 +1008,19 @@ function buildLocalRagFallbackReply(userMessage, ragResult, state, executedActio
   return lines.join('\n');
 }
 
-export async function processRagChatMessage(userMessage, storeInstance) {
+export async function processRagChatMessage(userMessage, storeInstance, options = {}) {
+  const { onChunk, onStatus } = options || {};
   const totalStart = Date.now();
   const stateBefore = storeInstance.getState();
   const deterministicActions = detectDeterministicActions(userMessage, stateBefore);
   const plan = getQueryPlan(userMessage, deterministicActions);
 
-  // Fast Path: zero Gemini token burn for greetings & pure deterministic commands/progress checks
+  // Fast Path: instant local response (0 Gemini tokens)
   if (plan.canUseFastPath) {
     const { executed, pdfAction } = await executeSystemActions(deterministicActions, storeInstance);
     const finalState = storeInstance.getState();
     const text = buildFastPathReply(userMessage, plan, finalState, executed);
+    onChunk?.(text, text);
 
     return {
       text,
@@ -813,12 +1040,16 @@ export async function processRagChatMessage(userMessage, storeInstance) {
     };
   }
 
+  onStatus?.('Searching NutriSense knowledge...');
   const ragStart = Date.now();
   const ragResult = retrieveRagContext(userMessage, stateBefore, plan.topK);
   const budgeted = buildBudgetedRagContext(ragResult, stateBefore, plan.maxContextChars);
   const ragMs = Date.now() - ragStart;
 
-  const geminiResult = await callGeminiRagEngine(userMessage, budgeted, plan, stateBefore);
+  onStatus?.('Thinking...');
+  const geminiResult = await callGeminiRagEngine(userMessage, budgeted, plan, stateBefore, {
+    onChunk,
+  });
 
   const combinedActions = [
     ...(geminiResult?.actions || []),
@@ -831,6 +1062,10 @@ export async function processRagChatMessage(userMessage, storeInstance) {
   const text = geminiResult?.reply
     ? geminiResult.reply
     : buildLocalRagFallbackReply(userMessage, ragResult, finalState, executed);
+
+  if (!geminiResult?.reply) {
+    onChunk?.(text, text);
+  }
 
   return {
     text,
