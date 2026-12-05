@@ -1,5 +1,14 @@
 // api/chat.js
-// Clean Vercel Serverless Proxy for Gemini RAG Copilot
+// Vercel Serverless Proxy for Gemini RAG Copilot (SSE Streaming + JSON Fallback)
+
+const ACTION_START = '<<<ACTIONS>>>';
+const ACTION_END = '<<<END_ACTIONS>>>';
+const MAX_PROMPT_CHARS = 28000;
+const CONNECT_TIMEOUT_MS = 18000;
+const DISCOVER_TIMEOUT_MS = 6000;
+const MODEL_CACHE_TTL_MS = 10 * 60 * 1000;
+
+let cachedDiscovered = { models: [], expiresAt: 0 };
 
 function cleanEnv(val) {
   return String(val || '')
@@ -8,10 +17,15 @@ function cleanEnv(val) {
     .trim();
 }
 
+function clampMaxTokens(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return 900;
+  return Math.max(150, Math.min(2048, Math.round(n)));
+}
+
 function extractJsonPayload(rawText) {
   const cleaned = String(rawText || '')
-    .replace(/^```json\s*/i, '')
-    .replace(/^```\s*/i, '')
+    .replace(/^```(?:json)?\s*/i, '')
     .replace(/```$/i, '')
     .trim();
 
@@ -31,16 +45,56 @@ function extractJsonPayload(rawText) {
   }
 }
 
-async function discoverFlashModels(apiKey) {
+function parseActionBlock(rawActionSection) {
+  if (!rawActionSection) return [];
+  const cleaned = String(rawActionSection)
+    .replace(ACTION_START, '')
+    .replace(ACTION_END, '')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+
+  const start = cleaned.indexOf('[');
+  const end = cleaned.lastIndexOf(']');
+  if (start === -1 || end <= start) return [];
+
   try {
-    const res = await fetch(
-  `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
-);
+    const parsed = JSON.parse(cleaned.slice(start, end + 1));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function fetchWithTimeout(url, options, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    clearTimeout(timer);
+    return res;
+  } catch (err) {
+    clearTimeout(timer);
+    throw err;
+  }
+}
+
+async function discoverFlashModels(apiKey) {
+  if (cachedDiscovered.models.length > 0 && Date.now() < cachedDiscovered.expiresAt) {
+    return cachedDiscovered.models;
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+      { method: 'GET' },
+      DISCOVER_TIMEOUT_MS
+    );
     if (!res.ok) return [];
     const data = await res.json();
     const models = Array.isArray(data?.models) ? data.models : [];
 
-    return models
+    const filtered = models
       .filter((m) => {
         const methods = m.supportedGenerationMethods || [];
         const name = String(m.name || '').toLowerCase();
@@ -60,100 +114,116 @@ async function discoverFlashModels(apiKey) {
         const bFlash = b.includes('flash') ? 0 : 1;
         return aFlash - bFlash;
       });
+
+    cachedDiscovered = {
+      models: filtered,
+      expiresAt: Date.now() + MODEL_CACHE_TTL_MS,
+    };
+    return filtered;
   } catch {
     return [];
   }
 }
 
-async function tryGenerate(model, apiKey, prompt) {
+async function tryGenerateJson(model, apiKey, prompt, maxOutputTokens) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const upstream = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.3,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
-
-  if (!upstream.ok) {
-    const errText = await upstream.text().catch(() => '');
-    return { ok: false, status: upstream.status, error: errText.slice(0, 240) };
-  }
-
-  const data = await upstream.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
-    return { ok: false, status: 502, error: 'Empty candidate text from Gemini' };
-  }
-
-  const parsed = extractJsonPayload(rawText);
-  if (parsed && typeof parsed.reply === 'string') {
-    return {
-      ok: true,
-      payload: {
-        reply: parsed.reply,
-        actions: Array.isArray(parsed.actions) ? parsed.actions : [],
-        mode: `gemini-rag-server (${model})`,
-      },
-    };
-  }
-
-  return { ok: false, status: 502, error: 'Invalid JSON payload from Gemini' };
-}
-
-export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' });
-  }
-
-  const apiKey = cleanEnv(process.env.GEMINI_API_KEY);
-  if (!apiKey) {
-    return res.status(500).json({ error: 'GEMINI_API_KEY missing in env' });
-  }
 
   try {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
-    const prompt = String(body.prompt || '').trim();
-    if (!prompt) {
-      return res.status(400).json({ error: 'Missing prompt' });
-    }
-
-    const preferredModel = cleanEnv(process.env.GEMINI_MODEL) || 'gemini-2.5-flash';
-    const candidates = Array.from(
-      new Set([preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'])
+    const upstream = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.3,
+            maxOutputTokens,
+            responseMimeType: 'application/json',
+          },
+        }),
+      },
+      CONNECT_TIMEOUT_MS
     );
 
-    const failures = [];
-    for (const model of candidates) {
-      const attempt = await tryGenerate(model, apiKey, prompt);
-      if (attempt.ok) {
-        return res.status(200).json(attempt.payload);
-      }
-      failures.push(`${model}:${attempt.status}`);
-      if (attempt.status === 401 || attempt.status === 403) {
-        return res.status(attempt.status).json({ error: `API key rejected (${attempt.status})` });
-      }
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => '');
+      return { ok: false, status: upstream.status, error: errText.slice(0, 240) };
     }
 
-    const discovered = await discoverFlashModels(apiKey);
-    for (const model of discovered.slice(0, 3)) {
-      if (candidates.includes(model)) continue;
-      const attempt = await tryGenerate(model, apiKey, prompt);
-      if (attempt.ok) {
-        return res.status(200).json(attempt.payload);
-      }
-      failures.push(`${model}:${attempt.status}`);
+    const data = await upstream.json();
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const rawText = parts
+      .filter((p) => !p?.thought && typeof p?.text === 'string')
+      .map((p) => p.text)
+      .join('');
+
+    if (!rawText) {
+      return { ok: false, status: 502, error: 'Empty candidate text from Gemini' };
     }
 
-    return res.status(502).json({
-      error: 'No working Gemini model succeeded',
-      failures,
-    });
+    const parsed = extractJsonPayload(rawText);
+    if (parsed && typeof parsed.reply === 'string') {
+      return {
+        ok: true,
+        payload: {
+          reply: parsed.reply,
+          actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+          mode: `gemini-rag-server (${model})`,
+        },
+      };
+    }
+
+    return { ok: false, status: 502, error: 'Invalid JSON payload from Gemini' };
   } catch (err) {
-    return res.status(500).json({ error: err?.message || 'Serverless proxy error' });
+    const isAbort = err?.name === 'AbortError';
+    return {
+      ok: false,
+      status: isAbort ? 504 : 502,
+      error: isAbort ? 'Upstream timeout' : err?.message || 'Upstream fetch error',
+    };
   }
 }
+
+async function openGeminiStream(model, apiKey, prompt, maxOutputTokens) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`;
+
+  try {
+    const upstream = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.3,
+            maxOutputTokens,
+          },
+        }),
+      },
+      CONNECT_TIMEOUT_MS
+    );
+
+    if (!upstream.ok || !upstream.body) {
+      const errText = await upstream.text().catch(() => '');
+      return { ok: false, status: upstream.status || 502, error: errText.slice(0, 240) };
+    }
+
+    return { ok: true, upstream, model };
+  } catch (err) {
+    const isAbort = err?.name === 'AbortError';
+    return {
+      ok: false,
+      status: isAbort ? 504 : 502,
+      error: isAbort ? 'Upstream stream timeout' : err?.message || 'Upstream stream error',
+    };
+  }
+}
+
+async function pipeGeminiSseToClient(upstream, model, req, res) {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
