@@ -1,0 +1,303 @@
+// api/scan.js
+// Vercel Serverless Proxy for Gemini 2.5 Flash Vision Multi-Item Food Analyzer
+
+function cleanEnv(val) {
+  return String(val || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
+
+function extractJsonPayload(rawText) {
+  const cleaned = String(rawText || '')
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1));
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+const STANDARD_ALLERGENS = new Set([
+  'Dairy',
+  'Gluten',
+  'Peanuts',
+  'Tree Nuts',
+  'Shellfish',
+  'Soy',
+  'Eggs',
+  'Fish',
+]);
+
+function normalizeAllergens(list) {
+  if (!Array.isArray(list)) return [];
+  const found = new Set();
+  list.forEach((raw) => {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return;
+    if (s.includes('dairy') || s.includes('milk') || s.includes('ghee') || s.includes('yogurt') || s.includes('cheese')) found.add('Dairy');
+    if (s.includes('gluten') || s.includes('wheat') || s.includes('flour') || s.includes('bread') || s.includes('roti') || s.includes('paratha')) found.add('Gluten');
+    if (s.includes('peanut')) found.add('Peanuts');
+    if (s.includes('nut') && !s.includes('peanut')) found.add('Tree Nuts');
+    if (s.includes('shellfish') || s.includes('shrimp') || s.includes('prawn') || s.includes('chingri') || s.includes('crab')) found.add('Shellfish');
+    if (s.includes('soy')) found.add('Soy');
+    if (s.includes('egg')) found.add('Eggs');
+    if (s.includes('fish') || s.includes('ilish') || s.includes('rui') || s.includes('rohu') || s.includes('salmon') || s.includes('shutki')) found.add('Fish');
+    const exact = Array.from(STANDARD_ALLERGENS).find((a) => a.toLowerCase() === s);
+    if (exact) found.add(exact);
+  });
+  return Array.from(found);
+}
+
+function normalizeBox(box2d, idx = 0) {
+  if (Array.isArray(box2d) && box2d.length === 4 && box2d.every((n) => Number.isFinite(Number(n)))) {
+    const nums = box2d.map(Number);
+    const maxVal = Math.max(...nums);
+    const divisor = maxVal > 1.5 ? 1000 : 1;
+    let y1 = nums[0] / divisor;
+    let x1 = nums[1] / divisor;
+    let y2 = nums[2] / divisor;
+    let x2 = nums[3] / divisor;
+
+    x1 = Math.max(0.02, Math.min(0.92, x1));
+    y1 = Math.max(0.02, Math.min(0.92, y1));
+    x2 = Math.max(x1 + 0.06, Math.min(0.98, x2));
+    y2 = Math.max(y1 + 0.06, Math.min(0.98, y2));
+    return { x1, y1, x2, y2 };
+  }
+
+  // Fallback box if model omitted box_2d
+  const offset = (idx % 4) * 0.06;
+  return {
+    x1: Math.min(0.7, 0.1 + offset),
+    y1: Math.min(0.7, 0.12 + offset),
+    x2: Math.min(0.94, 0.86 - offset / 2),
+    y2: Math.min(0.92, 0.84 - offset / 2),
+  };
+}
+
+function sanitizeVisionPayload(parsed, model) {
+  if (!parsed || typeof parsed !== 'object') return null;
+
+  const isFood = parsed.isFood !== false;
+  const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+  const validMealTypes = new Set(['Breakfast', 'Lunch', 'Snack', 'Dinner']);
+  const suggestedMealType = validMealTypes.has(parsed.suggestedMealType)
+    ? parsed.suggestedMealType
+    : 'Lunch';
+
+  const items = rawItems
+    .filter((item) => item && typeof item === 'object' && String(item.name || '').trim())
+    .slice(0, 12)
+    .map((item, idx) => {
+      const confidence = Math.max(40, Math.min(99, Math.round(Number(item.confidence) || 86)));
+      return {
+        uid: `vision-item-${idx}-${Date.now()}`,
+        name: String(item.name).trim(),
+        portion: String(item.portion || '1 serving').trim(),
+        estimatedWeightG: Math.max(5, Math.round(Number(item.estimatedWeightG) || 150)),
+        calories: Math.max(0, Math.round(Number(item.calories) || 0)),
+        proteinG: Math.max(0, Math.round(Number(item.proteinG) || 0)),
+        carbsG: Math.max(0, Math.round(Number(item.carbsG) || 0)),
+        fatG: Math.max(0, Math.round(Number(item.fatG) || 0)),
+        fiberG: Math.max(0, Math.round(Number(item.fiberG) || 0)),
+        sodiumMg: Math.max(0, Math.round(Number(item.sodiumMg) || 0)),
+        ironMg: Math.max(0, Math.round((Number(item.ironMg) || 0) * 10) / 10),
+        confidence,
+        allergens: normalizeAllergens(item.allergens),
+        ingredients: Array.isArray(item.ingredients)
+          ? item.ingredients.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 8)
+          : [],
+        box: normalizeBox(item.box_2d, idx),
+        selected: true,
+        portionMultiplier: 1,
+      };
+    });
+
+  return {
+    isFood: isFood && items.length > 0,
+    mealSummaryName:
+      String(parsed.mealSummaryName || '').trim() ||
+      (items.length === 1
+        ? items[0].name
+        : items.length > 1
+          ? `${items[0].name} + ${items.length - 1} more`
+          : 'No food detected'),
+    suggestedMealType,
+    cuisineType: String(parsed.cuisineType || 'Mixed').trim(),
+    containerLabel: String(parsed.containerLabel || 'Plate / Bowl').trim(),
+    nutritionNote: String(parsed.nutritionNote || '').trim(),
+    items,
+    modelUsed: model,
+  };
+}
+
+function buildVisionPrompt(userAllergies = []) {
+  const allergyText =
+    Array.isArray(userAllergies) && userAllergies.length > 0
+      ? userAllergies.join(', ')
+      : 'None specified';
+
+  return `You are NutriSense Vision AI, an expert nutritionist specializing in Bangladeshi, South Asian, and global cuisines.
+
+Analyze the provided photo carefully and detect EVERY distinct food item or drink visible (for example, a Bangladeshi thali/plate may contain Steamed White Rice, Masoor Dal, Rui Fish Curry, Aloo Bhorta, Shak Bhaji, and Salad — list EACH visible food item separately!).
+
+USER ALLERGIES TO WATCH FOR: ${allergyText}
+
+INSTRUCTIONS:
+1. If the photo does NOT contain any food or beverage, set "isFood": false and "items": [].
+2. For Bangladeshi/South Asian dishes, include both English and Bengali script in the name when applicable (e.g., "Steamed White Rice (সাদা ভাত)", "Rui Fish Curry (রুই মাছের ঝোল)", "Bhuna Khichuri (ভুনা খিচুড়ি)", "Aloo Bhorta (আলু ভর্তা)", "Kacchi Biryani (কাচ্চি বিরিয়ানি)", "Singara (সিঙ্গারা)", "Fuchka (ফুচকা)"). For global dishes, use clear English names.
+3. Estimate realistic portion size, approximate weight in grams, calories, proteinG, carbsG, fatG, fiberG, sodiumMg, and ironMg for EACH detected item based on what is visible in the photo.
+4. For "allergens", use ONLY standard names from this exact list when applicable: ["Dairy", "Gluten", "Peanuts", "Tree Nuts", "Shellfish", "Soy", "Eggs", "Fish"].
+5. For each item, provide "box_2d" as [ymin, xmin, ymax, xmax] normalized on a 0 to 1000 integer scale tightly bounding that specific food item in the image.
+6. Return ONLY valid JSON matching this exact schema (no markdown fences, no commentary):
+
+{
+  "isFood": true,
+  "mealSummaryName": "Concise combined meal title",
+  "suggestedMealType": "Breakfast" | "Lunch" | "Snack" | "Dinner",
+  "cuisineType": "Bangladeshi" | "South Asian" | "Global" | "Mixed",
+  "containerLabel": "e.g. Ceramic Plate, Thali, Bowl, Street Box",
+  "nutritionNote": "1 short practical nutrition tip or observation about this meal",
+  "items": [
+    {
+      "name": "Dish Name",
+      "portion": "e.g. 1 cup (200g) or 2 pieces",
+      "estimatedWeightG": 200,
+      "calories": 260,
+      "proteinG": 5,
+      "carbsG": 57,
+      "fatG": 1,
+      "fiberG": 1,
+      "sodiumMg": 10,
+      "ironMg": 0.8,
+      "confidence": 92,
+      "allergens": [],
+      "ingredients": ["ingredient 1", "ingredient 2"],
+      "box_2d": [100, 100, 500, 500]
+    }
+  ]
+}`;
+}
+
+async function tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt) {
+  const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+  const upstream = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: prompt },
+            {
+              inline_data: {
+                mime_type: mimeType,
+                data: imageBase64,
+              },
+            },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: 'application/json',
+      },
+    }),
+  });
+
+  if (!upstream.ok) {
+    const errText = await upstream.text().catch(() => '');
+    return { ok: false, status: upstream.status, error: errText.slice(0, 260) };
+  }
+
+  const data = await upstream.json();
+  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) {
+    return { ok: false, status: 502, error: 'Empty response from Gemini Vision' };
+  }
+
+  const parsed = extractJsonPayload(rawText);
+  const sanitized = sanitizeVisionPayload(parsed, model);
+  if (!sanitized) {
+    return { ok: false, status: 502, error: 'Malformed JSON returned by Gemini Vision' };
+  }
+
+  return { ok: true, payload: sanitized };
+}
+
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed' });
+  }
+
+  const apiKey = cleanEnv(process.env.GEMINI_API_KEY);
+  if (!apiKey) {
+    return res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+  }
+
+  try {
+    const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
+    let imageBase64 = String(body.imageBase64 || '').trim();
+    let mimeType = String(body.mimeType || 'image/jpeg').trim();
+    const userAllergies = Array.isArray(body.userAllergies) ? body.userAllergies : [];
+
+    // Support full data URL if passed directly
+    if (imageBase64.startsWith('data:')) {
+      const match = /^data:([^;]+);base64,(.+)$/i.exec(imageBase64);
+      if (match) {
+        mimeType = match[1];
+        imageBase64 = match[2];
+      }
+    }
+
+    if (!imageBase64 || imageBase64.length < 100) {
+      return res.status(400).json({ error: 'Missing or invalid image data.' });
+    }
+
+    // Guard against huge payloads (~3.5MB base64 cap)
+    if (imageBase64.length > 4800000) {
+      return res.status(413).json({ error: 'Image is too large. Please upload a smaller photo.' });
+    }
+
+    const prompt = buildVisionPrompt(userAllergies);
+    const preferredModel = cleanEnv(process.env.GEMINI_VISION_MODEL) || 'gemini-2.5-flash';
+    const candidates = Array.from(
+      new Set([preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'])
+    );
+
+    const failures = [];
+    for (const model of candidates) {
+      const attempt = await tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt);
+      if (attempt.ok) {
+        return res.status(200).json(attempt.payload);
+      }
+      failures.push(`${model}:${attempt.status}`);
+      if (attempt.status === 401 || attempt.status === 403) {
+        return res.status(attempt.status).json({ error: `Gemini API key rejected (${attempt.status})` });
+      }
+    }
+
+    return res.status(502).json({
+      error: 'Gemini Vision could not analyze the image right now. Please try again.',
+      failures,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err?.message || 'Vision scan server error' });
+  }
+}
