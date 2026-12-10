@@ -1,5 +1,6 @@
 // api/scan.js
-// Accuracy-First Vercel Serverless Proxy for Gemini 2.5 Flash Vision Multi-Item Food Analyzer
+// Accuracy-First Vercel Serverless Proxy for Gemini Vision Multi-Item Food Analyzer
+// Defaults to gemini-3.5-flash-lite with automatic active-model discovery fallback.
 
 const GEMINI_API_MODELS_BASE = [
   'https:',
@@ -40,11 +41,11 @@ function extractErrorDetail(rawText) {
   const safe = redactSecrets(rawText);
   try {
     const obj = JSON.parse(safe);
-    if (obj?.error?.message) return String(obj.error.message).slice(0, 200);
+    if (obj?.error?.message) return String(obj.error.message).slice(0, 220);
   } catch {
     // plain text fallback
   }
-  return safe.replace(/\s+/g, ' ').trim().slice(0, 200);
+  return safe.replace(/\s+/g, ' ').trim().slice(0, 220);
 }
 
 async function fetchWithTimeout(url, options, timeoutMs = MODEL_ATTEMPT_TIMEOUT_MS) {
@@ -252,10 +253,54 @@ Return ONLY valid JSON matching this exact schema (no markdown fences, no extra 
 }`;
 }
 
+async function discoverActiveVisionModels(apiKey) {
+  try {
+    const res = await fetchWithTimeout(
+      `${GEMINI_API_MODELS_BASE}?key=${encodeURIComponent(apiKey)}`,
+      { method: 'GET' },
+      10000
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const models = Array.isArray(data?.models) ? data.models : [];
+
+    return models
+      .filter((m) => {
+        const methods = m.supportedGenerationMethods || [];
+        const name = String(m.name || '').toLowerCase();
+        return (
+          methods.includes('generateContent') &&
+          name.includes('gemini') &&
+          !name.includes('embedding') &&
+          !name.includes('imagen') &&
+          !name.includes('image') &&
+          !name.includes('audio') &&
+          !name.includes('tts') &&
+          !name.includes('robotics')
+        );
+      })
+      .map((m) => String(m.name).replace(/^models\//, ''))
+      .sort((a, b) => {
+        const score = (id) => {
+          let s = 0;
+          if (id.includes('3.5')) s += 40;
+          else if (id.includes('3.0') || id.includes('3-')) s += 30;
+          if (id.includes('flash')) s += 20;
+          if (id.includes('pro')) s += 10;
+          if (id.includes('lite')) s += 5;
+          return s;
+        };
+        return score(b) - score(a);
+      });
+  } catch {
+    return [];
+  }
+}
+
 async function tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt, baseUrl) {
   const endpoint = `${baseUrl}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  // Leave thinkingConfig unset so Gemini 2.5 Flash uses its full dynamic reasoning for maximum accuracy
+  // Leave thinkingConfig unset so Gemini uses full dynamic reasoning for maximum accuracy
   const generationConfig = {
     temperature: 0.1,
     responseMimeType: 'application/json',
@@ -360,10 +405,14 @@ export default async function handler(req, res) {
     }
 
     const prompt = buildVisionPrompt(userAllergies);
-    const preferredModel = cleanEnv(process.env.GEMINI_VISION_MODEL) || 'gemini-2.5-flash';
-    // Prioritize highest-accuracy vision model first; only fall back if primary fails
+    const preferredModel = cleanEnv(process.env.GEMINI_VISION_MODEL) || 'gemini-3.5-flash-lite';
     const candidates = Array.from(
-      new Set([preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite'])
+      new Set([
+        preferredModel,
+        'gemini-3.5-flash-lite',
+        'gemini-3.5-flash',
+        'gemini-flash-latest',
+      ])
     );
 
     const failures = [];
@@ -388,9 +437,29 @@ export default async function handler(req, res) {
       }
     }
 
+    // Dynamic model discovery if hardcoded model names are unavailable/deprecated
+    if (!primaryAuthFailure) {
+      const discovered = await discoverActiveVisionModels(apiKey);
+      for (const model of discovered.slice(0, 4)) {
+        if (candidates.includes(model)) continue;
+        const attempt = await tryGeminiVision(
+          model,
+          apiKey,
+          imageBase64,
+          mimeType,
+          prompt,
+          GEMINI_API_MODELS_BASE
+        );
+        if (attempt.ok) {
+          return res.status(200).json(attempt.payload);
+        }
+        failures.push(`gemini-api/${model} (${attempt.status}): ${attempt.error}`);
+      }
+    }
+
     if (primaryAuthFailure && apiKey.startsWith('AQ.')) {
       const vertexAttempt = await tryGeminiVision(
-        'gemini-2.5-flash',
+        'gemini-3.5-flash-lite',
         apiKey,
         imageBase64,
         mimeType,
