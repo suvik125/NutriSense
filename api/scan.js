@@ -1,8 +1,8 @@
 // api/scan.js
-// Vercel Serverless Proxy for Gemini Vision Multi-Item Food Analyzer
-// Supports both Google AI Studio keys (AIza...) and Vertex AI Express keys (AQ....)
+// Vercel Serverless Proxy for Gemini 2.5 Flash Vision Multi-Item Food Analyzer
+// Routes all keys (AIza... and Gemini API AQ.... auth keys) to Gemini API first.
 
-const AI_STUDIO_MODELS_BASE = [
+const GEMINI_API_MODELS_BASE = [
   'https:',
   '',
   'generativelanguage.googleapis.com',
@@ -38,11 +38,11 @@ function extractErrorDetail(rawText) {
   const safe = redactSecrets(rawText);
   try {
     const obj = JSON.parse(safe);
-    if (obj?.error?.message) return String(obj.error.message).slice(0, 180);
+    if (obj?.error?.message) return String(obj.error.message).slice(0, 200);
   } catch {
     // plain text fallback
   }
-  return safe.replace(/\s+/g, ' ').trim().slice(0, 180);
+  return safe.replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 
 function extractJsonPayload(rawText) {
@@ -230,9 +230,8 @@ INSTRUCTIONS:
 }
 
 async function discoverFlashModels(apiKey) {
-  if (apiKey.startsWith('AQ.')) return [];
   try {
-    const res = await fetch(`${AI_STUDIO_MODELS_BASE}?key=${encodeURIComponent(apiKey)}`);
+    const res = await fetch(`${GEMINI_API_MODELS_BASE}?key=${encodeURIComponent(apiKey)}`);
     if (!res.ok) return [];
     const data = await res.json();
     const models = Array.isArray(data?.models) ? data.models : [];
@@ -360,54 +359,70 @@ export default async function handler(req, res) {
       ])
     );
 
-    const isVertexExpressKey = apiKey.startsWith('AQ.');
-    const primaryBase = isVertexExpressKey ? VERTEX_EXPRESS_MODELS_BASE : AI_STUDIO_MODELS_BASE;
-    const secondaryBase = isVertexExpressKey ? AI_STUDIO_MODELS_BASE : VERTEX_EXPRESS_MODELS_BASE;
-
+    // 1. Always try Gemini API (generativelanguage.googleapis.com) first
     const failures = [];
+    let primaryAuthFailure = null;
+
     for (const model of candidates) {
-      const attempt = await tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt, primaryBase);
-      if (attempt.ok) {
-        return res.status(200).json(attempt.payload);
-      }
-      failures.push(`${model} (${attempt.status}): ${attempt.error}`);
-      if (attempt.status === 401 || attempt.status === 403) {
-        return res.status(attempt.status).json({
-          error: `Gemini API key rejected (${attempt.status}): ${attempt.error}`,
-        });
-      }
-    }
-
-    // Try secondary endpoint once if key prefix didn't match primary endpoint
-    const fallbackAttempt = await tryGeminiVision(
-      'gemini-2.5-flash',
-      apiKey,
-      imageBase64,
-      mimeType,
-      prompt,
-      secondaryBase
-    );
-    if (fallbackAttempt.ok) {
-      return res.status(200).json(fallbackAttempt.payload);
-    }
-    failures.push(`fallback-endpoint (${fallbackAttempt.status}): ${fallbackAttempt.error}`);
-
-    // Dynamic model discovery for AI Studio keys
-    const discovered = await discoverFlashModels(apiKey);
-    for (const model of discovered.slice(0, 3)) {
-      if (candidates.includes(model)) continue;
       const attempt = await tryGeminiVision(
         model,
         apiKey,
         imageBase64,
         mimeType,
         prompt,
-        AI_STUDIO_MODELS_BASE
+        GEMINI_API_MODELS_BASE
       );
       if (attempt.ok) {
         return res.status(200).json(attempt.payload);
       }
-      failures.push(`${model} (${attempt.status}): ${attempt.error}`);
+      failures.push(`gemini-api/${model} (${attempt.status}): ${attempt.error}`);
+      if (attempt.status === 401 || attempt.status === 403) {
+        primaryAuthFailure = attempt;
+        break;
+      }
+    }
+
+    // 2. Dynamic model discovery on Gemini API (skip if key itself was rejected)
+    if (!primaryAuthFailure) {
+      const discovered = await discoverFlashModels(apiKey);
+      for (const model of discovered.slice(0, 3)) {
+        if (candidates.includes(model)) continue;
+        const attempt = await tryGeminiVision(
+          model,
+          apiKey,
+          imageBase64,
+          mimeType,
+          prompt,
+          GEMINI_API_MODELS_BASE
+        );
+        if (attempt.ok) {
+          return res.status(200).json(attempt.payload);
+        }
+        failures.push(`gemini-api/${model} (${attempt.status}): ${attempt.error}`);
+      }
+    }
+
+    // 3. Fallback to Vertex Express only if key is AQ. and Gemini API did not accept it
+    if (apiKey.startsWith('AQ.')) {
+      const vertexAttempt = await tryGeminiVision(
+        'gemini-2.5-flash',
+        apiKey,
+        imageBase64,
+        mimeType,
+        prompt,
+        VERTEX_EXPRESS_MODELS_BASE
+      );
+      if (vertexAttempt.ok) {
+        return res.status(200).json(vertexAttempt.payload);
+      }
+      failures.push(`vertex/${vertexAttempt.status}: ${vertexAttempt.error}`);
+    }
+
+    if (primaryAuthFailure) {
+      return res.status(primaryAuthFailure.status).json({
+        error: `Gemini API key rejected (${primaryAuthFailure.status}): ${primaryAuthFailure.error}`,
+        failures,
+      });
     }
 
     return res.status(502).json({
