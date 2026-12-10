@@ -1,6 +1,5 @@
 // api/scan.js
-// Vercel Serverless Proxy for Gemini 2.5 Flash Vision Multi-Item Food Analyzer
-// Routes all keys (AIza... and Gemini API AQ.... auth keys) to Gemini API first.
+// Accuracy-First Vercel Serverless Proxy for Gemini 2.5 Flash Vision Multi-Item Food Analyzer
 
 const GEMINI_API_MODELS_BASE = [
   'https:',
@@ -19,6 +18,9 @@ const VERTEX_EXPRESS_MODELS_BASE = [
   'google',
   'models',
 ].join('/');
+
+// 55s per attempt keeps us safely inside Vercel Hobby's 60s maxDuration limit
+const MODEL_ATTEMPT_TIMEOUT_MS = 55000;
 
 function cleanEnv(val) {
   return String(val || '')
@@ -43,6 +45,19 @@ function extractErrorDetail(rawText) {
     // plain text fallback
   }
   return safe.replace(/\s+/g, ' ').trim().slice(0, 200);
+}
+
+async function fetchWithTimeout(url, options, timeoutMs = MODEL_ATTEMPT_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    clearTimeout(timer);
+    return res;
+  } catch (err) {
+    clearTimeout(timer);
+    throw err;
+  }
 }
 
 function extractJsonPayload(rawText) {
@@ -85,14 +100,14 @@ function normalizeAllergens(list) {
   list.forEach((raw) => {
     const s = String(raw || '').trim().toLowerCase();
     if (!s) return;
-    if (s.includes('dairy') || s.includes('milk') || s.includes('ghee') || s.includes('yogurt') || s.includes('cheese')) found.add('Dairy');
-    if (s.includes('gluten') || s.includes('wheat') || s.includes('flour') || s.includes('bread') || s.includes('roti') || s.includes('paratha')) found.add('Gluten');
+    if (s.includes('dairy') || s.includes('milk') || s.includes('ghee') || s.includes('yogurt') || s.includes('cheese') || s.includes('butter') || s.includes('paneer')) found.add('Dairy');
+    if (s.includes('gluten') || s.includes('wheat') || s.includes('flour') || s.includes('bread') || s.includes('roti') || s.includes('paratha') || s.includes('naan') || s.includes('pasta')) found.add('Gluten');
     if (s.includes('peanut')) found.add('Peanuts');
     if (s.includes('nut') && !s.includes('peanut')) found.add('Tree Nuts');
     if (s.includes('shellfish') || s.includes('shrimp') || s.includes('prawn') || s.includes('chingri') || s.includes('crab')) found.add('Shellfish');
     if (s.includes('soy')) found.add('Soy');
     if (s.includes('egg')) found.add('Eggs');
-    if (s.includes('fish') || s.includes('ilish') || s.includes('rui') || s.includes('rohu') || s.includes('salmon') || s.includes('shutki')) found.add('Fish');
+    if (s.includes('fish') || s.includes('ilish') || s.includes('rui') || s.includes('rohu') || s.includes('katla') || s.includes('salmon') || s.includes('shutki')) found.add('Fish');
     const exact = Array.from(STANDARD_ALLERGENS).find((a) => a.toLowerCase() === s);
     if (exact) found.add(exact);
   });
@@ -137,9 +152,9 @@ function sanitizeVisionPayload(parsed, model) {
 
   const items = rawItems
     .filter((item) => item && typeof item === 'object' && String(item.name || '').trim())
-    .slice(0, 12)
+    .slice(0, 14)
     .map((item, idx) => {
-      const confidence = Math.max(40, Math.min(99, Math.round(Number(item.confidence) || 86)));
+      const confidence = Math.max(40, Math.min(99, Math.round(Number(item.confidence) || 85)));
       return {
         uid: `vision-item-${idx}-${Date.now()}`,
         name: String(item.name).trim(),
@@ -187,19 +202,27 @@ function buildVisionPrompt(userAllergies = []) {
       ? userAllergies.join(', ')
       : 'None specified';
 
-  return `You are NutriSense Vision AI, an expert nutritionist specializing in Bangladeshi, South Asian, and global cuisines.
-
-Analyze the provided photo carefully and detect EVERY distinct food item or drink visible (for example, a Bangladeshi thali/plate may contain Steamed White Rice, Masoor Dal, Rui Fish Curry, Aloo Bhorta, Shak Bhaji, and Salad — list EACH visible food item separately!).
+  return `You are NutriSense Vision AI, a clinical-grade nutritionist specializing in Bangladeshi, South Asian, and global cuisines. Take your time and prioritize accuracy over speed.
 
 USER ALLERGIES TO WATCH FOR: ${allergyText}
 
-INSTRUCTIONS:
-1. If the photo does NOT contain any food or beverage, set "isFood": false and "items": [].
-2. For Bangladeshi/South Asian dishes, include both English and Bengali script in the name when applicable (e.g., "Steamed White Rice (সাদা ভাত)", "Rui Fish Curry (রুই মাছের ঝোল)", "Bhuna Khichuri (ভুনা খিচুড়ি)", "Aloo Bhorta (আলু ভর্তা)", "Kacchi Biryani (কাচ্চি বিরিয়ানি)", "Singara (সিঙ্গারা)", "Fuchka (ফুচকা)"). For global dishes, use clear English names.
-3. Estimate realistic portion size, approximate weight in grams, calories, proteinG, carbsG, fatG, fiberG, sodiumMg, and ironMg for EACH detected item based on what is visible in the photo.
-4. For "allergens", use ONLY standard names from this exact list when applicable: ["Dairy", "Gluten", "Peanuts", "Tree Nuts", "Shellfish", "Soy", "Eggs", "Fish"].
-5. For each item, provide "box_2d" as [ymin, xmin, ymax, xmax] normalized on a 0 to 1000 integer scale tightly bounding that specific food item in the image.
-6. Return ONLY valid JSON matching this exact schema (no markdown fences, no commentary):
+STEP-BY-STEP ANALYSIS PROTOCOL:
+1. FULL PLATE INVENTORY: Carefully inspect every region of the photo (main plate, small bowls, side dishes, salads, sauces, chutneys, bhorta, lemon wedges, drinks). List EVERY distinct edible food item or beverage separately. Never merge distinct dishes into one generic label. If no food/drink exists, set "isFood": false and "items": [].
+2. PRECISE DISH IDENTIFICATION:
+   - For Bangladeshi/South Asian dishes, examine grain type, spice/oil color, cut of meat/fish, and garnishes carefully (e.g., distinguish Kacchi Biryani vs Beef Tehari vs Morog Polao; Ilish vs Rui/Katla; Masoor Dal vs Mug Dal; Bhuna Khichuri vs Plain Rice; Aloo/Begun/Shutki Bhorta).
+   - Include both English and Bengali script for Bangladeshi/South Asian items (e.g., "Steamed White Rice (সাদা ভাত)", "Rui Fish Curry (রুই মাছের ঝোল)", "Bhuna Khichuri (ভুনা খিচুড়ি)", "Aloo Bhorta (আলু ভর্তা)"). Use clear English names for global dishes.
+   - Be honest with "confidence" (40-99): if two dishes look very similar visually (e.g. beef vs mutton curry), report 65-80 instead of exaggerating.
+3. REALISTIC PORTION & COOKED WEIGHT:
+   - Estimate cooked weight in grams ("estimatedWeightG") using visual scale cues (plate diameter ~25cm, cutlery, bowl depth, visible piece count).
+   - Account for realistic cooking oil, ghee, butter, or thick gravy visible in the dish.
+4. MATHEMATICAL MACRO CONSISTENCY:
+   - Calculate realistic proteinG, carbsG, fatG, fiberG, sodiumMg, and ironMg for the exact estimatedWeightG.
+   - Verify that "calories" closely matches (proteinG * 4) + (carbsG * 4) + (fatG * 9) within +-10%.
+5. ALLERGENS & BOUNDING BOXES:
+   - For "allergens", use ONLY values from: ["Dairy", "Gluten", "Peanuts", "Tree Nuts", "Shellfish", "Soy", "Eggs", "Fish"].
+   - Provide tight "box_2d" coordinates as [ymin, xmin, ymax, xmax] normalized on a 0-1000 integer scale around each specific food item.
+
+Return ONLY valid JSON matching this exact schema (no markdown fences, no extra text):
 
 {
   "isFood": true,
@@ -207,18 +230,18 @@ INSTRUCTIONS:
   "suggestedMealType": "Breakfast" | "Lunch" | "Snack" | "Dinner",
   "cuisineType": "Bangladeshi" | "South Asian" | "Global" | "Mixed",
   "containerLabel": "e.g. Ceramic Plate, Thali, Bowl, Street Box",
-  "nutritionNote": "1 short practical nutrition tip or observation about this meal",
+  "nutritionNote": "1 short practical nutrition observation about this meal's balance",
   "items": [
     {
       "name": "Dish Name",
-      "portion": "e.g. 1 cup (200g) or 2 pieces",
-      "estimatedWeightG": 200,
-      "calories": 260,
-      "proteinG": 5,
-      "carbsG": 57,
+      "portion": "e.g. 1.5 cups (240g) or 2 pieces",
+      "estimatedWeightG": 240,
+      "calories": 312,
+      "proteinG": 6,
+      "carbsG": 68,
       "fatG": 1,
       "fiberG": 1,
-      "sodiumMg": 10,
+      "sodiumMg": 15,
       "ironMg": 0.8,
       "confidence": 92,
       "allergens": [],
@@ -229,60 +252,49 @@ INSTRUCTIONS:
 }`;
 }
 
-async function discoverFlashModels(apiKey) {
-  try {
-    const res = await fetch(`${GEMINI_API_MODELS_BASE}?key=${encodeURIComponent(apiKey)}`);
-    if (!res.ok) return [];
-    const data = await res.json();
-    const models = Array.isArray(data?.models) ? data.models : [];
-
-    return models
-      .filter((m) => {
-        const methods = m.supportedGenerationMethods || [];
-        const name = String(m.name || '').toLowerCase();
-        return (
-          methods.includes('generateContent') &&
-          name.includes('gemini') &&
-          !name.includes('embedding') &&
-          !name.includes('image') &&
-          !name.includes('audio') &&
-          !name.includes('tts')
-        );
-      })
-      .map((m) => String(m.name).replace(/^models\//, ''))
-      .sort((a, b) => (a.includes('flash') ? 0 : 1) - (b.includes('flash') ? 0 : 1));
-  } catch {
-    return [];
-  }
-}
-
 async function tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt, baseUrl) {
   const endpoint = `${baseUrl}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const upstream = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: prompt },
+  // Leave thinkingConfig unset so Gemini 2.5 Flash uses its full dynamic reasoning for maximum accuracy
+  const generationConfig = {
+    temperature: 0.1,
+    responseMimeType: 'application/json',
+  };
+
+  let upstream;
+  try {
+    upstream = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
             {
-              inlineData: {
-                mimeType,
-                data: imageBase64,
-              },
+              role: 'user',
+              parts: [
+                { text: prompt },
+                {
+                  inlineData: {
+                    mimeType,
+                    data: imageBase64,
+                  },
+                },
+              ],
             },
           ],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
+          generationConfig,
+        }),
       },
-    }),
-  });
+      MODEL_ATTEMPT_TIMEOUT_MS
+    );
+  } catch (err) {
+    return {
+      ok: false,
+      status: err?.name === 'AbortError' ? 504 : 502,
+      error: err?.name === 'AbortError' ? 'Model analysis timed out' : redactSecrets(err?.message || 'Network error'),
+    };
+  }
 
   if (!upstream.ok) {
     const errText = await upstream.text().catch(() => '');
@@ -349,17 +361,11 @@ export default async function handler(req, res) {
 
     const prompt = buildVisionPrompt(userAllergies);
     const preferredModel = cleanEnv(process.env.GEMINI_VISION_MODEL) || 'gemini-2.5-flash';
+    // Prioritize highest-accuracy vision model first; only fall back if primary fails
     const candidates = Array.from(
-      new Set([
-        preferredModel,
-        'gemini-2.5-flash',
-        'gemini-2.5-flash-lite',
-        'gemini-2.0-flash',
-        'gemini-flash-latest',
-      ])
+      new Set([preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite'])
     );
 
-    // 1. Always try Gemini API (generativelanguage.googleapis.com) first
     const failures = [];
     let primaryAuthFailure = null;
 
@@ -382,28 +388,7 @@ export default async function handler(req, res) {
       }
     }
 
-    // 2. Dynamic model discovery on Gemini API (skip if key itself was rejected)
-    if (!primaryAuthFailure) {
-      const discovered = await discoverFlashModels(apiKey);
-      for (const model of discovered.slice(0, 3)) {
-        if (candidates.includes(model)) continue;
-        const attempt = await tryGeminiVision(
-          model,
-          apiKey,
-          imageBase64,
-          mimeType,
-          prompt,
-          GEMINI_API_MODELS_BASE
-        );
-        if (attempt.ok) {
-          return res.status(200).json(attempt.payload);
-        }
-        failures.push(`gemini-api/${model} (${attempt.status}): ${attempt.error}`);
-      }
-    }
-
-    // 3. Fallback to Vertex Express only if key is AQ. and Gemini API did not accept it
-    if (apiKey.startsWith('AQ.')) {
+    if (primaryAuthFailure && apiKey.startsWith('AQ.')) {
       const vertexAttempt = await tryGeminiVision(
         'gemini-2.5-flash',
         apiKey,
