@@ -1,9 +1,10 @@
 // src/services/geminiVisionScanner.js
-// Client service for Gemini Vision Multi-Item Food Detection + Live Camera Capture
+// Accuracy-First Client Service for Gemini 2.5 Flash Vision Multi-Item Food Detection + Live Camera Capture
 
-const MAX_IMAGE_DIMENSION = 1024;
-const JPEG_QUALITY = 0.82;
-const SCAN_TIMEOUT_MS = 35000;
+const MAX_IMAGE_DIMENSION = 1280;
+const JPEG_QUALITY = 0.88;
+const SCAN_TIMEOUT_MS = 120000; // Full 2-minute allowance for thorough vision reasoning
+const DEV_MODEL_TIMEOUT_MS = 120000;
 
 const GEMINI_API_MODELS_BASE = [
   'https:',
@@ -22,6 +23,17 @@ export const BOX_PALETTE = [
   '#A78BFA', // Violet
 ];
 
+const STANDARD_ALLERGENS = new Set([
+  'Dairy',
+  'Gluten',
+  'Peanuts',
+  'Tree Nuts',
+  'Shellfish',
+  'Soy',
+  'Eggs',
+  'Fish',
+]);
+
 function cleanEnv(val) {
   return String(val || '')
     .trim()
@@ -36,6 +48,26 @@ function redactSecrets(text) {
     .replace(/AQ\.[0-9A-Za-z\-_.]{10,}/g, 'AQ.***');
 }
 
+function normalizeAllergensClient(list) {
+  if (!Array.isArray(list)) return [];
+  const found = new Set();
+  list.forEach((raw) => {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s) return;
+    if (s.includes('dairy') || s.includes('milk') || s.includes('ghee') || s.includes('yogurt') || s.includes('cheese') || s.includes('butter') || s.includes('paneer')) found.add('Dairy');
+    if (s.includes('gluten') || s.includes('wheat') || s.includes('flour') || s.includes('bread') || s.includes('roti') || s.includes('paratha') || s.includes('naan') || s.includes('pasta')) found.add('Gluten');
+    if (s.includes('peanut')) found.add('Peanuts');
+    if (s.includes('nut') && !s.includes('peanut')) found.add('Tree Nuts');
+    if (s.includes('shellfish') || s.includes('shrimp') || s.includes('prawn') || s.includes('chingri') || s.includes('crab')) found.add('Shellfish');
+    if (s.includes('soy')) found.add('Soy');
+    if (s.includes('egg')) found.add('Eggs');
+    if (s.includes('fish') || s.includes('ilish') || s.includes('rui') || s.includes('rohu') || s.includes('katla') || s.includes('salmon') || s.includes('shutki')) found.add('Fish');
+    const exact = Array.from(STANDARD_ALLERGENS).find((a) => a.toLowerCase() === s);
+    if (exact) found.add(exact);
+  });
+  return Array.from(found);
+}
+
 function loadImage(src) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -47,8 +79,8 @@ function loadImage(src) {
 }
 
 /**
- * Resizes and compresses any image (uploaded file, preset, or camera capture) to JPEG <= 1024px
- * so it stays fast and well under Vercel's 4.5MB serverless request limit.
+ * Preserves high visual detail (up to 1280px, 88% JPEG quality) for accurate dish & portion recognition
+ * while staying comfortably under Vercel's 4.5MB serverless payload limit.
  */
 export async function compressImageForVision(imageSrc) {
   const img = await loadImage(imageSrc);
@@ -144,44 +176,110 @@ function attachBoxColors(payload) {
   };
 }
 
+function buildDevVisionPrompt(userAllergies = []) {
+  const allergyText =
+    Array.isArray(userAllergies) && userAllergies.length > 0
+      ? userAllergies.join(', ')
+      : 'None specified';
+
+  return `You are NutriSense Vision AI, a clinical-grade nutritionist specializing in Bangladeshi, South Asian, and global cuisines. Take your time and prioritize accuracy over speed.
+
+USER ALLERGIES TO WATCH FOR: ${allergyText}
+
+STEP-BY-STEP ANALYSIS PROTOCOL:
+1. FULL PLATE INVENTORY: Carefully inspect every region of the photo (main plate, small bowls, side dishes, salads, sauces, chutneys, bhorta, lemon wedges, drinks). List EVERY distinct edible food item or beverage separately. Never merge distinct dishes into one generic label. If no food/drink exists, set "isFood": false and "items": [].
+2. PRECISE DISH IDENTIFICATION:
+   - For Bangladeshi/South Asian dishes, examine grain type, spice/oil color, cut of meat/fish, and garnishes carefully (e.g., distinguish Kacchi Biryani vs Beef Tehari vs Morog Polao; Ilish vs Rui/Katla; Masoor Dal vs Mug Dal; Bhuna Khichuri vs Plain Rice; Aloo/Begun/Shutki Bhorta).
+   - Include both English and Bengali script for Bangladeshi/South Asian items (e.g., "Steamed White Rice (সাদা ভাত)", "Rui Fish Curry (রুই মাছের ঝোল)", "Bhuna Khichuri (ভুনা খিচুড়ি)", "Aloo Bhorta (আলু ভর্তা)"). Use clear English names for global dishes.
+   - Be honest with "confidence" (40-99): if two dishes look very similar visually, report 65-80 instead of exaggerating.
+3. REALISTIC PORTION & COOKED WEIGHT:
+   - Estimate cooked weight in grams ("estimatedWeightG") using visual scale cues (plate diameter ~25cm, cutlery, bowl depth, visible piece count).
+   - Account for realistic cooking oil, ghee, butter, or thick gravy visible in the dish.
+4. MATHEMATICAL MACRO CONSISTENCY:
+   - Calculate realistic proteinG, carbsG, fatG, fiberG, sodiumMg, and ironMg for the exact estimatedWeightG.
+   - Verify that "calories" closely matches (proteinG * 4) + (carbsG * 4) + (fatG * 9) within +-10%.
+5. ALLERGENS & BOUNDING BOXES:
+   - For "allergens", use ONLY values from: ["Dairy", "Gluten", "Peanuts", "Tree Nuts", "Shellfish", "Soy", "Eggs", "Fish"].
+   - Provide tight "box_2d" coordinates as [ymin, xmin, ymax, xmax] normalized on a 0-1000 integer scale around each specific food item.
+
+Return ONLY valid JSON matching this exact schema (no markdown fences, no extra text):
+
+{
+  "isFood": true,
+  "mealSummaryName": "Concise combined meal title",
+  "suggestedMealType": "Breakfast" | "Lunch" | "Snack" | "Dinner",
+  "cuisineType": "Bangladeshi" | "South Asian" | "Global" | "Mixed",
+  "containerLabel": "e.g. Ceramic Plate, Thali, Bowl, Street Box",
+  "nutritionNote": "1 short practical nutrition observation about this meal's balance",
+  "items": [
+    {
+      "name": "Dish Name",
+      "portion": "e.g. 1.5 cups (240g) or 2 pieces",
+      "estimatedWeightG": 240,
+      "calories": 312,
+      "proteinG": 6,
+      "carbsG": 68,
+      "fatG": 1,
+      "fiberG": 1,
+      "sodiumMg": 15,
+      "ironMg": 0.8,
+      "confidence": 92,
+      "allergens": [],
+      "ingredients": ["ingredient 1", "ingredient 2"],
+      "box_2d": [100, 100, 500, 500]
+    }
+  ]
+}`;
+}
+
 async function callDevGeminiVisionDirect(base64, mimeType, userAllergies = []) {
   const devApiKey = cleanEnv(import.meta.env?.VITE_GEMINI_API_KEY);
   if (!devApiKey) return null;
 
   const preferredModel = cleanEnv(import.meta.env?.VITE_GEMINI_VISION_MODEL) || 'gemini-2.5-flash';
   const models = Array.from(new Set([preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite']));
-  const allergyText = userAllergies.length ? userAllergies.join(', ') : 'None';
+  const prompt = buildDevVisionPrompt(userAllergies);
 
-  const prompt = `You are NutriSense Vision AI (Bangladeshi, South Asian & global nutrition expert).
-Detect EVERY distinct food item/drink visible in the photo (including multi-item plates).
-User allergies: ${allergyText}.
-Return ONLY valid JSON:
-{"isFood":true,"mealSummaryName":"string","suggestedMealType":"Breakfast|Lunch|Snack|Dinner","cuisineType":"Bangladeshi|South Asian|Global|Mixed","containerLabel":"Plate / Bowl","nutritionNote":"1 short tip","items":[{"name":"English (বাংলা নাম if Bangladeshi)","portion":"1 cup (200g)","estimatedWeightG":200,"calories":250,"proteinG":10,"carbsG":35,"fatG":8,"fiberG":3,"sodiumMg":300,"ironMg":1.5,"confidence":90,"allergens":[],"ingredients":["..."],"box_2d":[100,100,500,500]}]}`;
-
-  let lastError = 'Gemini Vision dev request failed.';
+  let lastError = 'Vision analysis timed out after 2 minutes. Please try again.';
 
   for (const model of models) {
     const endpoint = `${GEMINI_API_MODELS_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(devApiKey)}`;
 
-    const res = await fetchWithTimeout(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { text: prompt },
-              { inlineData: { mimeType, data: base64 } },
+    // Leave thinkingConfig unset so Gemini 2.5 Flash uses full dynamic reasoning for accuracy
+    const generationConfig = {
+      temperature: 0.1,
+      responseMimeType: 'application/json',
+    };
+
+    let res;
+    try {
+      res = await fetchWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: prompt },
+                  { inlineData: { mimeType, data: base64 } },
+                ],
+              },
             ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
+            generationConfig,
+          }),
         },
-      }),
-    });
+        DEV_MODEL_TIMEOUT_MS
+      );
+    } catch (err) {
+      lastError =
+        err?.name === 'AbortError'
+          ? 'Vision analysis timed out after 2 minutes. Please try again.'
+          : redactSecrets(err?.message || 'Network error');
+      continue;
+    }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
@@ -225,8 +323,8 @@ Return ONLY valid JSON:
         fiberG: Math.max(0, Math.round(Number(item.fiberG) || 0)),
         sodiumMg: Math.max(0, Math.round(Number(item.sodiumMg) || 0)),
         ironMg: Math.max(0, Math.round((Number(item.ironMg) || 0) * 10) / 10),
-        confidence: Math.max(40, Math.min(99, Math.round(Number(item.confidence) || 88))),
-        allergens: Array.isArray(item.allergens) ? item.allergens : [],
+        confidence: Math.max(40, Math.min(99, Math.round(Number(item.confidence) || 85))),
+        allergens: normalizeAllergensClient(item.allergens),
         ingredients: Array.isArray(item.ingredients) ? item.ingredients : [],
         box: normalizeBoxClient(item.box_2d, idx),
         selected: true,
@@ -276,7 +374,7 @@ export async function analyzeFoodWithGeminiVision(imageSrc, { userAllergies = []
   } catch (err) {
     serverErrMsg =
       err?.name === 'AbortError'
-        ? 'Vision analysis timed out. Please try again.'
+        ? 'Vision analysis timed out after 2 minutes. Please try again.'
         : redactSecrets(err?.message || 'Unable to reach /api/scan');
   }
 
@@ -453,7 +551,7 @@ export function openCameraCaptureModal({ onCapture, onFallbackFileCamera, onErro
     canvas.height = videoEl.videoHeight;
     const ctx = canvas.getContext('2d');
     ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
     closeModal();
     onCapture?.(dataUrl, `camera-meal-${Date.now()}.jpg`);
   });
