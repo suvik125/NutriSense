@@ -1,6 +1,14 @@
 // api/scan.js
 // Vercel Serverless Proxy for Gemini 2.5 Flash Vision Multi-Item Food Analyzer
 
+const GEMINI_MODELS_BASE = [
+  'https:',
+  '',
+  'generativelanguage.googleapis.com',
+  'v1beta',
+  'models',
+].join('/');
+
 function cleanEnv(val) {
   return String(val || '')
     .trim()
@@ -79,7 +87,6 @@ function normalizeBox(box2d, idx = 0) {
     return { x1, y1, x2, y2 };
   }
 
-  // Fallback box if model omitted box_2d
   const offset = (idx % 4) * 0.06;
   return {
     x1: Math.min(0.7, 0.1 + offset),
@@ -194,7 +201,7 @@ INSTRUCTIONS:
 }
 
 async function tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt) {
-  const endpoint = `[https://generativelanguage.googleapis.com/v1beta/models/$](https://generativelanguage.googleapis.com/v1beta/models/$){encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const endpoint = `${GEMINI_MODELS_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const upstream = await fetch(endpoint, {
     method: 'POST',
@@ -257,7 +264,6 @@ export default async function handler(req, res) {
     let mimeType = String(body.mimeType || 'image/jpeg').trim();
     const userAllergies = Array.isArray(body.userAllergies) ? body.userAllergies : [];
 
-    // Support full data URL if passed directly
     if (imageBase64.startsWith('data:')) {
       const match = /^data:([^;]+);base64,(.+)$/i.exec(imageBase64);
       if (match) {
@@ -270,7 +276,6 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Missing or invalid image data.' });
     }
 
-    // Guard against huge payloads (~3.5MB base64 cap)
     if (imageBase64.length > 4800000) {
       return res.status(413).json({ error: 'Image is too large. Please upload a smaller photo.' });
     }
