@@ -4,6 +4,13 @@
 const MAX_IMAGE_DIMENSION = 1024;
 const JPEG_QUALITY = 0.82;
 const SCAN_TIMEOUT_MS = 35000;
+const GEMINI_MODELS_BASE = [
+  'https:',
+  '',
+  'generativelanguage.googleapis.com',
+  'v1beta',
+  'models',
+].join('/');
 
 export const BOX_PALETTE = [
   '#B8F527', // Neon Lime
@@ -142,7 +149,7 @@ User allergies: ${allergyText}.
 Return ONLY valid JSON:
 {"isFood":true,"mealSummaryName":"string","suggestedMealType":"Breakfast|Lunch|Snack|Dinner","cuisineType":"Bangladeshi|South Asian|Global|Mixed","containerLabel":"Plate / Bowl","nutritionNote":"1 short tip","items":[{"name":"English (বাংলা নাম if Bangladeshi)","portion":"1 cup (200g)","estimatedWeightG":200,"calories":250,"proteinG":10,"carbsG":35,"fatG":8,"fiberG":3,"sodiumMg":300,"ironMg":1.5,"confidence":90,"allergens":[],"ingredients":["..."],"box_2d":[100,100,500,500]}]}`;
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(devApiKey)}`;
+  const endpoint = `${GEMINI_MODELS_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(devApiKey)}`;
 
   const res = await fetchWithTimeout(endpoint, {
     method: 'POST',
@@ -391,7 +398,6 @@ export function openCameraCaptureModal({ onCapture, onFallbackFileCamera, onErro
       if (shutterBtn) shutterBtn.disabled = false;
     } catch (err) {
       closeModal();
-      // Fall back to native mobile camera picker if stream is blocked or unavailable
       if (onFallbackFileCamera) {
         onFallbackFileCamera();
       } else {
