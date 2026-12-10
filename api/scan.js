@@ -1,11 +1,22 @@
 // api/scan.js
-// Vercel Serverless Proxy for Gemini 2.5 Flash Vision Multi-Item Food Analyzer
+// Vercel Serverless Proxy for Gemini Vision Multi-Item Food Analyzer
+// Supports both Google AI Studio keys (AIza...) and Vertex AI Express keys (AQ....)
 
-const GEMINI_MODELS_BASE = [
+const AI_STUDIO_MODELS_BASE = [
   'https:',
   '',
   'generativelanguage.googleapis.com',
   'v1beta',
+  'models',
+].join('/');
+
+const VERTEX_EXPRESS_MODELS_BASE = [
+  'https:',
+  '',
+  'aiplatform.googleapis.com',
+  'v1',
+  'publishers',
+  'google',
   'models',
 ].join('/');
 
@@ -14,6 +25,24 @@ function cleanEnv(val) {
     .trim()
     .replace(/^['"]+|['"]+$/g, '')
     .trim();
+}
+
+function redactSecrets(text) {
+  return String(text || '')
+    .replace(/key=[^&\s"']+/gi, 'key=REDACTED')
+    .replace(/AIza[0-9A-Za-z\-_]{10,}/g, 'AIza***')
+    .replace(/AQ\.[0-9A-Za-z\-_.]{10,}/g, 'AQ.***');
+}
+
+function extractErrorDetail(rawText) {
+  const safe = redactSecrets(rawText);
+  try {
+    const obj = JSON.parse(safe);
+    if (obj?.error?.message) return String(obj.error.message).slice(0, 180);
+  } catch {
+    // plain text fallback
+  }
+  return safe.replace(/\s+/g, ' ').trim().slice(0, 180);
 }
 
 function extractJsonPayload(rawText) {
@@ -200,8 +229,36 @@ INSTRUCTIONS:
 }`;
 }
 
-async function tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt) {
-  const endpoint = `${GEMINI_MODELS_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+async function discoverFlashModels(apiKey) {
+  if (apiKey.startsWith('AQ.')) return [];
+  try {
+    const res = await fetch(`${AI_STUDIO_MODELS_BASE}?key=${encodeURIComponent(apiKey)}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const models = Array.isArray(data?.models) ? data.models : [];
+
+    return models
+      .filter((m) => {
+        const methods = m.supportedGenerationMethods || [];
+        const name = String(m.name || '').toLowerCase();
+        return (
+          methods.includes('generateContent') &&
+          name.includes('gemini') &&
+          !name.includes('embedding') &&
+          !name.includes('image') &&
+          !name.includes('audio') &&
+          !name.includes('tts')
+        );
+      })
+      .map((m) => String(m.name).replace(/^models\//, ''))
+      .sort((a, b) => (a.includes('flash') ? 0 : 1) - (b.includes('flash') ? 0 : 1));
+  } catch {
+    return [];
+  }
+}
+
+async function tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt, baseUrl) {
+  const endpoint = `${baseUrl}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const upstream = await fetch(endpoint, {
     method: 'POST',
@@ -213,8 +270,8 @@ async function tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt) {
           parts: [
             { text: prompt },
             {
-              inline_data: {
-                mime_type: mimeType,
+              inlineData: {
+                mimeType,
                 data: imageBase64,
               },
             },
@@ -230,13 +287,24 @@ async function tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt) {
 
   if (!upstream.ok) {
     const errText = await upstream.text().catch(() => '');
-    return { ok: false, status: upstream.status, error: errText.slice(0, 260) };
+    return {
+      ok: false,
+      status: upstream.status,
+      error: extractErrorDetail(errText) || `HTTP ${upstream.status}`,
+    };
   }
 
   const data = await upstream.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const rawText = parts
+    .filter((p) => !p?.thought && typeof p?.text === 'string')
+    .map((p) => p.text)
+    .join('\n')
+    .trim();
+
   if (!rawText) {
-    return { ok: false, status: 502, error: 'Empty response from Gemini Vision' };
+    const finishReason = data?.candidates?.[0]?.finishReason || 'EMPTY';
+    return { ok: false, status: 502, error: `Empty candidate text (${finishReason})` };
   }
 
   const parsed = extractJsonPayload(rawText);
@@ -283,26 +351,70 @@ export default async function handler(req, res) {
     const prompt = buildVisionPrompt(userAllergies);
     const preferredModel = cleanEnv(process.env.GEMINI_VISION_MODEL) || 'gemini-2.5-flash';
     const candidates = Array.from(
-      new Set([preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'])
+      new Set([
+        preferredModel,
+        'gemini-2.5-flash',
+        'gemini-2.5-flash-lite',
+        'gemini-2.0-flash',
+        'gemini-flash-latest',
+      ])
     );
+
+    const isVertexExpressKey = apiKey.startsWith('AQ.');
+    const primaryBase = isVertexExpressKey ? VERTEX_EXPRESS_MODELS_BASE : AI_STUDIO_MODELS_BASE;
+    const secondaryBase = isVertexExpressKey ? AI_STUDIO_MODELS_BASE : VERTEX_EXPRESS_MODELS_BASE;
 
     const failures = [];
     for (const model of candidates) {
-      const attempt = await tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt);
+      const attempt = await tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt, primaryBase);
       if (attempt.ok) {
         return res.status(200).json(attempt.payload);
       }
-      failures.push(`${model}:${attempt.status}`);
+      failures.push(`${model} (${attempt.status}): ${attempt.error}`);
       if (attempt.status === 401 || attempt.status === 403) {
-        return res.status(attempt.status).json({ error: `Gemini API key rejected (${attempt.status})` });
+        return res.status(attempt.status).json({
+          error: `Gemini API key rejected (${attempt.status}): ${attempt.error}`,
+        });
       }
     }
 
+    // Try secondary endpoint once if key prefix didn't match primary endpoint
+    const fallbackAttempt = await tryGeminiVision(
+      'gemini-2.5-flash',
+      apiKey,
+      imageBase64,
+      mimeType,
+      prompt,
+      secondaryBase
+    );
+    if (fallbackAttempt.ok) {
+      return res.status(200).json(fallbackAttempt.payload);
+    }
+    failures.push(`fallback-endpoint (${fallbackAttempt.status}): ${fallbackAttempt.error}`);
+
+    // Dynamic model discovery for AI Studio keys
+    const discovered = await discoverFlashModels(apiKey);
+    for (const model of discovered.slice(0, 3)) {
+      if (candidates.includes(model)) continue;
+      const attempt = await tryGeminiVision(
+        model,
+        apiKey,
+        imageBase64,
+        mimeType,
+        prompt,
+        AI_STUDIO_MODELS_BASE
+      );
+      if (attempt.ok) {
+        return res.status(200).json(attempt.payload);
+      }
+      failures.push(`${model} (${attempt.status}): ${attempt.error}`);
+    }
+
     return res.status(502).json({
-      error: 'Gemini Vision could not analyze the image right now. Please try again.',
+      error: `Gemini Vision failed — ${failures[0] || 'No working model succeeded'}`,
       failures,
     });
   } catch (err) {
-    return res.status(500).json({ error: err?.message || 'Vision scan server error' });
+    return res.status(500).json({ error: redactSecrets(err?.message || 'Vision scan server error') });
   }
 }
