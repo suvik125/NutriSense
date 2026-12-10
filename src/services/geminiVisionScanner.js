@@ -1,5 +1,5 @@
 // src/services/geminiVisionScanner.js
-// Accuracy-First Client Service for Gemini 2.5 Flash Vision Multi-Item Food Detection + Live Camera Capture
+// Accuracy-First Client Service for Gemini Vision Multi-Item Food Detection + Live Camera Capture
 
 const MAX_IMAGE_DIMENSION = 1280;
 const JPEG_QUALITY = 0.88;
@@ -191,7 +191,7 @@ STEP-BY-STEP ANALYSIS PROTOCOL:
 2. PRECISE DISH IDENTIFICATION:
    - For Bangladeshi/South Asian dishes, examine grain type, spice/oil color, cut of meat/fish, and garnishes carefully (e.g., distinguish Kacchi Biryani vs Beef Tehari vs Morog Polao; Ilish vs Rui/Katla; Masoor Dal vs Mug Dal; Bhuna Khichuri vs Plain Rice; Aloo/Begun/Shutki Bhorta).
    - Include both English and Bengali script for Bangladeshi/South Asian items (e.g., "Steamed White Rice (সাদা ভাত)", "Rui Fish Curry (রুই মাছের ঝোল)", "Bhuna Khichuri (ভুনা খিচুড়ি)", "Aloo Bhorta (আলু ভর্তা)"). Use clear English names for global dishes.
-   - Be honest with "confidence" (40-99): if two dishes look very similar visually, report 65-80 instead of exaggerating.
+   - Be honest with "confidence" (40-99): if two dishes look very similar visually (e.g. beef vs mutton curry), report 65-80 instead of exaggerating.
 3. REALISTIC PORTION & COOKED WEIGHT:
    - Estimate cooked weight in grams ("estimatedWeightG") using visual scale cues (plate diameter ~25cm, cutlery, bowl depth, visible piece count).
    - Account for realistic cooking oil, ghee, butter, or thick gravy visible in the dish.
@@ -232,107 +232,165 @@ Return ONLY valid JSON matching this exact schema (no markdown fences, no extra 
 }`;
 }
 
+async function discoverDevActiveModels(devApiKey) {
+  try {
+    const res = await fetchWithTimeout(
+      `${GEMINI_API_MODELS_BASE}?key=${encodeURIComponent(devApiKey)}`,
+      { method: 'GET' },
+      10000
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const models = Array.isArray(data?.models) ? data.models : [];
+
+    return models
+      .filter((m) => {
+        const methods = m.supportedGenerationMethods || [];
+        const name = String(m.name || '').toLowerCase();
+        return (
+          methods.includes('generateContent') &&
+          name.includes('gemini') &&
+          !name.includes('embedding') &&
+          !name.includes('imagen') &&
+          !name.includes('image') &&
+          !name.includes('audio') &&
+          !name.includes('tts') &&
+          !name.includes('robotics')
+        );
+      })
+      .map((m) => String(m.name).replace(/^models\//, ''))
+      .sort((a, b) => {
+        const score = (id) => {
+          let s = 0;
+          if (id.includes('3.5')) s += 40;
+          else if (id.includes('3.0') || id.includes('3-')) s += 30;
+          if (id.includes('flash')) s += 20;
+          if (id.includes('pro')) s += 10;
+          if (id.includes('lite')) s += 5;
+          return s;
+        };
+        return score(b) - score(a);
+      });
+  } catch {
+    return [];
+  }
+}
+
 async function callDevGeminiVisionDirect(base64, mimeType, userAllergies = []) {
   const devApiKey = cleanEnv(import.meta.env?.VITE_GEMINI_API_KEY);
   if (!devApiKey) return null;
 
-  const preferredModel = cleanEnv(import.meta.env?.VITE_GEMINI_VISION_MODEL) || 'gemini-2.5-flash';
-  const models = Array.from(new Set([preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite']));
+  const preferredModel = cleanEnv(import.meta.env?.VITE_GEMINI_VISION_MODEL) || 'gemini-3.5-flash-lite';
+  const initialModels = Array.from(
+    new Set([preferredModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest'])
+  );
   const prompt = buildDevVisionPrompt(userAllergies);
 
   let lastError = 'Vision analysis timed out after 2 minutes. Please try again.';
+  const tried = new Set();
 
-  for (const model of models) {
-    const endpoint = `${GEMINI_API_MODELS_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(devApiKey)}`;
+  const tryModelsList = async (modelList) => {
+    for (const model of modelList) {
+      if (tried.has(model)) continue;
+      tried.add(model);
 
-    // Leave thinkingConfig unset so Gemini 2.5 Flash uses full dynamic reasoning for accuracy
-    const generationConfig = {
-      temperature: 0.1,
-      responseMimeType: 'application/json',
-    };
+      const endpoint = `${GEMINI_API_MODELS_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(devApiKey)}`;
+      const generationConfig = {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+      };
 
-    let res;
-    try {
-      res = await fetchWithTimeout(
-        endpoint,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  { text: prompt },
-                  { inlineData: { mimeType, data: base64 } },
-                ],
-              },
-            ],
-            generationConfig,
-          }),
-        },
-        DEV_MODEL_TIMEOUT_MS
-      );
-    } catch (err) {
-      lastError =
-        err?.name === 'AbortError'
-          ? 'Vision analysis timed out after 2 minutes. Please try again.'
-          : redactSecrets(err?.message || 'Network error');
-      continue;
-    }
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      lastError = `Gemini API error (${res.status}): ${redactSecrets(errText).slice(0, 180)}`;
-      if (res.status === 401 || res.status === 403) {
-        throw new Error(lastError);
+      let res;
+      try {
+        res = await fetchWithTimeout(
+          endpoint,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    { text: prompt },
+                    { inlineData: { mimeType, data: base64 } },
+                  ],
+                },
+              ],
+              generationConfig,
+            }),
+          },
+          DEV_MODEL_TIMEOUT_MS
+        );
+      } catch (err) {
+        lastError =
+          err?.name === 'AbortError'
+            ? 'Vision analysis timed out after 2 minutes. Please try again.'
+            : redactSecrets(err?.message || 'Network error');
+        continue;
       }
-      continue;
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        lastError = `Gemini API error (${res.status}): ${redactSecrets(errText).slice(0, 180)}`;
+        if (res.status === 401 || res.status === 403) {
+          throw new Error(lastError);
+        }
+        continue;
+      }
+
+      const data = await res.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const rawText = parts
+        .filter((p) => !p?.thought && typeof p?.text === 'string')
+        .map((p) => p.text)
+        .join('\n')
+        .trim();
+
+      const parsed = extractJsonLoose(rawText);
+      if (!parsed) {
+        lastError = 'Invalid JSON from Gemini Vision';
+        continue;
+      }
+
+      return attachBoxColors({
+        isFood: parsed.isFood !== false && Array.isArray(parsed.items) && parsed.items.length > 0,
+        mealSummaryName: parsed.mealSummaryName || parsed.items?.[0]?.name || 'Analyzed Meal',
+        suggestedMealType: parsed.suggestedMealType || 'Lunch',
+        cuisineType: parsed.cuisineType || 'Mixed',
+        containerLabel: parsed.containerLabel || 'Plate / Bowl',
+        nutritionNote: parsed.nutritionNote || '',
+        items: (parsed.items || []).map((item, idx) => ({
+          uid: `vision-item-${idx}-${Date.now()}`,
+          name: String(item.name || 'Food Item').trim(),
+          portion: String(item.portion || '1 serving').trim(),
+          estimatedWeightG: Math.max(5, Math.round(Number(item.estimatedWeightG) || 150)),
+          calories: Math.max(0, Math.round(Number(item.calories) || 0)),
+          proteinG: Math.max(0, Math.round(Number(item.proteinG) || 0)),
+          carbsG: Math.max(0, Math.round(Number(item.carbsG) || 0)),
+          fatG: Math.max(0, Math.round(Number(item.fatG) || 0)),
+          fiberG: Math.max(0, Math.round(Number(item.fiberG) || 0)),
+          sodiumMg: Math.max(0, Math.round(Number(item.sodiumMg) || 0)),
+          ironMg: Math.max(0, Math.round((Number(item.ironMg) || 0) * 10) / 10),
+          confidence: Math.max(40, Math.min(99, Math.round(Number(item.confidence) || 85))),
+          allergens: normalizeAllergensClient(item.allergens),
+          ingredients: Array.isArray(item.ingredients) ? item.ingredients : [],
+          box: normalizeBoxClient(item.box_2d, idx),
+          selected: true,
+          portionMultiplier: 1,
+        })),
+        modelUsed: `${model} (dev)`,
+      });
     }
+    return null;
+  };
 
-    const data = await res.json();
-    const parts = data?.candidates?.[0]?.content?.parts || [];
-    const rawText = parts
-      .filter((p) => !p?.thought && typeof p?.text === 'string')
-      .map((p) => p.text)
-      .join('\n')
-      .trim();
+  const primaryHit = await tryModelsList(initialModels);
+  if (primaryHit) return primaryHit;
 
-    const parsed = extractJsonLoose(rawText);
-    if (!parsed) {
-      lastError = 'Invalid JSON from Gemini Vision';
-      continue;
-    }
-
-    return attachBoxColors({
-      isFood: parsed.isFood !== false && Array.isArray(parsed.items) && parsed.items.length > 0,
-      mealSummaryName: parsed.mealSummaryName || parsed.items?.[0]?.name || 'Analyzed Meal',
-      suggestedMealType: parsed.suggestedMealType || 'Lunch',
-      cuisineType: parsed.cuisineType || 'Mixed',
-      containerLabel: parsed.containerLabel || 'Plate / Bowl',
-      nutritionNote: parsed.nutritionNote || '',
-      items: (parsed.items || []).map((item, idx) => ({
-        uid: `vision-item-${idx}-${Date.now()}`,
-        name: String(item.name || 'Food Item').trim(),
-        portion: String(item.portion || '1 serving').trim(),
-        estimatedWeightG: Math.max(5, Math.round(Number(item.estimatedWeightG) || 150)),
-        calories: Math.max(0, Math.round(Number(item.calories) || 0)),
-        proteinG: Math.max(0, Math.round(Number(item.proteinG) || 0)),
-        carbsG: Math.max(0, Math.round(Number(item.carbsG) || 0)),
-        fatG: Math.max(0, Math.round(Number(item.fatG) || 0)),
-        fiberG: Math.max(0, Math.round(Number(item.fiberG) || 0)),
-        sodiumMg: Math.max(0, Math.round(Number(item.sodiumMg) || 0)),
-        ironMg: Math.max(0, Math.round((Number(item.ironMg) || 0) * 10) / 10),
-        confidence: Math.max(40, Math.min(99, Math.round(Number(item.confidence) || 85))),
-        allergens: normalizeAllergensClient(item.allergens),
-        ingredients: Array.isArray(item.ingredients) ? item.ingredients : [],
-        box: normalizeBoxClient(item.box_2d, idx),
-        selected: true,
-        portionMultiplier: 1,
-      })),
-      modelUsed: `${model} (dev)`,
-    });
-  }
+  const discovered = await discoverDevActiveModels(devApiKey);
+  const discoveredHit = await tryModelsList(discovered.slice(0, 4));
+  if (discoveredHit) return discoveredHit;
 
   throw new Error(lastError);
 }
