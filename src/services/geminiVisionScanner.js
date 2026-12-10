@@ -5,21 +5,11 @@ const MAX_IMAGE_DIMENSION = 1024;
 const JPEG_QUALITY = 0.82;
 const SCAN_TIMEOUT_MS = 35000;
 
-const AI_STUDIO_MODELS_BASE = [
+const GEMINI_API_MODELS_BASE = [
   'https:',
   '',
   'generativelanguage.googleapis.com',
   'v1beta',
-  'models',
-].join('/');
-
-const VERTEX_EXPRESS_MODELS_BASE = [
-  'https:',
-  '',
-  'aiplatform.googleapis.com',
-  'v1',
-  'publishers',
-  'google',
   'models',
 ].join('/');
 
@@ -158,7 +148,8 @@ async function callDevGeminiVisionDirect(base64, mimeType, userAllergies = []) {
   const devApiKey = cleanEnv(import.meta.env?.VITE_GEMINI_API_KEY);
   if (!devApiKey) return null;
 
-  const model = cleanEnv(import.meta.env?.VITE_GEMINI_VISION_MODEL) || 'gemini-2.5-flash';
+  const preferredModel = cleanEnv(import.meta.env?.VITE_GEMINI_VISION_MODEL) || 'gemini-2.5-flash';
+  const models = Array.from(new Set([preferredModel, 'gemini-2.5-flash', 'gemini-2.5-flash-lite']));
   const allergyText = userAllergies.length ? userAllergies.join(', ') : 'None';
 
   const prompt = `You are NutriSense Vision AI (Bangladeshi, South Asian & global nutrition expert).
@@ -167,73 +158,85 @@ User allergies: ${allergyText}.
 Return ONLY valid JSON:
 {"isFood":true,"mealSummaryName":"string","suggestedMealType":"Breakfast|Lunch|Snack|Dinner","cuisineType":"Bangladeshi|South Asian|Global|Mixed","containerLabel":"Plate / Bowl","nutritionNote":"1 short tip","items":[{"name":"English (বাংলা নাম if Bangladeshi)","portion":"1 cup (200g)","estimatedWeightG":200,"calories":250,"proteinG":10,"carbsG":35,"fatG":8,"fiberG":3,"sodiumMg":300,"ironMg":1.5,"confidence":90,"allergens":[],"ingredients":["..."],"box_2d":[100,100,500,500]}]}`;
 
-  const baseUrl = devApiKey.startsWith('AQ.') ? VERTEX_EXPRESS_MODELS_BASE : AI_STUDIO_MODELS_BASE;
-  const endpoint = `${baseUrl}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(devApiKey)}`;
+  let lastError = 'Gemini Vision dev request failed.';
 
-  const res = await fetchWithTimeout(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: prompt },
-            { inlineData: { mimeType, data: base64 } },
-          ],
+  for (const model of models) {
+    const endpoint = `${GEMINI_API_MODELS_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(devApiKey)}`;
+
+    const res = await fetchWithTimeout(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: prompt },
+              { inlineData: { mimeType, data: base64 } },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json',
         },
-      ],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
+      }),
+    });
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini Vision error (${res.status}): ${redactSecrets(errText).slice(0, 160)}`);
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      lastError = `Gemini API error (${res.status}): ${redactSecrets(errText).slice(0, 180)}`;
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(lastError);
+      }
+      continue;
+    }
+
+    const data = await res.json();
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const rawText = parts
+      .filter((p) => !p?.thought && typeof p?.text === 'string')
+      .map((p) => p.text)
+      .join('\n')
+      .trim();
+
+    const parsed = extractJsonLoose(rawText);
+    if (!parsed) {
+      lastError = 'Invalid JSON from Gemini Vision';
+      continue;
+    }
+
+    return attachBoxColors({
+      isFood: parsed.isFood !== false && Array.isArray(parsed.items) && parsed.items.length > 0,
+      mealSummaryName: parsed.mealSummaryName || parsed.items?.[0]?.name || 'Analyzed Meal',
+      suggestedMealType: parsed.suggestedMealType || 'Lunch',
+      cuisineType: parsed.cuisineType || 'Mixed',
+      containerLabel: parsed.containerLabel || 'Plate / Bowl',
+      nutritionNote: parsed.nutritionNote || '',
+      items: (parsed.items || []).map((item, idx) => ({
+        uid: `vision-item-${idx}-${Date.now()}`,
+        name: String(item.name || 'Food Item').trim(),
+        portion: String(item.portion || '1 serving').trim(),
+        estimatedWeightG: Math.max(5, Math.round(Number(item.estimatedWeightG) || 150)),
+        calories: Math.max(0, Math.round(Number(item.calories) || 0)),
+        proteinG: Math.max(0, Math.round(Number(item.proteinG) || 0)),
+        carbsG: Math.max(0, Math.round(Number(item.carbsG) || 0)),
+        fatG: Math.max(0, Math.round(Number(item.fatG) || 0)),
+        fiberG: Math.max(0, Math.round(Number(item.fiberG) || 0)),
+        sodiumMg: Math.max(0, Math.round(Number(item.sodiumMg) || 0)),
+        ironMg: Math.max(0, Math.round((Number(item.ironMg) || 0) * 10) / 10),
+        confidence: Math.max(40, Math.min(99, Math.round(Number(item.confidence) || 88))),
+        allergens: Array.isArray(item.allergens) ? item.allergens : [],
+        ingredients: Array.isArray(item.ingredients) ? item.ingredients : [],
+        box: normalizeBoxClient(item.box_2d, idx),
+        selected: true,
+        portionMultiplier: 1,
+      })),
+      modelUsed: `${model} (dev)`,
+    });
   }
 
-  const data = await res.json();
-  const parts = data?.candidates?.[0]?.content?.parts || [];
-  const rawText = parts
-    .filter((p) => !p?.thought && typeof p?.text === 'string')
-    .map((p) => p.text)
-    .join('\n')
-    .trim();
-
-  const parsed = extractJsonLoose(rawText);
-  if (!parsed) throw new Error('Invalid JSON from Gemini Vision');
-
-  return attachBoxColors({
-    isFood: parsed.isFood !== false && Array.isArray(parsed.items) && parsed.items.length > 0,
-    mealSummaryName: parsed.mealSummaryName || parsed.items?.[0]?.name || 'Analyzed Meal',
-    suggestedMealType: parsed.suggestedMealType || 'Lunch',
-    cuisineType: parsed.cuisineType || 'Mixed',
-    containerLabel: parsed.containerLabel || 'Plate / Bowl',
-    nutritionNote: parsed.nutritionNote || '',
-    items: (parsed.items || []).map((item, idx) => ({
-      uid: `vision-item-${idx}-${Date.now()}`,
-      name: String(item.name || 'Food Item').trim(),
-      portion: String(item.portion || '1 serving').trim(),
-      estimatedWeightG: Math.max(5, Math.round(Number(item.estimatedWeightG) || 150)),
-      calories: Math.max(0, Math.round(Number(item.calories) || 0)),
-      proteinG: Math.max(0, Math.round(Number(item.proteinG) || 0)),
-      carbsG: Math.max(0, Math.round(Number(item.carbsG) || 0)),
-      fatG: Math.max(0, Math.round(Number(item.fatG) || 0)),
-      fiberG: Math.max(0, Math.round(Number(item.fiberG) || 0)),
-      sodiumMg: Math.max(0, Math.round(Number(item.sodiumMg) || 0)),
-      ironMg: Math.max(0, Math.round((Number(item.ironMg) || 0) * 10) / 10),
-      confidence: Math.max(40, Math.min(99, Math.round(Number(item.confidence) || 88))),
-      allergens: Array.isArray(item.allergens) ? item.allergens : [],
-      ingredients: Array.isArray(item.ingredients) ? item.ingredients : [],
-      box: normalizeBoxClient(item.box_2d, idx),
-      selected: true,
-      portionMultiplier: 1,
-    })),
-    modelUsed: `${model} (dev)`,
-  });
+  throw new Error(lastError);
 }
 
 /**
