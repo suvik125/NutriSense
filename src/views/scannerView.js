@@ -6,29 +6,111 @@ import {
   getAllSelectableFoodProfiles,
   resolveNutritionFromKey,
 } from '../data/yoloFoodCatalog.js';
-import { runDualYoloFoodAnalysis } from '../services/yoloFoodDetector.js';
+import {
+  BOX_PALETTE,
+  analyzeFoodWithGeminiVision,
+  openCameraCaptureModal,
+} from '../services/geminiVisionScanner.js';
 import { findAllergyConflicts } from '../utils/nutrition.js';
 import { showToast } from '../components/toast.js';
 
-function renderBoundingBoxes(boxes = []) {
-  if (!boxes || boxes.length === 0) return '';
-  return boxes
-    .map((b) => {
+function esc(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function summarizeSelectedItems(items = [], fallbackName = 'Analyzed Meal') {
+  const active = items.filter((item) => item.selected !== false);
+  const totals = active.reduce(
+    (acc, item) => {
+      const mult = Number(item.portionMultiplier) || 1;
+      acc.calories += Math.round((Number(item.calories) || 0) * mult);
+      acc.proteinG += Math.round((Number(item.proteinG) || 0) * mult);
+      acc.carbsG += Math.round((Number(item.carbsG) || 0) * mult);
+      acc.fatG += Math.round((Number(item.fatG) || 0) * mult);
+      acc.fiberG += Math.round((Number(item.fiberG) || 0) * mult);
+      acc.sodiumMg += Math.round((Number(item.sodiumMg) || 0) * mult);
+      acc.ironMg += (Number(item.ironMg) || 0) * mult;
+      (item.allergens || []).forEach((a) => acc.allergenSet.add(a));
+      (item.ingredients || []).forEach((ing) => acc.ingredientSet.add(ing));
+      acc.confidenceSum += Number(item.confidence) || 90;
+      return acc;
+    },
+    {
+      calories: 0,
+      proteinG: 0,
+      carbsG: 0,
+      fatG: 0,
+      fiberG: 0,
+      sodiumMg: 0,
+      ironMg: 0,
+      allergenSet: new Set(),
+      ingredientSet: new Set(),
+      confidenceSum: 0,
+    }
+  );
+
+  const avgConfidence =
+    active.length > 0 ? Math.round(totals.confidenceSum / active.length) : 90;
+
+  const combinedName =
+    active.length === 1
+      ? active[0].name
+      : active.length === 2
+        ? `${active[0].name} & ${active[1].name}`
+        : active.length > 2
+          ? `${active[0].name}, ${active[1].name} + ${active.length - 2} more`
+          : fallbackName;
+
+  const combinedPortion =
+    active.length === 1
+      ? `${active[0].portion}${active[0].portionMultiplier !== 1 ? ` (${active[0].portionMultiplier}x)` : ''}`
+      : `${active.length} items detected`;
+
+  return {
+    name: combinedName,
+    portion: combinedPortion,
+    calories: totals.calories,
+    proteinG: totals.proteinG,
+    carbsG: totals.carbsG,
+    fatG: totals.fatG,
+    fiberG: totals.fiberG,
+    sodiumMg: totals.sodiumMg,
+    ironMg: Math.round(totals.ironMg * 10) / 10,
+    confidence: avgConfidence,
+    allergens: Array.from(totals.allergenSet),
+    ingredients: Array.from(totals.ingredientSet).slice(0, 8),
+    items: active,
+  };
+}
+
+function renderBoundingBoxes(items = []) {
+  const visible = (items || []).filter((item) => item.selected !== false && item.box);
+  if (visible.length === 0) return '';
+
+  return visible
+    .map((item, idx) => {
+      const b = item.box;
       const left = Math.round(b.x1 * 100);
       const top = Math.round(b.y1 * 100);
-      const width = Math.max(12, Math.round((b.x2 - b.x1) * 100));
-      const height = Math.max(12, Math.round((b.y2 - b.y1) * 100));
-      const borderColor = b.color || '#B8F527';
+      const width = Math.max(10, Math.round((b.x2 - b.x1) * 100));
+      const height = Math.max(10, Math.round((b.y2 - b.y1) * 100));
+      const color = item.color || BOX_PALETTE[idx % BOX_PALETTE.length];
+      const shortName = item.name.length > 26 ? `${item.name.slice(0, 25)}…` : item.name;
+
       return `
         <div
           class="absolute pointer-events-none transition-all duration-300 z-10"
-          style="left:${left}%; top:${top}%; width:${width}%; height:${height}%; border: 2px solid ${borderColor}; border-radius: 12px; box-shadow: 0 0 12px ${borderColor}40;"
+          style="left:${left}%; top:${top}%; width:${width}%; height:${height}%; border: 2px solid ${color}; border-radius: 12px; box-shadow: 0 0 12px ${color}40;"
         >
           <span
             class="absolute -top-6 left-0 px-2 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap shadow"
-            style="background:${borderColor}; color:#090A0C;"
+            style="background:${color}; color:#090A0C;"
           >
-            ${b.modelTag}: ${b.label}
+            ${esc(shortName)} (${Math.round(item.confidence || 90)}%)
           </span>
         </div>
       `;
@@ -44,54 +126,58 @@ export function renderScannerView(state, ui) {
   const baseResult = scanner.result || activePreset;
   const previewSrc = scanner.customUpload?.dataUrl || activePreset.image;
   const mult = scanner.portionMultiplier || 1;
-
-  const estCalories = Math.round(baseResult.calories * mult);
-  const estProtein = Math.round(baseResult.proteinG * mult);
-  const estCarbs = Math.round(baseResult.carbsG * mult);
-  const estFat = Math.round(baseResult.fatG * mult);
-  const estFiber = Math.round(baseResult.fiberG * mult);
-  const estSodium = Math.round((baseResult.sodiumMg || 380) * mult);
-  const estIron = Math.round((baseResult.ironMg || 2.1) * mult * 10) / 10;
-
-  const conflicts = findAllergyConflicts(baseResult.allergens, state.profile.allergies);
   const summary = scanner.detectionSummary;
+  const detectedItems = Array.isArray(summary?.items) ? summary.items : [];
+  const confirmedItems = Array.isArray(baseResult.items) ? baseResult.items : [];
+
+  const estCalories = Math.round((baseResult.calories || 0) * mult);
+  const estProtein = Math.round((baseResult.proteinG || 0) * mult);
+  const estCarbs = Math.round((baseResult.carbsG || 0) * mult);
+  const estFat = Math.round((baseResult.fatG || 0) * mult);
+  const estFiber = Math.round((baseResult.fiberG || 0) * mult);
+  const estSodium = Math.round((baseResult.sodiumMg || 380) * mult);
+  const estIron = Math.round((baseResult.ironMg || 2.0) * mult * 10) / 10;
+
+  const conflicts = findAllergyConflicts(baseResult.allergens || [], state.profile.allergies);
   const allSelectableFoods = getAllSelectableFoodProfiles();
+  const step1Totals = summarizeSelectedItems(detectedItems, summary?.mealSummaryName);
 
   return `
     <div class="space-y-8">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <div class="flex flex-wrap items-center gap-2">
-            <span class="px-2.5 py-1 rounded-full bg-[#B8F527]/15 border border-[#B8F527]/40 text-[11px] font-semibold text-[#658C0A] dark:text-[#B8F527]">
-              Model 1: YOLOv8n Pretrained (Food + Dining Bowls)
+            <span class="px-2.5 py-1 rounded-full bg-[#B8F527]/15 border border-[#B8F527]/40 text-[11px] font-semibold text-[#658C0A] dark:text-[#B8F527] inline-flex items-center gap-1.5">
+              ${icon('sparkles', 'w-3.5 h-3.5')}
+              <span>Gemini 2.5 Flash Vision</span>
             </span>
             <span class="px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-500/40 text-[11px] font-semibold text-sky-600 dark:text-sky-400">
-              Model 2: YOLOv8n Custom South Asian &amp; Global Food-20
+              Multi-Item Plate Detection · Bangladeshi &amp; Global Foods
             </span>
           </div>
           <h1 class="font-display text-3xl sm:text-4xl font-bold text-zinc-950 dark:text-white mt-2">
-            Food Photo Analyzer
+            AI Food Photo Scanner
           </h1>
           <p class="text-sm text-zinc-600 dark:text-zinc-400 mt-1.5 max-w-2xl">
-            Upload a food photo to run dual YOLOv8n detection, confirm the identified dish &amp; dining bowl, and unlock full macro analysis.
+            Snap a photo directly with your camera or upload an image. Gemini 2.5 Flash detects single dishes or full multi-item plates, estimates portions, and checks allergen conflicts.
           </p>
         </div>
-        <span class="text-xs text-zinc-500 dark:text-zinc-400">Dual-YOLO Ensemble · Verify allergens</span>
+        <span class="text-xs text-zinc-500 dark:text-zinc-400">Multimodal AI Vision · Verify allergens</span>
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <!-- Left Viewfinder & Sample Presets -->
+        <!-- Left Viewfinder, Camera & Upload Controls -->
         <div class="lg:col-span-6 rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-6 space-y-5">
           <!-- Viewfinder Drop Zone -->
           <div
             id="scanner-dropzone"
             class="relative aspect-[4/3] rounded-2xl overflow-hidden bg-zinc-900 border border-zinc-800 group"
           >
-            ${renderFoodImage(previewSrc, baseResult.name, 'w-full h-full object-cover')}
-            <div class="absolute inset-0 bg-black/20 pointer-events-none"></div>
+            ${renderFoodImage(previewSrc, baseResult.name || 'Food photo', 'w-full h-full object-cover')}
+            <div class="absolute inset-0 bg-black/15 pointer-events-none"></div>
 
-            <!-- YOLO Bounding Boxes Overlay -->
-            ${!scanner.isScanning && summary?.boundingBoxes ? renderBoundingBoxes(summary.boundingBoxes) : ''}
+            <!-- Multi-Item Bounding Boxes Overlay -->
+            ${!scanner.isScanning && detectedItems.length > 0 ? renderBoundingBoxes(detectedItems) : ''}
 
             <!-- Neon Lime Corner Brackets -->
             <div class="absolute inset-4 pointer-events-none">
@@ -104,44 +190,69 @@ export function renderScannerView(state, ui) {
             ${
               scanner.isScanning
                 ? `
-              <div class="absolute inset-0 bg-black/60 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 z-20">
+              <div class="absolute inset-0 bg-black/65 backdrop-blur-[2px] flex flex-col items-center justify-center gap-3 z-20 px-4">
                 <div class="absolute inset-x-6 top-6 bottom-6 overflow-hidden pointer-events-none">
                   <div class="h-0.5 w-full bg-[#B8F527] shadow-[0_0_16px_#B8F527] scan-beam"></div>
                 </div>
                 <span class="px-4 py-2 rounded-full bg-zinc-950/90 border border-[#B8F527]/60 text-[#B8F527] text-xs font-semibold text-center">
-                  Running YOLOv8n Pretrained + Custom Food-20...
+                  Analyzing with Gemini 2.5 Flash Vision...
                 </span>
+                <span class="text-[11px] text-zinc-300 text-center">Detecting all food items, portions &amp; allergens</span>
               </div>
             `
                 : ''
             }
           </div>
 
-          <!-- Upload & Scan CTA Controls -->
-          <div class="flex flex-col sm:flex-row gap-3">
+          <!-- Take Photo + Upload Photo + Re-Analyze Controls -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              data-action="open-camera"
+              ${scanner.isScanning ? 'disabled' : ''}
+              class="py-3 px-4 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] disabled:opacity-60 text-zinc-950 text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
+            >
+              ${icon('camera', 'w-4 h-4')}
+              <span>Take Photo (Camera)</span>
+            </button>
+
             <label
               for="food-file-input"
-              class="flex-1 cursor-pointer py-3 px-4 rounded-full border border-dashed border-zinc-300 dark:border-[#343843] bg-zinc-50 dark:bg-[#191C22] hover:border-[#B8F527] text-xs font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center justify-center gap-2 transition-colors"
+              class="cursor-pointer py-3 px-4 rounded-full border border-dashed border-zinc-300 dark:border-[#343843] bg-zinc-50 dark:bg-[#191C22] hover:border-[#B8F527] text-xs font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center justify-center gap-2 transition-colors"
             >
               ${icon('upload', 'w-4 h-4 text-[#658C0A] dark:text-[#B8F527]')}
-              <span>Upload or Drop Photo</span>
+              <span>Upload / Drop Photo</span>
               <input id="food-file-input" type="file" accept="image/*" class="sr-only" />
             </label>
 
-            <button
-              type="button"
-              data-action="run-scan"
-              ${scanner.isScanning ? 'disabled' : ''}
-              class="py-3 px-6 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] disabled:opacity-60 text-zinc-950 text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
-            >
-              ${icon('scan', 'w-4 h-4')}
-              <span>${scanner.isScanning ? 'Analyzing...' : 'Re-Analyze Photo'}</span>
-            </button>
+            <!-- Hidden mobile native camera fallback -->
+            <input id="food-camera-fallback-input" type="file" accept="image/*" capture="environment" class="sr-only" />
           </div>
+
+          <button
+            type="button"
+            data-action="run-scan"
+            ${scanner.isScanning ? 'disabled' : ''}
+            class="w-full py-2.5 px-5 rounded-full border border-zinc-200 dark:border-[#2C3038] bg-zinc-50 dark:bg-[#191C22] hover:border-[#B8F527] disabled:opacity-60 text-zinc-900 dark:text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+          >
+            ${icon('scan', 'w-4 h-4 text-[#658C0A] dark:text-[#B8F527]')}
+            <span>${scanner.isScanning ? 'Analyzing Photo...' : 'Analyze Current Photo with Gemini Vision'}</span>
+          </button>
+
+          ${
+            scanner.error
+              ? `
+            <div class="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/40 text-xs text-red-600 dark:text-red-400 flex items-start gap-2" role="alert">
+              ${icon('alert', 'w-4 h-4 shrink-0 mt-0.5')}
+              <span>${esc(scanner.error)}</span>
+            </div>
+          `
+              : ''
+          }
 
           <!-- Sample Meal Presets -->
           <div class="space-y-2.5 pt-1">
-            <p class="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Sample Meal Presets</p>
+            <p class="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Sample Bangladeshi Meal Presets</p>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               ${ANALYZER_PRESETS.map((preset) => {
                 const selected = !scanner.customUpload && scanner.selectedPresetId === preset.id;
@@ -159,7 +270,7 @@ export function renderScannerView(state, ui) {
                       ${renderFoodImage(preset.image, preset.name, 'w-full h-full object-cover')}
                     </div>
                     <div class="p-2">
-                      <p class="text-[11px] font-semibold text-zinc-900 dark:text-white truncate">${preset.name}</p>
+                      <p class="text-[11px] font-semibold text-zinc-900 dark:text-white truncate">${esc(preset.name)}</p>
                       <p class="text-[10px] font-mono-num text-zinc-500 dark:text-zinc-400">${preset.calories} kcal</p>
                     </div>
                   </button>
@@ -169,140 +280,200 @@ export function renderScannerView(state, ui) {
           </div>
         </div>
 
-        <!-- Right Column: Step 1 (Confirmation Gate) OR Step 2 (Confirmed Macro Analysis) -->
+        <!-- Right Column: Scanning Skeleton / Step 1 Multi-Item Confirmation / Step 2 Confirmed Breakdown -->
         <div class="lg:col-span-6 rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] overflow-hidden">
           ${
             scanner.isScanning
               ? `
             <div class="p-6 space-y-5" aria-busy="true">
-              <div class="h-6 w-48 rounded-lg skeleton-shimmer"></div>
-              <div class="h-16 w-40 rounded-2xl skeleton-shimmer"></div>
-              <div class="grid grid-cols-3 gap-3">
-                <div class="h-20 rounded-2xl skeleton-shimmer"></div>
-                <div class="h-20 rounded-2xl skeleton-shimmer"></div>
-                <div class="h-20 rounded-2xl skeleton-shimmer"></div>
+              <div class="h-6 w-52 rounded-lg skeleton-shimmer"></div>
+              <div class="h-16 w-44 rounded-2xl skeleton-shimmer"></div>
+              <div class="space-y-2.5">
+                <div class="h-16 rounded-2xl skeleton-shimmer"></div>
+                <div class="h-16 rounded-2xl skeleton-shimmer"></div>
+                <div class="h-16 rounded-2xl skeleton-shimmer"></div>
               </div>
-              <div class="h-28 rounded-2xl skeleton-shimmer"></div>
             </div>
           `
               : scanner.awaitingConfirmation && summary
               ? `
-            <!-- STEP 1: DUAL-MODEL DETECTION CONFIRMATION PANEL -->
+            <!-- STEP 1: MULTI-ITEM GEMINI VISION CONFIRMATION -->
             <div class="p-6 space-y-5">
               <div class="p-4 rounded-2xl bg-[#B8F527]/10 border border-[#B8F527]/40 space-y-1.5">
-                <div class="flex items-center justify-between">
+                <div class="flex flex-wrap items-center justify-between gap-2">
                   <span class="text-xs font-bold uppercase tracking-wider text-[#658C0A] dark:text-[#B8F527]">
-                    Step 1 · Confirm Detected Food
+                    Step 1 · Confirm Detected Items (${step1Totals.items.length}/${detectedItems.length})
                   </span>
                   <span class="text-[11px] font-mono-num text-zinc-500 dark:text-zinc-400">
-                    Container: ${summary.containerLabel}
+                    ${esc(summary.cuisineType || 'Detected')} · ${esc(summary.containerLabel || 'Plate')}
                   </span>
                 </div>
                 <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white">
-                  Both YOLOv8n models analyzed your photo
+                  ${
+                    detectedItems.length === 0
+                      ? 'No food detected in this photo'
+                      : detectedItems.length === 1
+                        ? 'Gemini Vision identified 1 food item'
+                        : `Gemini Vision detected ${detectedItems.length} items on your plate`
+                  }
                 </h2>
                 <p class="text-xs text-zinc-600 dark:text-zinc-300">
-                  Please verify the detected dish below (or pick the exact match) and click <strong>Confirm &amp; Continue</strong> to calculate calories, macros, and allergen alerts.
+                  ${
+                    detectedItems.length === 0
+                      ? 'Try taking a clearer photo of your meal, or manually add a dish from the catalog below.'
+                      : 'Uncheck anything you did not eat, adjust per-item portions, or add a missed side dish before continuing.'
+                  }
                 </p>
               </div>
 
-              <!-- Detected Candidates from Dual Models -->
-              <div class="space-y-2.5">
-                <p class="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                  Detected Food Candidates (Click to Select):
-                </p>
-                <div class="space-y-2">
-                  ${summary.candidates
-                    .map((cand) => {
-                      const isChosen =
-                        (scanner.selectedCandidateKey || summary.selectedCandidateKey) === cand.key;
+              ${
+                detectedItems.length > 0
+                  ? `
+                <div class="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
+                  ${detectedItems
+                    .map((item, idx) => {
+                      const checked = item.selected !== false;
+                      const itemMult = Number(item.portionMultiplier) || 1;
+                      const itemKcal = Math.round((item.calories || 0) * itemMult);
+                      const itemP = Math.round((item.proteinG || 0) * itemMult);
+                      const itemC = Math.round((item.carbsG || 0) * itemMult);
+                      const itemF = Math.round((item.fatG || 0) * itemMult);
+                      const dotColor = item.color || BOX_PALETTE[idx % BOX_PALETTE.length];
+
                       return `
-                        <button
-                          type="button"
-                          data-candidate-key="${cand.key}"
-                          class="w-full p-3.5 rounded-2xl border text-left transition-all flex items-center justify-between gap-3 ${
-                            isChosen
-                              ? 'border-[#B8F527] bg-[#B8F527]/12 shadow-sm'
-                              : 'border-zinc-200 dark:border-[#262932] bg-zinc-50 dark:bg-[#191C22] hover:border-zinc-400'
-                          }"
-                        >
-                          <div>
-                            <div class="flex items-center gap-2">
-                              <span class="text-sm font-bold text-zinc-950 dark:text-white">${cand.name}</span>
-                              <span class="px-2 py-0.5 rounded-full text-[10px] font-mono-num font-semibold bg-zinc-200 dark:bg-[#262932] text-zinc-800 dark:text-[#B8F527]">
-                                ${cand.confidence}% match
-                              </span>
+                        <div class="p-3.5 rounded-2xl border transition-all space-y-2.5 ${
+                          checked
+                            ? 'border-[#B8F527]/50 bg-zinc-50 dark:bg-[#191C22]'
+                            : 'border-zinc-200 dark:border-[#24272F] bg-zinc-50/40 dark:bg-[#14161A] opacity-55'
+                        }">
+                          <div class="flex items-start justify-between gap-3">
+                            <label class="flex items-start gap-2.5 cursor-pointer flex-1 min-w-0">
+                              <input
+                                type="checkbox"
+                                data-toggle-item="${esc(item.uid)}"
+                                ${checked ? 'checked' : ''}
+                                class="mt-1 w-4 h-4 accent-[#B8F527] shrink-0"
+                              />
+                              <div class="min-w-0">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${dotColor};"></span>
+                                  <span class="text-sm font-bold text-zinc-950 dark:text-white leading-snug">${esc(item.name)}</span>
+                                  <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono-num font-semibold bg-zinc-200 dark:bg-[#262932] text-zinc-700 dark:text-[#B8F527]">
+                                    ${Math.round(item.confidence || 90)}%
+                                  </span>
+                                </div>
+                                <p class="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                                  ${esc(item.portion)} · P ${itemP}g · C ${itemC}g · F ${itemF}g
+                                </p>
+                              </div>
+                            </label>
+                            <span class="font-mono-num text-sm font-bold text-zinc-950 dark:text-[#B8F527] shrink-0">
+                              ${itemKcal} kcal
+                            </span>
+                          </div>
+
+                          <div class="flex items-center justify-between gap-2 pl-6">
+                            <div class="inline-flex p-0.5 rounded-lg bg-zinc-200/70 dark:bg-[#111317]">
+                              ${[0.5, 1, 1.5, 2]
+                                .map(
+                                  (m) => `
+                                <button
+                                  type="button"
+                                  data-item-mult="${esc(item.uid)}"
+                                  data-mult-val="${m}"
+                                  class="px-2 py-0.5 rounded-md text-[10.5px] font-mono-num font-semibold transition-colors ${
+                                    itemMult === m
+                                      ? 'bg-[#B8F527] text-zinc-950'
+                                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
+                                  }"
+                                >${m}x</button>
+                              `
+                                )
+                                .join('')}
                             </div>
-                            <p class="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                              Detected by: ${cand.modelSource}
-                            </p>
+                            <button
+                              type="button"
+                              data-remove-item="${esc(item.uid)}"
+                              class="text-[11px] text-zinc-400 hover:text-rose-500 transition-colors"
+                            >Remove</button>
                           </div>
-                          <div class="w-5 h-5 rounded-full border-2 flex items-center justify-center ${
-                            isChosen ? 'border-[#B8F527] bg-[#B8F527] text-zinc-950' : 'border-zinc-400'
-                          }">
-                            ${isChosen ? '✓' : ''}
-                          </div>
-                        </button>
+                        </div>
                       `;
                     })
                     .join('')}
                 </div>
-              </div>
+              `
+                  : ''
+              }
 
-              <!-- Manual Override Dropdown (in case user wants to pick another South Asian/Global dish) -->
-              <div class="space-y-1.5 pt-1">
-                <label for="manual-food-override" class="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                  Not exact? Override from South Asian &amp; Global Food-20 Catalog:
+              <!-- Add Missed Item from Catalog -->
+              <div class="space-y-1.5 pt-1 border-t border-zinc-200 dark:border-[#24272F]">
+                <label for="add-missed-food-select" class="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                  Missed a side dish (e.g. Dal, Bhorta, Rice)? Add from Catalog:
                 </label>
-                <select
-                  id="manual-food-override"
-                  class="w-full px-4 py-2.5 rounded-xl bg-zinc-100 dark:bg-[#1C1F25] border border-zinc-200 dark:border-[#2B2E36] text-xs font-semibold text-zinc-900 dark:text-white"
-                >
-                  ${allSelectableFoods
-                    .map((item) => {
-                      const activeKey = scanner.selectedCandidateKey || summary.selectedCandidateKey;
-                      return `<option value="${item.key}" ${activeKey === item.key ? 'selected' : ''}>${item.name} (~${item.calories} kcal)</option>`;
-                    })
-                    .join('')}
-                </select>
+                <div class="flex gap-2">
+                  <select
+                    id="add-missed-food-select"
+                    class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-zinc-100 dark:bg-[#1C1F25] border border-zinc-200 dark:border-[#2B2E36] text-xs font-semibold text-zinc-900 dark:text-white"
+                  >
+                    ${allSelectableFoods
+                      .map(
+                        (item) =>
+                          `<option value="${esc(item.key)}">${esc(item.name)} (~${item.calories} kcal)</option>`
+                      )
+                      .join('')}
+                  </select>
+                  <button
+                    type="button"
+                    data-action="add-missed-item"
+                    class="px-3.5 py-2 rounded-xl bg-zinc-900 dark:bg-[#252932] hover:bg-[#B8F527] hover:text-zinc-950 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
+                  >+ Add</button>
+                </div>
               </div>
 
-              <!-- Confirm & Proceed CTA -->
-              <div class="pt-2">
+              <!-- Live Step-1 Total + Confirm CTA -->
+              <div class="pt-1 space-y-3">
+                <div class="flex items-center justify-between text-xs px-1">
+                  <span class="text-zinc-500 dark:text-zinc-400">Selected Total (${step1Totals.items.length} item${step1Totals.items.length === 1 ? '' : 's'})</span>
+                  <span class="font-mono-num font-bold text-zinc-950 dark:text-[#B8F527]">
+                    ${step1Totals.calories} kcal · P ${step1Totals.proteinG}g · C ${step1Totals.carbsG}g · F ${step1Totals.fatG}g
+                  </span>
+                </div>
                 <button
                   type="button"
                   data-action="confirm-detected-food"
-                  class="w-full py-3.5 px-6 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-md"
+                  ${step1Totals.items.length === 0 ? 'disabled' : ''}
+                  class="w-full py-3.5 px-6 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] disabled:opacity-45 text-zinc-950 text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-md"
                 >
                   ${icon('check', 'w-4 h-4')}
-                  <span>Confirm Food &amp; Load Nutrition Breakdown</span>
+                  <span>Confirm ${step1Totals.items.length || ''} Item${step1Totals.items.length === 1 ? '' : 's'} &amp; View Breakdown</span>
                 </button>
               </div>
             </div>
           `
               : `
-            <!-- STEP 2: CONFIRMED DISH NUTRITION & LOGGING -->
+            <!-- STEP 2: CONFIRMED NUTRITION BREAKDOWN & LOGGING -->
             <div class="p-6 space-y-6">
               <div class="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div class="flex items-center gap-2">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-2">
                     <p class="text-xs font-medium text-[#658C0A] dark:text-[#B8F527]">
-                      Confirmed Dish · ${baseResult.confidence}% confidence
+                      ${summary?.modelUsed ? `Gemini Vision (${esc(summary.modelUsed)})` : 'Confirmed Meal'} · ${Math.round(baseResult.confidence || 92)}% confidence
                     </p>
                     ${
                       summary
-                        ? `<button type="button" data-action="reopen-confirmation" class="text-[11px] underline text-zinc-500 hover:text-zinc-900 dark:hover:text-white">Change food</button>`
+                        ? `<button type="button" data-action="reopen-confirmation" class="text-[11px] underline text-zinc-500 hover:text-zinc-900 dark:hover:text-white">Edit items</button>`
                         : ''
                     }
                   </div>
-                  <h2 class="font-display text-2xl font-bold text-zinc-950 dark:text-white mt-1">${baseResult.name}</h2>
+                  <h2 class="font-display text-2xl font-bold text-zinc-950 dark:text-white mt-1 leading-snug">${esc(baseResult.name)}</h2>
                   <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                    Estimated portion: ${baseResult.portion} (${mult}x)
+                    Estimated portion: ${esc(baseResult.portion)} (${mult}x)
                   </p>
                 </div>
 
-                <!-- Portion Multiplier -->
-                <div class="inline-flex p-1 rounded-xl bg-zinc-100 dark:bg-[#1C1F25]">
+                <!-- Overall Portion Multiplier -->
+                <div class="inline-flex p-1 rounded-xl bg-zinc-100 dark:bg-[#1C1F25] shrink-0">
                   ${[0.5, 1, 1.5]
                     .map(
                       (m) => `
@@ -322,12 +493,12 @@ export function renderScannerView(state, ui) {
               </div>
 
               <!-- Big Neon Calorie Readout -->
-              <div class="py-4 px-5 rounded-2xl bg-zinc-50 dark:bg-[#191C22] flex items-baseline justify-between gap-4">
+              <div class="py-4 px-5 rounded-2xl bg-zinc-50 dark:bg-[#191C22] flex flex-col sm:flex-row sm:items-baseline justify-between gap-2">
                 <div>
                   <span class="font-display text-4xl sm:text-5xl font-bold tabular-nums text-zinc-950 dark:text-[#B8F527]">${estCalories}</span>
                   <span class="ml-2 text-sm font-medium text-zinc-500 dark:text-zinc-400">kcal approx.</span>
                 </div>
-                <span class="text-xs text-zinc-500 dark:text-zinc-400">${(baseResult.ingredients || []).slice(0, 3).join(', ')}</span>
+                <span class="text-xs text-zinc-500 dark:text-zinc-400">${esc((baseResult.ingredients || []).slice(0, 4).join(', '))}</span>
               </div>
 
               <!-- 3 Macro Cards -->
@@ -346,6 +517,38 @@ export function renderScannerView(state, ui) {
                 </div>
               </div>
 
+              ${
+                confirmedItems.length > 1
+                  ? `
+                <!-- Multi-Item Breakdown Table -->
+                <div class="rounded-2xl border border-zinc-200 dark:border-[#262932] overflow-hidden">
+                  <div class="px-4 py-2 bg-zinc-50 dark:bg-[#191C22] border-b border-zinc-200 dark:border-[#262932] flex items-center justify-between text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                    <span>Detected Plate Items (${confirmedItems.length})</span>
+                    <span>Calories &amp; Macros</span>
+                  </div>
+                  <div class="divide-y divide-zinc-200 dark:divide-[#23262E] text-xs">
+                    ${confirmedItems
+                      .map((item, idx) => {
+                        const im = (Number(item.portionMultiplier) || 1) * mult;
+                        return `
+                          <div class="px-4 py-2.5 flex items-center justify-between gap-3">
+                            <div class="flex items-center gap-2 min-w-0">
+                              <span class="w-2 h-2 rounded-full shrink-0" style="background:${item.color || BOX_PALETTE[idx % BOX_PALETTE.length]};"></span>
+                              <span class="font-semibold text-zinc-900 dark:text-white truncate">${esc(item.name)}</span>
+                            </div>
+                            <span class="font-mono-num text-zinc-600 dark:text-zinc-300 whitespace-nowrap shrink-0">
+                              <strong class="text-zinc-950 dark:text-[#B8F527]">${Math.round((item.calories || 0) * im)} kcal</strong> · P ${Math.round((item.proteinG || 0) * im)}g
+                            </span>
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                  </div>
+                </div>
+              `
+                  : ''
+              }
+
               <!-- Full Nutrition Facts -->
               <div class="rounded-2xl border border-zinc-200 dark:border-[#262932] divide-y divide-zinc-200 dark:divide-[#23262E] text-xs">
                 <div class="px-4 py-2.5 flex justify-between">
@@ -362,6 +565,17 @@ export function renderScannerView(state, ui) {
                 </div>
               </div>
 
+              ${
+                summary?.nutritionNote
+                  ? `
+                <div class="p-3.5 rounded-2xl bg-[#B8F527]/10 border border-[#B8F527]/30 text-xs text-zinc-800 dark:text-zinc-200">
+                  <span class="font-semibold text-[#658C0A] dark:text-[#B8F527]">AI Nutrition Note:</span>
+                  ${esc(summary.nutritionNote)}
+                </div>
+              `
+                  : ''
+              }
+
               <!-- Allergy Warning -->
               ${
                 conflicts.length > 0
@@ -369,40 +583,56 @@ export function renderScannerView(state, ui) {
                 <div class="p-3.5 rounded-2xl bg-amber-500/12 border border-amber-500/40 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-200" role="alert">
                   ${icon('alert', 'w-4 h-4 shrink-0 mt-0.5 text-amber-500')}
                   <div>
-                    <p class="font-semibold">Potential Allergy Notice: ${conflicts.join(', ')}</p>
-                    <p class="mt-0.5 opacity-90">Visual recognition cannot guarantee ingredient purity or cross-contact safety. Always verify directly.</p>
+                    <p class="font-semibold">Potential Allergy Notice: ${esc(conflicts.join(', '))}</p>
+                    <p class="mt-0.5 opacity-90">Visual AI recognition cannot guarantee ingredient purity or cross-contact safety. Always verify directly.</p>
                   </div>
                 </div>
               `
                   : `
                 <p class="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Detected allergens: ${baseResult.allergens?.length ? baseResult.allergens.join(', ') : 'None flagged'}. Visual estimates cannot guarantee absence of trace allergens.
+                  Detected allergens: ${baseResult.allergens?.length ? esc(baseResult.allergens.join(', ')) : 'None flagged'}. Visual estimates cannot guarantee absence of trace allergens.
                 </p>
               `
               }
 
               <!-- Meal Type & Add to My Log -->
-              <div class="flex flex-col sm:flex-row gap-3 pt-1">
-                <label for="scan-meal-type" class="sr-only">Meal slot</label>
-                <select
-                  id="scan-meal-type"
-                  class="px-4 py-3 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] border border-[#B8F527] text-xs font-bold text-zinc-950 shadow-[0_0_16px_rgba(184,245,39,0.45)] focus:outline-none focus:ring-2 focus:ring-[#B8F527] cursor-pointer transition-colors"
-                >
-                  ${['Breakfast', 'Lunch', 'Snack', 'Dinner']
-                    .map(
-                      (slot) =>
-                        `<option value="${slot}" class="bg-white dark:bg-[#131518] text-zinc-950 dark:text-white font-semibold" ${(scanner.selectedMealType || baseResult.mealType) === slot ? 'selected' : ''}>${slot}</option>`
-                    )
-                    .join('')}
-                </select>
-                <button
-                  type="button"
-                  data-action="add-scanned-log"
-                  class="flex-1 py-3 px-6 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
-                >
-                  ${icon('plus', 'w-4 h-4')}
-                  <span>Add to My Log</span>
-                </button>
+              <div class="space-y-2.5 pt-1">
+                <div class="flex flex-col sm:flex-row gap-3">
+                  <label for="scan-meal-type" class="sr-only">Meal slot</label>
+                  <select
+                    id="scan-meal-type"
+                    class="px-4 py-3 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] border border-[#B8F527] text-xs font-bold text-zinc-950 shadow-[0_0_16px_rgba(184,245,39,0.45)] focus:outline-none focus:ring-2 focus:ring-[#B8F527] cursor-pointer transition-colors"
+                  >
+                    ${['Breakfast', 'Lunch', 'Snack', 'Dinner']
+                      .map(
+                        (slot) =>
+                          `<option value="${slot}" class="bg-white dark:bg-[#131518] text-zinc-950 dark:text-white font-semibold" ${(scanner.selectedMealType || baseResult.mealType) === slot ? 'selected' : ''}>${slot}</option>`
+                      )
+                      .join('')}
+                  </select>
+                  <button
+                    type="button"
+                    data-action="add-scanned-log"
+                    class="flex-1 py-3 px-6 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
+                  >
+                    ${icon('plus', 'w-4 h-4')}
+                    <span>${confirmedItems.length > 1 ? 'Log Combined Meal' : 'Add to My Log'}</span>
+                  </button>
+                </div>
+
+                ${
+                  confirmedItems.length > 1
+                    ? `
+                  <button
+                    type="button"
+                    data-action="add-scanned-items-separately"
+                    class="w-full py-2.5 px-4 rounded-full border border-zinc-200 dark:border-[#2C3038] text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:border-[#B8F527] transition-colors"
+                  >
+                    Or log all ${confirmedItems.length} items as separate entries in My Foods
+                  </button>
+                `
+                    : ''
+                }
               </div>
             </div>
           `
@@ -413,7 +643,7 @@ export function renderScannerView(state, ui) {
   `;
 }
 
-async function triggerDualYoloScan(customDataUrl = null, fileName = '') {
+async function triggerGeminiVisionScan(customDataUrl = null, fileName = '') {
   const current = store.getUI().scannerState;
   const activePreset =
     ANALYZER_PRESETS.find((p) => p.id === current.selectedPresetId) || ANALYZER_PRESETS[0];
@@ -423,7 +653,7 @@ async function triggerDualYoloScan(customDataUrl = null, fileName = '') {
     : current.customUpload;
 
   const targetImageSrc = nextCustomUpload?.dataUrl || activePreset.image;
-  const targetFileName = nextCustomUpload?.fileName || activePreset.name;
+  const userAllergies = store.getState()?.profile?.allergies || [];
 
   store.setUI({
     scannerState: {
@@ -431,23 +661,18 @@ async function triggerDualYoloScan(customDataUrl = null, fileName = '') {
       isScanning: true,
       awaitingConfirmation: true,
       isConfirmed: false,
+      error: '',
       customUpload: nextCustomUpload,
     },
   });
 
   try {
-    const summary = await runDualYoloFoodAnalysis(targetImageSrc, {
-      fileName: targetFileName,
-      presetId: current.selectedPresetId,
+    const visionSummary = await analyzeFoodWithGeminiVision(targetImageSrc, {
+      userAllergies,
     });
 
     const latest = store.getUI().scannerState;
-    const topKey = summary.selectedCandidateKey;
-    const initialProfile = resolveNutritionFromKey(
-      topKey,
-      summary.candidates[0]?.confidence || 92,
-      summary.containerLabel
-    );
+    const combined = summarizeSelectedItems(visionSummary.items, visionSummary.mealSummaryName);
 
     store.setUI({
       scannerState: {
@@ -455,18 +680,32 @@ async function triggerDualYoloScan(customDataUrl = null, fileName = '') {
         isScanning: false,
         awaitingConfirmation: true,
         isConfirmed: false,
-        detectionSummary: summary,
-        selectedCandidateKey: topKey,
+        error: '',
+        portionMultiplier: 1,
+        detectionSummary: visionSummary,
+        customUpload: nextCustomUpload
+          ? { ...nextCustomUpload, dataUrl: visionSummary.compressedDataUrl || nextCustomUpload.dataUrl }
+          : null,
         result: {
-          ...initialProfile,
-          image: targetImageSrc,
+          ...combined,
+          mealType: visionSummary.suggestedMealType || 'Lunch',
+          image: visionSummary.compressedDataUrl || targetImageSrc,
         },
-        selectedMealType: initialProfile.mealType,
+        selectedMealType: visionSummary.suggestedMealType || 'Lunch',
       },
     });
+
+    if (visionSummary.items.length > 0) {
+      showToast(
+        `Detected ${visionSummary.items.length} item${visionSummary.items.length === 1 ? '' : 's'} with Gemini Vision`
+      );
+    } else {
+      showToast('No food items detected in this photo', 'warning');
+    }
   } catch (err) {
-    console.error('YOLO detection error:', err);
-    showToast('Could not analyze photo, showing fallback preset', 'warning');
+    console.error('Gemini Vision scan error:', err);
+    const msg = err?.message || 'Unable to analyze photo right now.';
+    showToast(msg, 'error');
     const latest = store.getUI().scannerState;
     store.setUI({
       scannerState: {
@@ -474,13 +713,74 @@ async function triggerDualYoloScan(customDataUrl = null, fileName = '') {
         isScanning: false,
         awaitingConfirmation: false,
         isConfirmed: true,
-        result: activePreset,
+        error: msg,
       },
     });
   }
 }
 
 export function bindScannerViewEvents(root) {
+  const handleFile = (file) => {
+    if (!file || !file.type.startsWith('image/')) {
+      showToast('Please select a valid image file', 'warning');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      triggerGeminiVisionScan(reader.result, file.name);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // Live Camera Button (Take Photo)
+  root.querySelector('[data-action="open-camera"]')?.addEventListener('click', () => {
+    openCameraCaptureModal({
+      onCapture: (dataUrl, fileName) => {
+        triggerGeminiVisionScan(dataUrl, fileName);
+      },
+      onFallbackFileCamera: () => {
+        const fallbackInput = root.querySelector('#food-camera-fallback-input');
+        if (fallbackInput) {
+          fallbackInput.click();
+        } else {
+          showToast('Camera is unavailable on this browser. Please upload a photo.', 'warning');
+        }
+      },
+      onError: (message) => {
+        showToast(message || 'Could not access camera.', 'error');
+      },
+    });
+  });
+
+  // Upload Photo & Mobile Camera Fallback Input
+  root.querySelector('#food-file-input')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (file) handleFile(file);
+  });
+
+  root.querySelector('#food-camera-fallback-input')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (file) handleFile(file);
+  });
+
+  // Drag & Drop
+  const dropzone = root.querySelector('#scanner-dropzone');
+  if (dropzone) {
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('ring-2', 'ring-[#B8F527]');
+    });
+    dropzone.addEventListener('dragleave', () => {
+      dropzone.classList.remove('ring-2', 'ring-[#B8F527]');
+    });
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('ring-2', 'ring-[#B8F527]');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) handleFile(file);
+    });
+  }
+
   // Preset Buttons
   root.querySelectorAll('[data-preset]').forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -497,72 +797,155 @@ export function bindScannerViewEvents(root) {
           awaitingConfirmation: false,
           isConfirmed: true,
           detectionSummary: null,
+          error: '',
         },
       });
     })
   );
 
-  // Run Scan Button
+  // Analyze Current Photo Button
   root.querySelector('[data-action="run-scan"]')?.addEventListener('click', () => {
-    triggerDualYoloScan();
+    triggerGeminiVisionScan();
   });
 
-  // Candidate Selection Chips in Step 1
-  root.querySelectorAll('[data-candidate-key]').forEach((btn) =>
-    btn.addEventListener('click', () => {
-      const key = btn.getAttribute('data-candidate-key');
+  // Step 1: Toggle Detected Item
+  root.querySelectorAll('[data-toggle-item]').forEach((cb) =>
+    cb.addEventListener('change', (e) => {
+      const uid = cb.getAttribute('data-toggle-item');
       const current = store.getUI().scannerState;
+      const summary = current.detectionSummary;
+      if (!summary) return;
+      const nextItems = (summary.items || []).map((item) =>
+        item.uid === uid ? { ...item, selected: e.target.checked } : item
+      );
       store.setUI({
         scannerState: {
           ...current,
-          selectedCandidateKey: key,
+          detectionSummary: { ...summary, items: nextItems },
         },
       });
     })
   );
 
-  // Manual Override Dropdown in Step 1
-  root.querySelector('#manual-food-override')?.addEventListener('change', (e) => {
-    const key = e.target.value;
+  // Step 1: Per-Item Portion Multiplier
+  root.querySelectorAll('[data-item-mult]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const uid = btn.getAttribute('data-item-mult');
+      const val = Number(btn.getAttribute('data-mult-val')) || 1;
+      const current = store.getUI().scannerState;
+      const summary = current.detectionSummary;
+      if (!summary) return;
+      const nextItems = (summary.items || []).map((item) =>
+        item.uid === uid ? { ...item, portionMultiplier: val } : item
+      );
+      store.setUI({
+        scannerState: {
+          ...current,
+          detectionSummary: { ...summary, items: nextItems },
+        },
+      });
+    })
+  );
+
+  // Step 1: Remove Item
+  root.querySelectorAll('[data-remove-item]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const uid = btn.getAttribute('data-remove-item');
+      const current = store.getUI().scannerState;
+      const summary = current.detectionSummary;
+      if (!summary) return;
+      const nextItems = (summary.items || []).filter((item) => item.uid !== uid);
+      store.setUI({
+        scannerState: {
+          ...current,
+          detectionSummary: { ...summary, items: nextItems },
+        },
+      });
+    })
+  );
+
+  // Step 1: Add Missed Item from Catalog
+  root.querySelector('[data-action="add-missed-item"]')?.addEventListener('click', () => {
+    const select = root.querySelector('#add-missed-food-select');
+    const key = select?.value;
+    if (!key) return;
     const current = store.getUI().scannerState;
+    const summary = current.detectionSummary || {
+      isFood: true,
+      mealSummaryName: 'Custom Meal',
+      suggestedMealType: 'Lunch',
+      cuisineType: 'Bangladeshi',
+      containerLabel: 'Plate',
+      items: [],
+    };
+    const profile = resolveNutritionFromKey(key, 100);
+    const nextIdx = (summary.items || []).length;
+    const addedItem = {
+      uid: `manual-item-${Date.now()}-${nextIdx}`,
+      name: profile.name,
+      portion: profile.portion,
+      estimatedWeightG: 200,
+      calories: profile.calories,
+      proteinG: profile.proteinG,
+      carbsG: profile.carbsG,
+      fatG: profile.fatG,
+      fiberG: profile.fiberG || 0,
+      sodiumMg: profile.sodiumMg || 300,
+      ironMg: profile.ironMg || 1.5,
+      confidence: 100,
+      allergens: profile.allergens || [],
+      ingredients: profile.ingredients || [],
+      color: BOX_PALETTE[nextIdx % BOX_PALETTE.length],
+      box: null,
+      selected: true,
+      portionMultiplier: 1,
+    };
+
     store.setUI({
       scannerState: {
         ...current,
-        selectedCandidateKey: key,
+        detectionSummary: {
+          ...summary,
+          isFood: true,
+          items: [...(summary.items || []), addedItem],
+        },
       },
     });
+    showToast(`Added ${profile.name}`);
   });
 
-  // Confirm Detected Food Button (Moves from Step 1 -> Step 2)
+  // Step 1 -> Step 2: Confirm Selected Items
   root.querySelector('[data-action="confirm-detected-food"]')?.addEventListener('click', () => {
     const current = store.getUI().scannerState;
     const summary = current.detectionSummary;
-    const chosenKey = current.selectedCandidateKey || summary?.selectedCandidateKey || 'biryani';
-    const matchedCand = summary?.candidates?.find((c) => c.key === chosenKey);
-    const conf = matchedCand?.confidence || 92;
-    const containerLabel = summary?.containerLabel || 'Dining Bowl';
-
-    const confirmedProfile = resolveNutritionFromKey(chosenKey, conf, containerLabel);
     const activePreset =
       ANALYZER_PRESETS.find((p) => p.id === current.selectedPresetId) || ANALYZER_PRESETS[0];
+
+    const combined = summarizeSelectedItems(summary?.items || [], summary?.mealSummaryName);
+    if (combined.items.length === 0) {
+      showToast('Please select at least one food item', 'warning');
+      return;
+    }
 
     store.setUI({
       scannerState: {
         ...current,
         awaitingConfirmation: false,
         isConfirmed: true,
+        portionMultiplier: 1,
         result: {
-          ...confirmedProfile,
+          ...combined,
+          mealType: summary?.suggestedMealType || current.selectedMealType || 'Lunch',
           image: current.customUpload?.dataUrl || activePreset.image,
         },
-        selectedMealType: confirmedProfile.mealType,
+        selectedMealType: summary?.suggestedMealType || current.selectedMealType || 'Lunch',
       },
     });
 
-    showToast(`Confirmed: ${confirmedProfile.name}`);
+    showToast(`Confirmed: ${combined.name}`);
   });
 
-  // Reopen Confirmation Link
+  // Reopen Step 1 Editing
   root.querySelector('[data-action="reopen-confirmation"]')?.addEventListener('click', () => {
     const current = store.getUI().scannerState;
     store.setUI({
@@ -574,7 +957,7 @@ export function bindScannerViewEvents(root) {
     });
   });
 
-  // Portion Multiplier Buttons
+  // Step 2: Overall Portion Multiplier
   root.querySelectorAll('[data-portion]').forEach((btn) =>
     btn.addEventListener('click', () => {
       const mult = Number(btn.getAttribute('data-portion')) || 1;
@@ -597,42 +980,7 @@ export function bindScannerViewEvents(root) {
     });
   });
 
-  // File Upload Handler
-  const handleFile = (file) => {
-    if (!file || !file.type.startsWith('image/')) {
-      showToast('Please select a valid image file', 'warning');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      triggerDualYoloScan(reader.result, file.name);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  root.querySelector('#food-file-input')?.addEventListener('change', (e) => {
-    const file = e.target.files?.[0];
-    if (file) handleFile(file);
-  });
-
-  const dropzone = root.querySelector('#scanner-dropzone');
-  if (dropzone) {
-    dropzone.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      dropzone.classList.add('ring-2', 'ring-[#B8F527]');
-    });
-    dropzone.addEventListener('dragleave', () => {
-      dropzone.classList.remove('ring-2', 'ring-[#B8F527]');
-    });
-    dropzone.addEventListener('drop', (e) => {
-      e.preventDefault();
-      dropzone.classList.remove('ring-2', 'ring-[#B8F527]');
-      const file = e.dataTransfer?.files?.[0];
-      if (file) handleFile(file);
-    });
-  }
-
-  // Add to My Log
+  // Log Combined Meal
   root.querySelector('[data-action="add-scanned-log"]')?.addEventListener('click', async () => {
     const scanner = store.getUI().scannerState;
     const preset =
@@ -646,21 +994,64 @@ export function bindScannerViewEvents(root) {
 
     const saved = await store.addFoodLog({
       name: base.name,
-      mealType: scanner.selectedMealType || base.mealType,
-      calories: Math.round(base.calories * mult),
-      proteinG: Math.round(base.proteinG * mult),
-      carbsG: Math.round(base.carbsG * mult),
-      fatG: Math.round(base.fatG * mult),
-      fiberG: Math.round(base.fiberG * mult),
-      portion: `${base.portion} (${mult}x)`,
+      mealType: scanner.selectedMealType || base.mealType || 'Lunch',
+      calories: Math.round((base.calories || 0) * mult),
+      proteinG: Math.round((base.proteinG || 0) * mult),
+      carbsG: Math.round((base.carbsG || 0) * mult),
+      fatG: Math.round((base.fatG || 0) * mult),
+      fiberG: Math.round((base.fiberG || 0) * mult),
+      portion: `${base.portion}${mult !== 1 ? ` (${mult}x)` : ''}`,
       image: scanner.customUpload?.dataUrl || base.image,
-      confidence: base.confidence,
-      allergens: base.allergens,
-      source: 'Photo Scan',
+      confidence: base.confidence || 92,
+      allergens: base.allergens || [],
+      source: 'Gemini Vision',
     });
 
     if (!saved) return;
     showToast(`Added ${base.name} to My Foods`);
     store.setView('myfoods');
   });
+
+  // Log Multiple Items Separately
+  root
+    .querySelector('[data-action="add-scanned-items-separately"]')
+    ?.addEventListener('click', async () => {
+      const scanner = store.getUI().scannerState;
+      const base = scanner.result;
+      const items = Array.isArray(base?.items) ? base.items : [];
+      if (items.length === 0) return;
+
+      const mult = scanner.portionMultiplier || 1;
+      const mealType = scanner.selectedMealType || base.mealType || 'Lunch';
+      const image = scanner.customUpload?.dataUrl || base.image;
+
+      if (!store.getState().isAuthenticated) {
+        store.demoSignIn();
+      }
+
+      let loggedCount = 0;
+      for (const item of items) {
+        const totalMult = (Number(item.portionMultiplier) || 1) * mult;
+        const saved = await store.addFoodLog({
+          name: item.name,
+          mealType,
+          calories: Math.round((item.calories || 0) * totalMult),
+          proteinG: Math.round((item.proteinG || 0) * totalMult),
+          carbsG: Math.round((item.carbsG || 0) * totalMult),
+          fatG: Math.round((item.fatG || 0) * totalMult),
+          fiberG: Math.round((item.fiberG || 0) * totalMult),
+          portion: `${item.portion}${totalMult !== 1 ? ` (${totalMult}x)` : ''}`,
+          image,
+          confidence: item.confidence || 90,
+          allergens: item.allergens || [],
+          source: 'Gemini Vision',
+        });
+        if (saved) loggedCount += 1;
+      }
+
+      if (loggedCount > 0) {
+        showToast(`Logged ${loggedCount} items separately to My Foods`);
+        store.setView('myfoods');
+      }
+    });
 }
