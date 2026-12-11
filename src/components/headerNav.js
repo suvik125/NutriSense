@@ -14,8 +14,7 @@ export function renderHeaderNav(state) {
   const unreadCount = state.notifications.filter((n) => !n.read).length;
   const isDark = state.theme === 'dark';
 
-  const desktopNavItems = [...NAV_ITEMS, { id: 'docs', label: 'Docs / Pitch', iconName: 'book' }];
-  const desktopLinks = desktopNavItems.map((item) => {
+  const desktopLinks = NAV_ITEMS.map((item) => {
     const active = state.activeView === item.id;
     return `
       <button
@@ -69,6 +68,20 @@ export function renderHeaderNav(state) {
 
   const authControl = state.isAuthenticated
     ? `
+      <button
+        type="button"
+        data-nav="profile"
+        aria-label="Profile Settings"
+        aria-current="${state.activeView === 'profile' ? 'page' : 'false'}"
+        class="inline-flex items-center gap-2 px-3 sm:px-3.5 py-2 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors ${
+          state.activeView === 'profile'
+            ? 'bg-[#B8F527] text-zinc-950 border-[#B8F527] shadow-sm'
+            : 'bg-zinc-100 text-zinc-800 dark:bg-[#1E2127] dark:text-zinc-100 border-zinc-200 dark:border-[#2C3038] hover:border-[#B8F527]/60'
+        }"
+      >
+        ${icon('user', 'w-3.5 h-3.5 shrink-0')}
+        <span class="hidden sm:inline">Profile</span>
+      </button>
       <button
         type="button"
         data-action="sign-out"
@@ -192,8 +205,7 @@ export function bindHeaderNavEvents(root) {
 
   root.querySelectorAll('[data-action="sign-out"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      store.signOut();
-      showToast('Signed out to public preview mode');
+      store.openLogoutConfirmModal();
     });
   });
 

@@ -3,12 +3,14 @@ import { renderHeaderNav, bindHeaderNavEvents } from './components/headerNav.js'
 import {
   renderModalsAndAssistant,
   bindModalsAndAssistantEvents,
+  requestCloseLogoutModal,
 } from './components/modals.js';
 import { renderHomeView, bindHomeViewEvents } from './views/homeView.js';
 import { renderCalculatorView, bindCalculatorViewEvents } from './views/calculatorView.js';
 import { renderPlannerView, bindPlannerViewEvents } from './views/plannerView.js';
 import { renderScannerView, bindScannerViewEvents } from './views/scannerView.js';
 import { renderMyFoodsView, bindMyFoodsViewEvents } from './views/myFoodsView.js';
+import { renderProfileView, bindProfileViewEvents } from './views/profileView.js';
 import { renderDocsView, bindDocsViewEvents } from './views/docsView.js';
 import { supabase } from './supabaseClient.js';
 
@@ -43,6 +45,9 @@ function renderApp() {
       break;
     case 'myfoods':
       viewHtml = renderMyFoodsView(state, ui);
+      break;
+    case 'profile':
+      viewHtml = renderProfileView(state, ui);
       break;
     case 'docs':
       viewHtml = renderDocsView(state, ui);
@@ -92,6 +97,9 @@ function renderApp() {
     case 'myfoods':
       bindMyFoodsViewEvents(appRoot);
       break;
+    case 'profile':
+      bindProfileViewEvents(appRoot, renderApp);
+      break;
     case 'docs':
       bindDocsViewEvents(appRoot, renderApp);
       break;
@@ -123,11 +131,19 @@ if (params.get('autostart') === '1') {
   });
 } else if (pathname === '/docs') {
   store.setState({ activeView: 'docs' });
+} else if (pathname === '/profile') {
+  if (store.getState().isDemoMode) {
+    store.setState({ activeView: 'profile' });
+  } else {
+    store.setState({ activeView: 'home' });
+  }
 } else {
-  const requestedView = params.get('view') || (pathname === '/myfoods' ? 'myfoods' : null);
-  if (requestedView && ['home', 'calculator', 'planner', 'scanner', 'myfoods', 'docs'].includes(requestedView)) {
-    if (requestedView === 'myfoods') {
-      store.setView('myfoods');
+  const requestedView =
+    params.get('view') ||
+    (pathname === '/myfoods' ? 'myfoods' : pathname === '/profile' ? 'profile' : null);
+  if (requestedView && ['home', 'calculator', 'planner', 'scanner', 'myfoods', 'profile', 'docs'].includes(requestedView)) {
+    if (requestedView === 'myfoods' || requestedView === 'profile') {
+      store.setView(requestedView);
     } else {
       store.setState({ activeView: requestedView });
     }
@@ -140,10 +156,15 @@ async function initSupabaseSessionGuard() {
     const session = data?.session || null;
     await store.syncFromSupabaseSession(session);
 
-    if (store.getState().activeView === 'myfoods' && !session && !store.getState().isDemoMode) {
-      window.history.pushState(null, '', '/login');
-      store.setState({ isAuthenticated: false, authUserId: null, activeView: 'home' });
-      store.setUI({ authModalOpen: true, authModalTab: 'login' });
+    const isProfilePath = window.location.pathname === '/profile';
+    if ((store.getState().activeView === 'myfoods' || store.getState().activeView === 'profile' || isProfilePath)) {
+      if (!session && !store.getState().isDemoMode) {
+        window.history.pushState(null, '', '/login');
+        store.setState({ isAuthenticated: false, authUserId: null, activeView: 'home' });
+        store.setUI({ authModalOpen: true, authModalTab: 'login' });
+      } else if (isProfilePath && (session || store.getState().isDemoMode)) {
+        store.setState({ activeView: 'profile' });
+      }
     }
   } catch {
     // Keep existing local state if network check fails
@@ -168,11 +189,13 @@ window.addEventListener('popstate', () => {
     });
   } else if (window.location.pathname === '/myfoods') {
     store.setView('myfoods');
+  } else if (window.location.pathname === '/profile') {
+    store.setView('profile');
   } else if (window.location.pathname === '/docs') {
     store.setState({ activeView: 'docs' });
   } else {
     store.setUI({ authModalOpen: false, authPrefillEmail: '', authSuccessMessage: '' });
-    if (store.getState().activeView === 'docs') {
+    if (store.getState().activeView === 'docs' || store.getState().activeView === 'profile') {
       store.setState({ activeView: 'home' });
     }
   }
@@ -182,6 +205,10 @@ window.addEventListener('popstate', () => {
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const ui = store.getUI();
+    if (ui.logoutConfirmOpen) {
+      requestCloseLogoutModal();
+      return;
+    }
     if (ui.profileSetupModalOpen) {
       store.dismissProfileSetupModal();
     }

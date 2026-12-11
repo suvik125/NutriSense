@@ -18,6 +18,30 @@ let setupDraftConditions = null;
 let setupDraftAllergies = null;
 let setupDraftUserId = null;
 let setupIsSaving = false;
+let logoutHasAnimatedIn = false;
+let logoutAnimatingClose = false;
+
+export function requestCloseLogoutModal() {
+  const ui = store.getUI();
+  if (!ui.logoutConfirmOpen || ui.isLoggingOut || logoutAnimatingClose) return;
+  const backdrop = document.getElementById('logout-confirm-backdrop');
+  const card = document.getElementById('logout-confirm-card');
+  if (!backdrop || !card) {
+    logoutHasAnimatedIn = false;
+    store.closeLogoutConfirmModal();
+    return;
+  }
+  logoutAnimatingClose = true;
+  backdrop.classList.remove('modal-backdrop-enter');
+  card.classList.remove('modal-card-enter');
+  backdrop.classList.add('modal-backdrop-exit');
+  card.classList.add('modal-card-exit');
+  window.setTimeout(() => {
+    logoutAnimatingClose = false;
+    logoutHasAnimatedIn = false;
+    store.closeLogoutConfirmModal();
+  }, 150);
+}
 
 function ensureSetupDraft(state, forceReset = false) {
   const ownerKey = state.authUserId || 'guest';
@@ -34,8 +58,110 @@ export function renderModalsAndAssistant(state, ui) {
   return `
     ${renderAuthModal(state, ui)}
     ${renderProfileSetupModal(state, ui)}
+    ${renderLogoutConfirmModal(state, ui)}
     ${renderNotificationsDrawer(state, ui)}
     ${renderRagChatbot(state, ui)}
+  `;
+}
+
+function renderLogoutConfirmModal(_state, ui) {
+  if (!ui.logoutConfirmOpen) {
+    logoutHasAnimatedIn = false;
+    logoutAnimatingClose = false;
+    return '';
+  }
+
+  const isBusy = Boolean(ui.isLoggingOut);
+  const errorMsg = ui.logoutError ? escapeHtml(ui.logoutError) : '';
+  const backdropAnim = logoutHasAnimatedIn ? '' : 'modal-backdrop-enter';
+  const cardAnim = logoutHasAnimatedIn ? '' : 'modal-card-enter';
+
+  return `
+    <div
+      id="logout-confirm-backdrop"
+      class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 ${backdropAnim}"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="logout-modal-title"
+      aria-describedby="logout-modal-description"
+    >
+      <div
+        id="logout-confirm-card"
+        class="w-full max-w-md rounded-3xl bg-white dark:bg-[#14161A] border border-zinc-200 dark:border-[#272A32] p-6 sm:p-7 shadow-2xl ${cardAnim}"
+      >
+        <div class="flex items-start justify-between gap-4">
+          <div class="w-12 h-12 rounded-2xl bg-[#B8F527]/15 border border-[#B8F527]/40 text-[#658C0A] dark:text-[#B8F527] flex items-center justify-center shrink-0">
+            ${icon('logout', 'w-5 h-5')}
+          </div>
+          <button
+            type="button"
+            data-action="cancel-logout"
+            ${isBusy ? 'disabled' : ''}
+            aria-label="Close sign out confirmation"
+            class="w-9 h-9 rounded-full shrink-0 flex items-center justify-center bg-zinc-100 dark:bg-[#1E2127] text-zinc-500 hover:text-zinc-950 dark:hover:text-white disabled:opacity-40 disabled:pointer-events-none transition-colors"
+          >
+            ${icon('x', 'w-4 h-4')}
+          </button>
+        </div>
+
+        <div class="mt-4">
+          <h2 id="logout-modal-title" class="font-display text-2xl font-bold tracking-tight text-zinc-950 dark:text-white">
+            Leaving So Soon?
+          </h2>
+          <p class="mt-1 text-sm font-semibold text-[#658C0A] dark:text-[#B8F527]">
+            Are you sure you want to sign out?
+          </p>
+          <p id="logout-modal-description" class="mt-2.5 text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+            Your personalized nutrition journey is waiting for you. You can always come back and continue where you left off.
+          </p>
+        </div>
+
+        ${
+          errorMsg
+            ? `
+          <div
+            id="logout-confirm-error"
+            role="alert"
+            class="mt-4 p-3.5 rounded-2xl bg-red-500/10 border border-red-500/40 text-xs font-medium text-red-600 dark:text-red-400 flex items-start gap-2"
+          >
+            ${icon('alert', 'w-4 h-4 shrink-0 mt-0.5')}
+            <span>${errorMsg}</span>
+          </div>`
+            : ''
+        }
+
+        <div class="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            id="logout-confirm-btn"
+            data-action="confirm-logout"
+            ${isBusy ? 'disabled' : ''}
+            class="w-full py-3 px-4 rounded-xl border border-zinc-200 dark:border-[#2C3038] bg-zinc-100 dark:bg-[#1C1F26] hover:border-rose-500/60 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-300 disabled:opacity-60 disabled:pointer-events-none text-zinc-800 dark:text-zinc-100 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+          >
+            ${
+              isBusy
+                ? `<svg class="w-4 h-4 animate-spin shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                     <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity="0.25" stroke-width="3"></circle>
+                     <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" stroke-width="3" stroke-linecap="round"></path>
+                   </svg>
+                   <span>Signing Out...</span>`
+                : `${icon('logout', 'w-4 h-4 shrink-0')}
+                   <span>Yes, Sign Out</span>`
+            }
+          </button>
+
+          <button
+            type="button"
+            id="logout-stay-btn"
+            data-action="cancel-logout"
+            ${isBusy ? 'disabled' : ''}
+            class="w-full py-3 px-4 rounded-xl bg-[#B8F527] hover:bg-[#A8E51B] disabled:opacity-50 disabled:pointer-events-none text-zinc-950 text-sm font-semibold inline-flex items-center justify-center transition-colors shadow-sm whitespace-nowrap"
+          >
+            No, Stay Logged In
+          </button>
+        </div>
+      </div>
+    </div>
   `;
 }
 
@@ -853,6 +979,28 @@ export function bindModalsAndAssistantEvents(root) {
       store.updateNotificationPrefs({ [input.getAttribute('data-quiet')]: input.value });
     })
   );
+
+  // Logout Confirmation Modal
+  const logoutBackdrop = root.querySelector('#logout-confirm-backdrop');
+  if (logoutBackdrop) {
+    logoutHasAnimatedIn = true;
+    logoutBackdrop.addEventListener('click', (e) => {
+      if (e.target.id === 'logout-confirm-backdrop') {
+        requestCloseLogoutModal();
+      }
+    });
+    root.querySelectorAll('[data-action="cancel-logout"]').forEach((btn) =>
+      btn.addEventListener('click', () => requestCloseLogoutModal())
+    );
+    root.querySelector('[data-action="confirm-logout"]')?.addEventListener('click', async () => {
+      if (store.getUI().isLoggingOut) return;
+      const result = await store.signOut();
+      if (result?.ok) {
+        logoutHasAnimatedIn = false;
+        showToast('Signed out to public preview mode');
+      }
+    });
+  }
 
   // Agentic RAG AI Copilot
   bindRagChatbotEvents(root);

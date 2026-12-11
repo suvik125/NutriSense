@@ -9,9 +9,21 @@ export function renderProfileFormFieldsHTML({
   draftAllergies = [],
   resetAction = 'reset-calc',
   isSaving = false,
+  showActions = true,
+  rawInputs = null,
 }) {
   const { feet, inches } = cmToFtIn(draftBio.heightCm);
   const weightLb = kgToLb(draftBio.weightKg);
+  const ageValue = rawInputs?.age !== undefined ? rawInputs.age : draftBio.age;
+  const heightCmValue = rawInputs?.heightCm !== undefined ? rawInputs.heightCm : draftBio.heightCm;
+  const feetValue = rawInputs?.feet !== undefined ? rawInputs.feet : feet;
+  const inchesValue = rawInputs?.inches !== undefined ? rawInputs.inches : inches;
+  const weightValue =
+    rawInputs?.weightDisplay !== undefined
+      ? rawInputs.weightDisplay
+      : draftBio.weightUnit === 'kg'
+        ? draftBio.weightKg
+        : weightLb;
 
   return `
     <!-- Age & Gender -->
@@ -23,7 +35,7 @@ export function renderProfileFormFieldsHTML({
           type="number"
           min="13"
           max="100"
-          value="${draftBio.age}"
+          value="${ageValue}"
           class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-sm font-mono-num text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
         />
       </div>
@@ -79,7 +91,7 @@ export function renderProfileFormFieldsHTML({
                 min="110"
                 max="230"
                 step="0.5"
-                value="${draftBio.heightCm}"
+                value="${heightCmValue}"
                 class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-sm font-mono-num text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
               />`
             : `<div class="grid grid-cols-2 gap-2">
@@ -89,7 +101,7 @@ export function renderProfileFormFieldsHTML({
                     type="number"
                     min="3"
                     max="7"
-                    value="${feet}"
+                    value="${feetValue}"
                     aria-label="Height feet"
                     class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-sm font-mono-num text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
                   />
@@ -101,7 +113,7 @@ export function renderProfileFormFieldsHTML({
                     type="number"
                     min="0"
                     max="11"
-                    value="${inches}"
+                    value="${inchesValue}"
                     aria-label="Height inches"
                     class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-sm font-mono-num text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
                   />
@@ -134,7 +146,7 @@ export function renderProfileFormFieldsHTML({
             min="${draftBio.weightUnit === 'kg' ? '30' : '66'}"
             max="${draftBio.weightUnit === 'kg' ? '250' : '550'}"
             step="0.5"
-            value="${draftBio.weightUnit === 'kg' ? draftBio.weightKg : weightLb}"
+            value="${weightValue}"
             class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-sm font-mono-num text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
           />
           <span class="absolute right-3.5 top-2.5 text-xs text-zinc-400">${draftBio.weightUnit}</span>
@@ -243,7 +255,9 @@ export function renderProfileFormFieldsHTML({
       </div>
     </div>
 
-    <div class="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 dark:border-[#23262E]">
+    ${
+      showActions
+        ? `<div class="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200 dark:border-[#23262E]">
       <button
         type="button"
         data-action="${resetAction}"
@@ -257,6 +271,8 @@ export function renderProfileFormFieldsHTML({
         ${icon('check', 'w-4 h-4')}
         <span>${isSaving ? 'Saving Profile...' : 'Save to Profile'}</span>
       </button>
-    </div>
+    </div>`
+        : ''
+    }
   `;
 }

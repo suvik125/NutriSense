@@ -232,11 +232,14 @@ export async function fetchUserWorkspace(user, defaults) {
 }
 
 export async function updateUserProfileFields(userId, fields) {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('user_profiles')
     .update(fields)
-    .eq('user_id', userId);
+    .eq('user_id', userId)
+    .select()
+    .single();
   assertNoError(error, 'Failed to update profile settings');
+  return data;
 }
 
 export async function upsertProfileHealthAndTargets(userId, state) {

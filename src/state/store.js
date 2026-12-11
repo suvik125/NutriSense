@@ -54,7 +54,7 @@ const NOTIFICATIONS_STORAGE_KEY = 'nutrisense_notifications_v1';
 const NOTIF_PREFS_STORAGE_KEY = 'nutrisense_notification_prefs_v1';
 const HYDRATION_STORAGE_KEY = 'nutrisense_hydration_v1';
 const MEAL_REMINDER_SENT_KEY = 'nutrisense_meal_reminders_sent_v1';
-const PRIVATE_VIEWS = new Set(['myfoods']);
+const PRIVATE_VIEWS = new Set(['myfoods', 'profile']);
 
 function createWelcomeChatMessage() {
   return {
@@ -446,7 +446,7 @@ function loadDemoOrPublicState() {
       ...fallback,
       ...parsed,
       authUserId: null,
-      selectedPlannerDay: fallback.selectedPlannerDay,
+      selectedPlannerDay: parsed.selectedPlannerDay || fallback.selectedPlannerDay,
       activeView:
         PRIVATE_VIEWS.has(parsed.activeView) && !parsed.isDemoMode
           ? 'home'
@@ -492,12 +492,16 @@ class NutriStore {
     this._hydratedUserId = null;
     this._hydrationPromise = null;
     this._dismissedProfileSetupUsers = new Set();
+    this._signOutPromise = null;
     this.ui = {
       authModalOpen: false,
       authModalTab: 'login',
       authPrefillEmail: '',
       authSuccessMessage: '',
       profileSetupModalOpen: false,
+      logoutConfirmOpen: false,
+      isLoggingOut: false,
+      logoutError: '',
       notificationsOpen: false,
       chatOpen: false,
       chatExpanded: false,
@@ -621,7 +625,7 @@ class NutriStore {
             ...localBrowserPrefs,
           },
           hydration: storedHydration,
-          selectedPlannerDay: getCurrentDayShortName(),
+          selectedPlannerDay: workspaceState.selectedPlannerDay || getCurrentDayShortName(),
           authUserId: user.id,
           isAuthenticated: true,
           isDemoMode: false,
@@ -692,7 +696,7 @@ class NutriStore {
     const { data } = await supabase.auth.getUser();
     if (!data?.user) {
       showToast('Session expired. Please sign in again.', 'error');
-      await this.signOut();
+      await this.signOut({ forceLocalCleanup: true });
       return;
     }
 
@@ -751,11 +755,19 @@ class NutriStore {
       if (session?.user && (!this.isSupabaseUser() || this._hydratedUserId !== session.user.id)) {
         await this.hydrateFromSupabase(session.user);
       }
+
+      if (view === 'profile') {
+        if (window.location.pathname !== '/profile') {
+          window.history.pushState(null, '', '/profile');
+        }
+      } else if (window.location.pathname === '/login' || window.location.pathname === '/docs' || window.location.pathname === '/profile') {
+        window.history.pushState(null, '', '/');
+      }
     } else if (view === 'docs') {
       if (window.location.pathname !== '/docs') {
         window.history.pushState(null, '', '/docs');
       }
-    } else if (window.location.pathname === '/login' || window.location.pathname === '/docs') {
+    } else if (window.location.pathname === '/login' || window.location.pathname === '/docs' || window.location.pathname === '/profile') {
       window.history.pushState(null, '', '/');
     }
 
@@ -820,31 +832,164 @@ class NutriStore {
     this.setUI({ profileSetupModalOpen: false });
   }
 
-  async signOut() {
-    const wasPrivate = PRIVATE_VIEWS.has(this.state.activeView);
-    this._hydratedUserId = null;
-    this._dismissedProfileSetupUsers.clear();
-    const fresh = createInitialState(this.state.theme);
-    this.setState({
-      ...fresh,
-      activeView: wasPrivate ? 'home' : this.state.activeView,
+  openLogoutConfirmModal() {
+    if (!this.state.isAuthenticated) return;
+    this.setUI({
+      logoutConfirmOpen: true,
+      isLoggingOut: false,
+      logoutError: '',
     });
-    this.setUI({ syncError: '', profileSetupModalOpen: false });
-    try {
-      localStorage.removeItem(DEMO_STORAGE_KEY);
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
+  }
+
+  closeLogoutConfirmModal() {
+    if (this.ui.isLoggingOut) return;
+    this.setUI({
+      logoutConfirmOpen: false,
+      logoutError: '',
+    });
+  }
+
+  async signOut({ forceLocalCleanup = false } = {}) {
+    if (this._signOutPromise) {
+      return this._signOutPromise;
     }
-    await supabase.auth.signOut().catch(() => {});
-    if (wasPrivate) {
-      window.history.pushState(null, '', '/login');
-      this.setUI({ authModalOpen: true, authModalTab: 'login' });
+
+    const run = async () => {
+      this.setUI({ isLoggingOut: true, logoutError: '' });
+      try {
+        if (!forceLocalCleanup) {
+          const res = await supabase.auth.signOut();
+          if (res?.error) {
+            throw res.error;
+          }
+        } else {
+          await supabase.auth.signOut().catch(() => {});
+        }
+      } catch (err) {
+        if (!forceLocalCleanup) {
+          const message =
+            err?.message || 'Unable to sign out right now. Please try again.';
+          this.setUI({ isLoggingOut: false, logoutError: message });
+          return { ok: false, error: message };
+        }
+      }
+
+      const wasPrivate = PRIVATE_VIEWS.has(this.state.activeView);
+      this._hydratedUserId = null;
+      this._dismissedProfileSetupUsers.clear();
+      const fresh = createInitialState(this.state.theme);
+      this.setState({
+        ...fresh,
+        activeView: wasPrivate ? 'home' : this.state.activeView,
+      });
+      this.setUI({
+        syncError: '',
+        profileSetupModalOpen: false,
+        logoutConfirmOpen: false,
+        isLoggingOut: false,
+        logoutError: '',
+      });
+      try {
+        localStorage.removeItem(DEMO_STORAGE_KEY);
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      if (wasPrivate) {
+        window.history.pushState(null, '', '/login');
+        this.setUI({ authModalOpen: true, authModalTab: 'login' });
+      }
+      return { ok: true };
+    };
+
+    this._signOutPromise = run().finally(() => {
+      this._signOutPromise = null;
+    });
+    return this._signOutPromise;
+  }
+
+  async savePersonalProfile({ name, theme, selectedPlannerDay, illnessMode }) {
+    const prevSnapshot = {
+      theme: this.state.theme,
+      selectedPlannerDay: this.state.selectedPlannerDay,
+      profile: this.state.profile,
+      mealPlan: this.state.mealPlan,
+    };
+
+    const nextName = String(name ?? prevSnapshot.profile.name).trim();
+    const nextTheme = theme === 'light' ? 'light' : 'dark';
+    const nextDay = selectedPlannerDay || prevSnapshot.selectedPlannerDay;
+    const nextIllness = illnessMode || prevSnapshot.profile.illnessMode || 'none';
+    const illnessChanged = nextIllness !== (prevSnapshot.profile.illnessMode || 'none');
+
+    const initials =
+      nextName
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((p) => p[0]?.toUpperCase() || '')
+        .join('') || prevSnapshot.profile.avatarInitials;
+
+    const nextMealPlan = illnessChanged
+      ? {
+          ...buildWeeklyMealPlan({
+            allergies: prevSnapshot.profile.allergies,
+            illnessMode: nextIllness,
+            seedOffset: 0,
+          }),
+          id: prevSnapshot.mealPlan?.id,
+        }
+      : prevSnapshot.mealPlan;
+
+    this.setState({
+      theme: nextTheme,
+      selectedPlannerDay: nextDay,
+      profile: {
+        ...prevSnapshot.profile,
+        name: nextName,
+        avatarInitials: initials,
+        illnessMode: nextIllness,
+      },
+      mealPlan: nextMealPlan,
+    });
+
+    if (this.isSupabaseUser()) {
+      const userId = this.state.authUserId;
+      const syncResult = await this.runDbSync(async () => {
+        await updateUserProfileFields(userId, {
+          name: nextName,
+          avatar_initials: initials,
+          theme: nextTheme,
+          selected_planner_day: nextDay,
+          illness_mode: nextIllness,
+        });
+        if (illnessChanged) {
+          const savedPlan = await upsertMealPlanAndItems(userId, this.state.mealPlan);
+          this.setState({ mealPlan: savedPlan });
+        }
+      });
+
+      if (!syncResult.ok) {
+        this.setState(prevSnapshot);
+        return syncResult;
+      }
     }
+
+    this.addNotification({
+      title: 'Personal Profile Updated',
+      message: `Saved profile preferences for ${nextName}.`,
+      category: 'Profile',
+    });
+
+    return { ok: true };
   }
 
   async saveProfileAndTargets({ name, email, biometrics, healthConditions, allergies }) {
-    const prevProfile = this.state.profile;
+    const prevSnapshot = {
+      profile: this.state.profile,
+      nutritionTargets: this.state.nutritionTargets,
+      mealPlan: this.state.mealPlan,
+    };
+    const prevProfile = prevSnapshot.profile;
     const nextBiometrics = { ...prevProfile.biometrics, ...(biometrics || {}) };
     const nextConditions = Array.isArray(healthConditions)
       ? healthConditions
@@ -891,6 +1036,7 @@ class NutriStore {
         this.setState({ mealPlan: savedPlan });
       });
       if (!syncResult.ok) {
+        this.setState(prevSnapshot);
         return syncResult;
       }
       this._dismissedProfileSetupUsers.delete(userId);
