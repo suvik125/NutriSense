@@ -760,14 +760,28 @@ class NutriStore {
         if (window.location.pathname !== '/profile') {
           window.history.pushState(null, '', '/profile');
         }
-      } else if (window.location.pathname === '/login' || window.location.pathname === '/docs' || window.location.pathname === '/profile') {
+      } else if (
+        window.location.pathname === '/login' ||
+        window.location.pathname === '/docs' ||
+        window.location.pathname === '/profile' ||
+        window.location.pathname === '/community'
+      ) {
         window.history.pushState(null, '', '/');
       }
     } else if (view === 'docs') {
       if (window.location.pathname !== '/docs') {
         window.history.pushState(null, '', '/docs');
       }
-    } else if (window.location.pathname === '/login' || window.location.pathname === '/docs' || window.location.pathname === '/profile') {
+    } else if (view === 'community') {
+      if (window.location.pathname !== '/community') {
+        window.history.pushState(null, '', '/community');
+      }
+    } else if (
+      window.location.pathname === '/login' ||
+      window.location.pathname === '/docs' ||
+      window.location.pathname === '/profile' ||
+      window.location.pathname === '/community'
+    ) {
       window.history.pushState(null, '', '/');
     }
 

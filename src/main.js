@@ -12,6 +12,11 @@ import { renderScannerView, bindScannerViewEvents } from './views/scannerView.js
 import { renderMyFoodsView, bindMyFoodsViewEvents } from './views/myFoodsView.js';
 import { renderProfileView, bindProfileViewEvents } from './views/profileView.js';
 import { renderDocsView, bindDocsViewEvents } from './views/docsView.js';
+import { renderCommunityView } from './views/communityView.js';
+import {
+  renderFloatingCommunityButton,
+  bindFloatingCommunityButtonEvents,
+} from './components/communityButton.js';
 import { supabase } from './supabaseClient.js';
 
 const appRoot = document.getElementById('app');
@@ -52,6 +57,9 @@ function renderApp() {
     case 'docs':
       viewHtml = renderDocsView(state, ui);
       break;
+    case 'community':
+      viewHtml = renderCommunityView(state, ui);
+      break;
     case 'home':
     default:
       viewHtml = renderHomeView(state, ui);
@@ -77,11 +85,14 @@ function renderApp() {
         <p>Nutrition values are approximate. Wellness adaptations are informational and not medical advice.</p>
       </footer>
 
+      ${renderFloatingCommunityButton()}
+
       ${renderModalsAndAssistant(state, ui)}
     </div>
   `;
 
   bindHeaderNavEvents(appRoot);
+  bindFloatingCommunityButtonEvents(appRoot);
   bindModalsAndAssistantEvents(appRoot);
 
   switch (state.activeView) {
@@ -102,6 +113,8 @@ function renderApp() {
       break;
     case 'docs':
       bindDocsViewEvents(appRoot, renderApp);
+      break;
+    case 'community':
       break;
     case 'home':
     default:
@@ -131,6 +144,8 @@ if (params.get('autostart') === '1') {
   });
 } else if (pathname === '/docs') {
   store.setState({ activeView: 'docs' });
+} else if (pathname === '/community') {
+  store.setState({ activeView: 'community' });
 } else if (pathname === '/profile') {
   if (store.getState().isDemoMode) {
     store.setState({ activeView: 'profile' });
@@ -141,7 +156,7 @@ if (params.get('autostart') === '1') {
   const requestedView =
     params.get('view') ||
     (pathname === '/myfoods' ? 'myfoods' : pathname === '/profile' ? 'profile' : null);
-  if (requestedView && ['home', 'calculator', 'planner', 'scanner', 'myfoods', 'profile', 'docs'].includes(requestedView)) {
+  if (requestedView && ['home', 'calculator', 'planner', 'scanner', 'myfoods', 'profile', 'docs', 'community'].includes(requestedView)) {
     if (requestedView === 'myfoods' || requestedView === 'profile') {
       store.setView(requestedView);
     } else {
@@ -193,9 +208,15 @@ window.addEventListener('popstate', () => {
     store.setView('profile');
   } else if (window.location.pathname === '/docs') {
     store.setState({ activeView: 'docs' });
+  } else if (window.location.pathname === '/community') {
+    store.setState({ activeView: 'community' });
   } else {
     store.setUI({ authModalOpen: false, authPrefillEmail: '', authSuccessMessage: '' });
-    if (store.getState().activeView === 'docs' || store.getState().activeView === 'profile') {
+    if (
+      store.getState().activeView === 'docs' ||
+      store.getState().activeView === 'profile' ||
+      store.getState().activeView === 'community'
+    ) {
       store.setState({ activeView: 'home' });
     }
   }
