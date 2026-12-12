@@ -149,7 +149,7 @@ export function renderScannerView(state, ui) {
           <div class="flex flex-wrap items-center gap-2">
             <span class="px-2.5 py-1 rounded-full bg-[#B8F527]/15 border border-[#B8F527]/40 text-[11px] font-semibold text-[#658C0A] dark:text-[#B8F527] inline-flex items-center gap-1.5">
               ${icon('sparkles', 'w-3.5 h-3.5')}
-              <span>Gemini 2.5 Flash Vision</span>
+              <span>Gemini 3.5 Flash Lite Vision</span>
             </span>
             <span class="px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-500/40 text-[11px] font-semibold text-sky-600 dark:text-sky-400">
               Multi-Item Plate Detection · Bangladeshi &amp; Global Foods
@@ -159,7 +159,7 @@ export function renderScannerView(state, ui) {
             AI Food Photo Scanner
           </h1>
           <p class="text-sm text-zinc-600 dark:text-zinc-400 mt-1.5 max-w-2xl">
-            Snap a photo directly with your camera or upload an image. Gemini 2.5 Flash detects single dishes or full multi-item plates, estimates portions, and checks allergen conflicts.
+            Snap a photo directly with your camera or upload an image. Gemini 3.5 Flash Lite detects single dishes or full multi-item plates, estimates portions, and checks allergen conflicts.
           </p>
         </div>
         <span class="text-xs text-zinc-500 dark:text-zinc-400">Multimodal AI Vision · Verify allergens</span>
@@ -195,7 +195,7 @@ export function renderScannerView(state, ui) {
                   <div class="h-0.5 w-full bg-[#B8F527] shadow-[0_0_16px_#B8F527] scan-beam"></div>
                 </div>
                 <span class="px-4 py-2 rounded-full bg-zinc-950/90 border border-[#B8F527]/60 text-[#B8F527] text-xs font-semibold text-center">
-                  Analyzing with Gemini 2.5 Flash Vision...
+                  Analyzing with Gemini 3.5 Flash Lite Vision...
                 </span>
                 <span class="text-[11px] text-zinc-300 text-center">Detecting all food items, portions &amp; allergens</span>
               </div>
