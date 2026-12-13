@@ -10,6 +10,7 @@ import {
   RECOVERY_MEALS,
 } from '../data/catalog.js';
 import { YOLO_NUTRITION_DB } from '../data/yoloFoodCatalog.js';
+import { RAG_FOOD_ITEMS, buildMenusForFoodItem } from '../data/ragFoodRecipeKb.js';
 import { findAllergyConflicts, getTodayISO, summarizeDailyLogs } from '../utils/nutrition.js';
 
 const STOP_WORDS = new Set([
@@ -83,8 +84,21 @@ const SYNONYM_MAP = {
   diet: ['meal', 'plan', 'weekly', 'calories', 'macros'],
   pdf: ['pdf', 'export', 'download', 'report'],
   allergy: ['allergies', 'allergens', 'safe', 'conflict'],
-  diabetes: ['diabetes', 'blood', 'sugar', 'carbs', 'fiber'],
-  pressure: ['hypertension', 'sodium', 'salt'],
+  diabetes: ['diabetes', 'blood', 'sugar', 'carbs', 'fiber', 'diabetic'],
+  pressure: ['hypertension', 'sodium', 'salt', 'bp'],
+  asthma: ['asthma', 'warm', 'ginger', 'soothing', 'airway'],
+  gym: ['gym', 'protein', 'muscle', 'lean', 'grilled', 'boiled'],
+  korola: ['korola_bhaji', 'bitter', 'gourd', 'corolla'],
+  corolla: ['korola_bhaji', 'bitter', 'gourd'],
+  dharosh: ['dharosh_bhaji', 'okra'],
+  loti: ['kochur_loti', 'taro'],
+  kochu: ['kochu_shak', 'kochur_loti', 'taro'],
+  hilsha: ['shorshe_hilsha', 'ilish', 'hilsa', 'fish'],
+  mezbhan: ['mezbhan_beef', 'mezbani', 'beef'],
+  pitha: ['bhapa_pitha', 'chitoi_pitha', 'patishapta', 'narikel_pitha', 'tal_er_pitha'],
+  halwa: ['gajorer_halwa', 'boot_er_halwa', 'suji_halwa'],
+  fuchka: ['fuchka', 'chotpoti'],
+  achar: ['achar_pickles', 'pickle', 'sodium'],
 };
 
 const DAY_TOKEN_MAP = {
@@ -217,6 +231,24 @@ function getStaticIndex() {
       foodKey: food.key,
       allergens: food.allergens || [],
       content: `${food.name} (${food.key}, ${food.mealType}, ${food.portion}): ${food.calories} kcal | P:${food.proteinG}g C:${food.carbsG}g F:${food.fatG}g Fib:${food.fiberG || 0}g Na:${food.sodiumMg || 0}mg Fe:${food.ironMg || 0}mg${ingredients ? ` | Key ingredients:${ingredients}` : ''} | Allergens:${allergens}`,
+    });
+  });
+
+  // 3b. Unified 105+ Bangladeshi & Daily Food & 5-Menu Recipe RAG KB
+  (RAG_FOOD_ITEMS || []).forEach((food) => {
+    const menus = buildMenusForFoodItem(food).slice(0, 5);
+    const menuSummary = menus
+      .map((m) => `${m.name} (${m.calories}kcal, P:${m.proteinG}g, Na:${m.sodiumMg}mg)`)
+      .join('; ');
+    const allergens = (food.allergens || []).join(', ') || 'None';
+    const aliases = (food.aliases || []).join(', ');
+    rawDocs.push({
+      id: `ragkb:${food.id}`,
+      category: 'Nutrition DB',
+      title: food.name,
+      foodKey: food.id,
+      allergens: food.allergens || [],
+      content: `${food.name} [${food.category}, ${food.mealType}] (${aliases}): Base ${food.calories} kcal | P:${food.proteinG}g C:${food.carbsG}g F:${food.fatG}g Fib:${food.fiberG}g Na:${food.sodiumMg}mg Fe:${food.ironMg}mg | Allergens:${allergens}${food.sensitivityNote ? ` | Note:${food.sensitivityNote}` : ''} | 5+ Recipes: ${menuSummary}`,
     });
   });
 
