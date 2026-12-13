@@ -67,17 +67,31 @@ async function discoverFlashModels(apiKey) {
 
 async function tryGenerate(model, apiKey, prompt) {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const upstream = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.3,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 48000);
+  let upstream;
+  try {
+    upstream = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.3,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+    clearTimeout(timer);
+  } catch (err) {
+    clearTimeout(timer);
+    return {
+      ok: false,
+      status: err?.name === 'AbortError' ? 504 : 502,
+      error: err?.name === 'AbortError' ? 'Gemini request timed out' : String(err?.message || 'Fetch error'),
+    };
+  }
 
   if (!upstream.ok) {
     const errText = await upstream.text().catch(() => '');
