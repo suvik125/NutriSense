@@ -13,6 +13,18 @@ import {
 } from '../services/geminiVisionScanner.js';
 import { findAllergyConflicts } from '../utils/nutrition.js';
 import { showToast } from '../components/toast.js';
+import {
+  RAG_FOOD_ITEMS,
+  matchDetectedFoodToRagKb,
+  searchRagFoodItems,
+} from '../data/ragFoodRecipeKb.js';
+import { resolveMealForRecipeModal } from '../services/foodPriorityEngine.js';
+import { openRecipeItemsModal } from '../components/recipeItemsModal.js';
+import {
+  bindSmartFoodMenuEvents,
+  renderPrioritizedMenuCards,
+  renderPriorityFilterBar,
+} from '../components/smartFoodMenuWidget.js';
 
 function esc(value) {
   return String(value ?? '')
@@ -141,6 +153,41 @@ export function renderScannerView(state, ui) {
   const conflicts = findAllergyConflicts(baseResult.allergens || [], state.profile.allergies);
   const allSelectableFoods = getAllSelectableFoodProfiles();
   const step1Totals = summarizeSelectedItems(detectedItems, summary?.mealSummaryName);
+
+  // Resolve active RAG Food item for 5+ Priority Menu Suggestions
+  const plateCandidates =
+    confirmedItems.length > 0
+      ? confirmedItems
+      : detectedItems.filter((it) => it.selected !== false);
+  const safeFocusIdx =
+    plateCandidates.length > 0
+      ? Math.min(scanner.ragFocusItemIdx || 0, plateCandidates.length - 1)
+      : 0;
+  const focusedScannedItem = plateCandidates[safeFocusIdx] || baseResult;
+
+  const activeRagFood = scanner.ragSelectedFoodId
+    ? RAG_FOOD_ITEMS.find((f) => f.id === scanner.ragSelectedFoodId) ||
+      matchDetectedFoodToRagKb(focusedScannedItem?.name, focusedScannedItem?.allergens, focusedScannedItem)
+    : matchDetectedFoodToRagKb(focusedScannedItem?.name, focusedScannedItem?.allergens, focusedScannedItem);
+
+  const ragQuickResults = scanner.ragQuery
+    ? searchRagFoodItems(scanner.ragQuery, 'all', 12)
+    : [
+        'egg_curry',
+        'korola_bhaji',
+        'dharosh_bhaji',
+        'kochur_loti',
+        'lal_shak',
+        'palong_shak',
+        'shorshe_hilsha',
+        'rui_fish_curry',
+        'chingri_malaikari',
+        'kalo_bhuna',
+        'murgi_bhuna',
+        'tok_doi',
+      ]
+        .map((id) => RAG_FOOD_ITEMS.find((f) => f.id === id))
+        .filter(Boolean);
 
   return `
     <div class="space-y-8">
@@ -618,6 +665,14 @@ export function renderScannerView(state, ui) {
                     ${icon('plus', 'w-4 h-4')}
                     <span>${confirmedItems.length > 1 ? 'Log Combined Meal' : 'Add to My Log'}</span>
                   </button>
+                  <button
+                    type="button"
+                    data-action="open-scanned-recipe-modal"
+                    class="py-3 px-4 rounded-full border border-zinc-200 dark:border-[#2E3441] bg-zinc-50 dark:bg-[#191C22] hover:border-[#B8F527] text-zinc-900 dark:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    ${icon('chef', 'w-4 h-4 text-[#658C0A] dark:text-[#B8F527]')}
+                    <span>Recipe &amp; Items</span>
+                  </button>
                 </div>
 
                 ${
@@ -639,6 +694,106 @@ export function renderScannerView(state, ui) {
           }
         </div>
       </div>
+
+      <!-- PERSONALIZED RAG 5+ MENU SUGGESTIONS & SHWAPNO GROCERY SECTION -->
+      <section id="scanner-rag-menus-section" class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-7 space-y-5">
+        <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div class="space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2.5 py-1 rounded-full bg-[#B8F527]/15 border border-[#B8F527]/40 text-[11px] font-bold text-[#587B07] dark:text-[#B8F527]">
+                Smart RAG Recipe Priority · 5+ Menus per Food
+              </span>
+              <span class="px-2.5 py-1 rounded-full bg-rose-500/12 border border-rose-500/35 text-[11px] font-semibold text-rose-600 dark:text-rose-300">
+                Shwapno Grocery Redirect Ready
+              </span>
+            </div>
+            <h2 class="font-display text-2xl sm:text-3xl font-bold text-zinc-950 dark:text-white">
+              Personalized Menus for <span class="text-[#587B07] dark:text-[#B8F527]">${esc(activeRagFood?.shortEn || activeRagFood?.name || 'Detected Food')}</span>
+            </h2>
+            <p class="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 max-w-3xl">
+              Ranked dynamically around your <strong>Allergy Triggers, Pressure (BP), Diabetic, Asthma, and GYM</strong> preferences. Pick any recipe to log directly or view cooking steps &amp; purchase ingredients on Shwapno.
+            </p>
+          </div>
+
+          <!-- Quick Search / Switch Any of 105+ Foods in Scanner -->
+          <div class="w-full lg:w-80">
+            <label for="scanner-rag-search" class="block text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mb-1">
+              Or search any of 105+ Bangladeshi foods:
+            </label>
+            <div class="relative">
+              <span class="absolute left-3.5 top-2.5 text-zinc-400 pointer-events-none">${icon('search', 'w-4 h-4')}</span>
+              <input
+                id="scanner-rag-search"
+                type="text"
+                autocomplete="off"
+                value="${esc(scanner.ragQuery || '')}"
+                placeholder="e.g. egg, korola, kochur loti, hilsha, kalo bhuna..."
+                class="w-full pl-9 pr-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-[#1A1D24] border border-zinc-200 dark:border-[#2C313D] text-xs font-medium text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
+              />
+            </div>
+          </div>
+        </div>
+
+        ${
+          plateCandidates.length > 1
+            ? `
+          <!-- Multi-Item Scanned Plate Switcher -->
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            <span class="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Detected on your plate:</span>
+            ${plateCandidates
+              .map((it, idx) => {
+                const isSelected = !scanner.ragSelectedFoodId && safeFocusIdx === idx;
+                return `
+                  <button
+                    type="button"
+                    data-scan-focus-item="${idx}"
+                    class="px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                      isSelected
+                        ? 'bg-[#B8F527] text-zinc-950 border-[#B8F527]'
+                        : 'bg-zinc-50 dark:bg-[#1B1E26] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#2B303C] hover:border-[#B8F527]'
+                    }"
+                  >${esc(it.name)}</button>
+                `;
+              })
+              .join('')}
+          </div>
+        `
+            : ''
+        }
+
+        <!-- Quick Food Chips (90+ KB Quick Switcher) -->
+        <div class="flex items-center gap-2 overflow-x-auto pb-1">
+          ${ragQuickResults
+            .map((food) => {
+              const active = activeRagFood?.id === food.id;
+              return `
+                <button
+                  type="button"
+                  data-scan-rag-food="${esc(food.id)}"
+                  class="px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors ${
+                    active
+                      ? 'bg-zinc-950 text-[#B8F527] border-[#B8F527] dark:bg-[#B8F527] dark:text-zinc-950'
+                      : 'bg-zinc-50 dark:bg-[#191C23] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#292E3A] hover:border-[#B8F527]'
+                  }"
+                >${esc(food.shortEn || food.name)}</button>
+              `;
+            })
+            .join('')}
+        </div>
+
+        <!-- 5-Pillar Smart Priority Filter Bar -->
+        ${renderPriorityFilterBar(state.profile, {
+          prefix: 'scan-rag',
+          allergyDrawerOpen: Boolean(scanner.allergyDrawerOpen),
+        })}
+
+        <!-- 5+ Priority-Ranked Menu Cards -->
+        ${renderPrioritizedMenuCards(activeRagFood, state.profile, {
+          prefix: 'scan-rag',
+          selectedMealSlot: scanner.selectedMealType || baseResult.mealType || 'Lunch',
+          contextMode: 'scanner',
+        })}
+      </section>
     </div>
   `;
 }
@@ -682,6 +837,8 @@ async function triggerGeminiVisionScan(customDataUrl = null, fileName = '') {
         isConfirmed: false,
         error: '',
         portionMultiplier: 1,
+        ragSelectedFoodId: null,
+        ragFocusItemIdx: 0,
         detectionSummary: visionSummary,
         customUpload: nextCustomUpload
           ? { ...nextCustomUpload, dataUrl: visionSummary.compressedDataUrl || nextCustomUpload.dataUrl }
@@ -797,6 +954,8 @@ export function bindScannerViewEvents(root) {
           awaitingConfirmation: false,
           isConfirmed: true,
           detectionSummary: null,
+          ragSelectedFoodId: null,
+          ragFocusItemIdx: 0,
           error: '',
         },
       });
@@ -1054,4 +1213,142 @@ export function bindScannerViewEvents(root) {
         store.setView('myfoods');
       }
     });
+
+  // Open Recipe & Shwapno Items Modal for currently displayed Scanner result
+  root.querySelector('[data-action="open-scanned-recipe-modal"]')?.addEventListener('click', () => {
+    const scanner = store.getUI().scannerState;
+    const preset =
+      ANALYZER_PRESETS.find((p) => p.id === scanner.selectedPresetId) || ANALYZER_PRESETS[0];
+    const base = scanner.result || preset;
+    const resolved = resolveMealForRecipeModal(base, store.getState().profile);
+    if (resolved) {
+      openRecipeItemsModal(resolved, {
+        initialTab: 'recipe',
+        mealSlot: scanner.selectedMealType || base.mealType || 'Lunch',
+        foodTitle: base.name,
+      });
+    }
+  });
+
+  // Scanner RAG Quick Search Input (preserves cursor & focus smoothly)
+  const scanRagSearch = root.querySelector('#scanner-rag-search');
+  scanRagSearch?.addEventListener('input', (e) => {
+    const val = e.target.value;
+    const pos = e.target.selectionStart ?? val.length;
+    const matches = val.trim() ? searchRagFoodItems(val, 'all', 1) : [];
+    const cur = store.getUI().scannerState;
+    store.setUI({
+      scannerState: {
+        ...cur,
+        ragQuery: val,
+        ...(matches[0] ? { ragSelectedFoodId: matches[0].id } : {}),
+      },
+    });
+    const nextInput = document.getElementById('scanner-rag-search');
+    if (nextInput) {
+      nextInput.focus();
+      try {
+        nextInput.setSelectionRange(pos, pos);
+      } catch {
+        // ignore selection range on search inputs where unsupported
+      }
+    }
+  });
+
+  // Switch between multiple detected items on scanned plate
+  root.querySelectorAll('[data-scan-focus-item]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-scan-focus-item')) || 0;
+      const cur = store.getUI().scannerState;
+      store.setUI({
+        scannerState: {
+          ...cur,
+          ragFocusItemIdx: idx,
+          ragSelectedFoodId: null,
+        },
+      });
+    })
+  );
+
+  // Switch via Quick Food Chips in Scanner
+  root.querySelectorAll('[data-scan-rag-food]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const foodId = btn.getAttribute('data-scan-rag-food');
+      if (!foodId) return;
+      const cur = store.getUI().scannerState;
+      store.setUI({
+        scannerState: {
+          ...cur,
+          ragSelectedFoodId: foodId,
+        },
+      });
+    })
+  );
+
+  // Bind Shared Priority Bar & 5+ Menu Card Actions for Scanner
+  const curScanner = store.getUI().scannerState;
+  const activePreset =
+    ANALYZER_PRESETS.find((p) => p.id === curScanner.selectedPresetId) || ANALYZER_PRESETS[0];
+  const curBase = curScanner.result || activePreset;
+  const curConfirmed = Array.isArray(curBase.items) ? curBase.items : [];
+  const curDetected = Array.isArray(curScanner.detectionSummary?.items)
+    ? curScanner.detectionSummary.items.filter((it) => it.selected !== false)
+    : [];
+  const plateCandidates = curConfirmed.length > 0 ? curConfirmed : curDetected;
+  const focusIdx =
+    plateCandidates.length > 0
+      ? Math.min(curScanner.ragFocusItemIdx || 0, plateCandidates.length - 1)
+      : 0;
+  const focusItem = plateCandidates[focusIdx] || curBase;
+  const boundRagFood = curScanner.ragSelectedFoodId
+    ? RAG_FOOD_ITEMS.find((f) => f.id === curScanner.ragSelectedFoodId) ||
+      matchDetectedFoodToRagKb(focusItem?.name, focusItem?.allergens, focusItem)
+    : matchDetectedFoodToRagKb(focusItem?.name, focusItem?.allergens, focusItem);
+
+  bindSmartFoodMenuEvents(root, {
+    prefix: 'scan-rag',
+    foodItem: boundRagFood,
+    getMealSlot: () => store.getUI().scannerState?.selectedMealType || curBase.mealType || 'Lunch',
+    onToggleAllergyDrawer: () => {
+      const latest = store.getUI().scannerState;
+      store.setUI({
+        scannerState: {
+          ...latest,
+          allergyDrawerOpen: !latest.allergyDrawerOpen,
+        },
+      });
+    },
+    onUseInScanner: (menu) => {
+      const latest = store.getUI().scannerState;
+      store.setUI({
+        scannerState: {
+          ...latest,
+          awaitingConfirmation: false,
+          isConfirmed: true,
+          portionMultiplier: 1,
+          selectedMealType: menu.mealType || latest.selectedMealType || 'Lunch',
+          result: {
+            name: menu.name,
+            portion: menu.portion,
+            calories: menu.calories,
+            proteinG: menu.proteinG,
+            carbsG: menu.carbsG,
+            fatG: menu.fatG,
+            fiberG: menu.fiberG || 0,
+            sodiumMg: menu.sodiumMg || 280,
+            ironMg: menu.ironMg || 2.0,
+            confidence: 97,
+            image: latest.customUpload?.dataUrl || menu.image,
+            allergens: menu.allergens || [],
+            ingredients: (menu.items || []).map((it) => it.name),
+            recipeSteps: menu.recipeSteps,
+            healthTip: menu.healthTip,
+            items: [],
+          },
+        },
+      });
+      showToast(`Loaded ${menu.name} into Scanner`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+  });
 }
