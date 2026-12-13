@@ -55,6 +55,8 @@ export const DAYS_OF_WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 export const HEALTH_CONDITIONS = [
   'Diabetes / Blood Sugar',
   'Hypertension',
+  'Asthma',
+  'GYM / Muscle Focus',
   'High Cholesterol',
   'PCOS',
   'Anemia',
