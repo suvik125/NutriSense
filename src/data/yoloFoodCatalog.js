@@ -1,5 +1,6 @@
 // src/data/yoloFoodCatalog.js
 import { FOOD_IMAGES, ANALYZER_PRESETS } from './catalog.js';
+import { RAG_FOOD_ITEMS } from './ragFoodRecipeKb.js';
 
 // Expanded Bengali, South Asian & Global Food Classes
 export const CUSTOM_FOOD20_CLASSES = [
@@ -725,28 +726,83 @@ export const YOLO_NUTRITION_DB = {
 };
 
 export function getAllSelectableFoodProfiles() {
-  const presetItems = ANALYZER_PRESETS.map((p) => ({
-    key: p.id,
-    name: p.name,
-    mealType: p.mealType,
-    portion: p.portion,
-    calories: p.calories,
-    proteinG: p.proteinG,
-    carbsG: p.carbsG,
-    fatG: p.fatG,
-    fiberG: p.fiberG,
-    sodiumMg: p.sodiumMg,
-    ironMg: p.ironMg,
-    image: p.image,
-    allergens: p.allergens,
-    ingredients: p.ingredients,
-  }));
-  return [...Object.values(YOLO_NUTRITION_DB), ...presetItems];
+  const seenKeys = new Set();
+  const list = [];
+
+  RAG_FOOD_ITEMS.forEach((f) => {
+    seenKeys.add(f.id);
+    list.push({
+      key: f.id,
+      name: f.name,
+      mealType: f.mealType,
+      portion: '1 standard serving (220g)',
+      calories: f.calories,
+      proteinG: f.proteinG,
+      carbsG: f.carbsG,
+      fatG: f.fatG,
+      fiberG: f.fiberG,
+      sodiumMg: f.sodiumMg,
+      ironMg: f.ironMg,
+      image: f.image,
+      allergens: f.allergens || [],
+      ingredients: [f.mainIng || f.shortEn || f.name],
+    });
+  });
+
+  Object.values(YOLO_NUTRITION_DB).forEach((item) => {
+    if (!seenKeys.has(item.key)) {
+      seenKeys.add(item.key);
+      list.push(item);
+    }
+  });
+
+  ANALYZER_PRESETS.forEach((p) => {
+    if (!seenKeys.has(p.id)) {
+      seenKeys.add(p.id);
+      list.push({
+        key: p.id,
+        name: p.name,
+        mealType: p.mealType,
+        portion: p.portion,
+        calories: p.calories,
+        proteinG: p.proteinG,
+        carbsG: p.carbsG,
+        fatG: p.fatG,
+        fiberG: p.fiberG,
+        sodiumMg: p.sodiumMg,
+        ironMg: p.ironMg,
+        image: p.image,
+        allergens: p.allergens,
+        ingredients: p.ingredients,
+      });
+    }
+  });
+
+  return list;
 }
 
 export function resolveNutritionFromKey(key, confidence = 92, containerContext = null) {
   const presetMatch = ANALYZER_PRESETS.find((p) => p.id === key);
-  const base = presetMatch || YOLO_NUTRITION_DB[key] || YOLO_NUTRITION_DB.kacchi_biryani;
+  const ragMatch = RAG_FOOD_ITEMS.find((f) => f.id === key);
+  const ragConverted = ragMatch
+    ? {
+        key: ragMatch.id,
+        name: ragMatch.name,
+        mealType: ragMatch.mealType,
+        portion: '1 standard serving (220g)',
+        calories: ragMatch.calories,
+        proteinG: ragMatch.proteinG,
+        carbsG: ragMatch.carbsG,
+        fatG: ragMatch.fatG,
+        fiberG: ragMatch.fiberG,
+        sodiumMg: ragMatch.sodiumMg,
+        ironMg: ragMatch.ironMg,
+        image: ragMatch.image,
+        allergens: ragMatch.allergens || [],
+        ingredients: [ragMatch.mainIng || ragMatch.shortEn || ragMatch.name],
+      }
+    : null;
+  const base = presetMatch || ragConverted || YOLO_NUTRITION_DB[key] || YOLO_NUTRITION_DB.kacchi_biryani;
 
   let portionText = base.portion;
   if (containerContext && !portionText.toLowerCase().includes(containerContext.toLowerCase())) {
