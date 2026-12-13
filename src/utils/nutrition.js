@@ -103,12 +103,17 @@ export function calculateNutritionPlan(biometrics = {}, healthConditions = []) {
   // Floor at 1200 kcal for safety
   let targetCalories = Math.max(1200, Math.round(tdee + goal.delta));
 
-  // Gentle adjustment for Diabetes / High Cholesterol carb moderation
+  // Gentle adjustment for Diabetes / High Cholesterol / GYM macro optimization
   let { proteinRatio, carbRatio, fatRatio } = goal;
   if (healthConditions.includes('Diabetes / Blood Sugar') || healthConditions.includes('PCOS')) {
     carbRatio = Math.max(0.30, carbRatio - 0.06);
     proteinRatio = Math.min(0.38, proteinRatio + 0.04);
     fatRatio = Math.round((1 - proteinRatio - carbRatio) * 100) / 100;
+  }
+  if (healthConditions.includes('GYM / Muscle Focus')) {
+    proteinRatio = Math.min(0.38, Math.max(proteinRatio, 0.34) + 0.02);
+    fatRatio = Math.max(0.22, Math.round((1 - proteinRatio - carbRatio) * 100) / 100);
+    carbRatio = Math.round((1 - proteinRatio - fatRatio) * 100) / 100;
   }
 
   const proteinG = Math.round((targetCalories * proteinRatio) / 4);
