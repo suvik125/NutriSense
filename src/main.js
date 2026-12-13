@@ -5,6 +5,7 @@ import {
   bindModalsAndAssistantEvents,
   requestCloseLogoutModal,
 } from './components/modals.js';
+import { closeRecipeItemsModal } from './components/recipeItemsModal.js';
 import { renderHomeView, bindHomeViewEvents } from './views/homeView.js';
 import { renderCalculatorView, bindCalculatorViewEvents } from './views/calculatorView.js';
 import { renderPlannerView, bindPlannerViewEvents } from './views/plannerView.js';
@@ -226,6 +227,10 @@ window.addEventListener('popstate', () => {
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const ui = store.getUI();
+    if (ui.recipeModal?.open) {
+      closeRecipeItemsModal();
+      return;
+    }
     if (ui.logoutConfirmOpen) {
       requestCloseLogoutModal();
       return;
