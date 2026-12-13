@@ -520,10 +520,28 @@ class NutriStore {
         portionMultiplier: 1,
         selectedMealType: 'Dinner',
         result: null,
+        ragQuery: '',
+        ragFocusItemIdx: 0,
+        ragSelectedFoodId: null,
+        allergyDrawerOpen: false,
       },
       foodFilter: {
         query: '',
         mealType: 'All',
+      },
+      recipeModal: {
+        open: false,
+        tab: 'recipe',
+        mealSlot: 'Lunch',
+        recipe: null,
+        foodTitle: '',
+      },
+      plannerRag: {
+        query: '',
+        category: 'all',
+        selectedFoodId: 'egg_curry',
+        mealSlot: 'Lunch',
+        allergyDrawerOpen: false,
       },
     };
   }
@@ -1197,6 +1215,59 @@ class NutriStore {
       this.runDbSync(async () => {
         if (this.state.mealPlan.id) {
           await upsertSingleMealPlanItem(userId, this.state.mealPlan.id, day, slot, nextMeal);
+        } else {
+          const savedPlan = await upsertMealPlanAndItems(userId, this.state.mealPlan);
+          this.setState({ mealPlan: savedPlan });
+        }
+      });
+    }
+
+    return nextMeal;
+  }
+
+  assignCustomMealToPlan(day, slot, meal) {
+    const validDay = DAYS_OF_WEEK.includes(day) ? day : this.state.selectedPlannerDay || 'Mon';
+    const cleanSlot = String(slot || 'lunch').toLowerCase();
+    const targetSlot = ['breakfast', 'lunch', 'snack', 'dinner'].includes(cleanSlot)
+      ? cleanSlot
+      : 'lunch';
+
+    const nextMeal = {
+      id: meal.id || `rag-${Date.now()}`,
+      name: meal.name,
+      calories: Math.round(Number(meal.calories) || 0),
+      proteinG: Math.round(Number(meal.proteinG) || 0),
+      carbsG: Math.round(Number(meal.carbsG) || 0),
+      fatG: Math.round(Number(meal.fatG) || 0),
+      fiberG: Math.round(Number(meal.fiberG) || 0),
+      portion: meal.portion || '1 serving',
+      image: meal.image || FOOD_IMAGES.bdRiceBhortaDal,
+      allergens: Array.isArray(meal.allergens) ? meal.allergens : [],
+      prepMins: Math.round(Number(meal.prepMins) || 15),
+      tags: (meal.badges || []).map((b) => b.label).slice(0, 2),
+      recipeSteps: meal.recipeSteps || [],
+      healthTip: meal.healthTip || '',
+      items: meal.items || [],
+    };
+
+    this.setState((prev) => ({
+      mealPlan: {
+        ...prev.mealPlan,
+        days: {
+          ...prev.mealPlan.days,
+          [validDay]: {
+            ...(prev.mealPlan.days?.[validDay] || {}),
+            [targetSlot]: nextMeal,
+          },
+        },
+      },
+    }));
+
+    if (this.isSupabaseUser()) {
+      const userId = this.state.authUserId;
+      this.runDbSync(async () => {
+        if (this.state.mealPlan.id) {
+          await upsertSingleMealPlanItem(userId, this.state.mealPlan.id, validDay, targetSlot, nextMeal);
         } else {
           const savedPlan = await upsertMealPlanAndItems(userId, this.state.mealPlan);
           this.setState({ mealPlan: savedPlan });
