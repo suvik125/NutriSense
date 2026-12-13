@@ -3,6 +3,26 @@ import { store } from '../state/store.js';
 import { DAYS_OF_WEEK, ILLNESS_OPTIONS } from '../data/catalog.js';
 import { findAllergyConflicts, formatNumber } from '../utils/nutrition.js';
 import { showToast } from '../components/toast.js';
+import {
+  FOOD_KB_CATEGORIES,
+  RAG_FOOD_ITEMS,
+  searchRagFoodItems,
+} from '../data/ragFoodRecipeKb.js';
+import { resolveMealForRecipeModal } from '../services/foodPriorityEngine.js';
+import { openRecipeItemsModal } from '../components/recipeItemsModal.js';
+import {
+  bindSmartFoodMenuEvents,
+  renderPrioritizedMenuCards,
+  renderPriorityFilterBar,
+} from '../components/smartFoodMenuWidget.js';
+
+function esc(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 const MEAL_SLOTS = [
   { key: 'breakfast', label: 'Breakfast' },
@@ -11,8 +31,24 @@ const MEAL_SLOTS = [
   { key: 'dinner', label: 'Dinner' },
 ];
 
-export function renderPlannerView(state) {
+export function renderPlannerView(state, ui = store.getUI()) {
   const activeDay = state.selectedPlannerDay || 'Wed';
+  const plannerRag = ui?.plannerRag || {
+    query: '',
+    category: 'all',
+    selectedFoodId: 'egg_curry',
+    mealSlot: 'Lunch',
+    allergyDrawerOpen: false,
+  };
+  const matchingRagFoods = searchRagFoodItems(
+    plannerRag.query || '',
+    plannerRag.category || 'all',
+    30
+  );
+  const selectedRagFood =
+    RAG_FOOD_ITEMS.find((f) => f.id === plannerRag.selectedFoodId) ||
+    matchingRagFoods[0] ||
+    RAG_FOOD_ITEMS[0];
   const dayPlan = state.mealPlan.days?.[activeDay] || {};
   const illnessMode = state.profile.illnessMode || 'none';
   const illnessInfo = ILLNESS_OPTIONS.find((i) => i.id === illnessMode) || ILLNESS_OPTIONS[0];
@@ -127,22 +163,32 @@ export function renderPlannerView(state) {
             }
           </div>
 
-          <div class="flex items-center gap-2.5 pt-1">
+          <div class="space-y-2 pt-1">
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                data-swap-meal="${slot.key}"
+                class="flex-1 py-2.5 px-3 rounded-xl border border-zinc-200 dark:border-[#2B2E36] bg-zinc-50 dark:bg-[#1B1D23] hover:border-[#B8F527] text-xs font-semibold text-zinc-900 dark:text-white inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                ${icon('swap', 'w-3.5 h-3.5')}
+                <span>Swap</span>
+              </button>
+              <button
+                type="button"
+                data-log-planned="${slot.key}"
+                class="flex-1 py-2.5 px-3 rounded-xl bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                ${icon('plus', 'w-3.5 h-3.5')}
+                <span>Log</span>
+              </button>
+            </div>
             <button
               type="button"
-              data-swap-meal="${slot.key}"
-              class="flex-1 py-2.5 px-3 rounded-xl border border-zinc-200 dark:border-[#2B2E36] bg-zinc-50 dark:bg-[#1B1D23] hover:border-[#B8F527] text-xs font-semibold text-zinc-900 dark:text-white inline-flex items-center justify-center gap-1.5 transition-colors"
+              data-planned-recipe="${slot.key}"
+              class="w-full py-2 px-3 rounded-xl border border-zinc-200/80 dark:border-[#2A2F3A] bg-zinc-50/70 dark:bg-[#171A21] hover:border-[#B8F527] text-[11.5px] font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center justify-center gap-1.5 transition-colors"
             >
-              ${icon('swap', 'w-3.5 h-3.5')}
-              <span>Swap Meal</span>
-            </button>
-            <button
-              type="button"
-              data-log-planned="${slot.key}"
-              class="py-2.5 px-4 rounded-xl bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-            >
-              ${icon('plus', 'w-3.5 h-3.5')}
-              <span>Log</span>
+              ${icon('chef', 'w-3.5 h-3.5 text-[#587B07] dark:text-[#B8F527]')}
+              <span>Recipe &amp; Shwapno Items</span>
             </button>
           </div>
         </div>
@@ -271,6 +317,148 @@ export function renderPlannerView(state) {
       <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
         ${mealCards}
       </div>
+
+      <!-- SMART RAG FOOD & RECIPE EXPLORER (90+ BANGLADESHI & KB FOODS + 5+ PRIORITY MENUS) -->
+      <section id="planner-rag-explorer" class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-7 space-y-6">
+        <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+          <div class="space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="px-2.5 py-1 rounded-full bg-[#B8F527]/15 border border-[#B8F527]/40 text-[11px] font-bold text-[#587B07] dark:text-[#B8F527] inline-flex items-center gap-1.5">
+                ${icon('sparkles', 'w-3.5 h-3.5')}
+                <span>105+ Bangladeshi &amp; Daily Foods · RAG Knowledge Base</span>
+              </span>
+              <span class="px-2.5 py-1 rounded-full bg-rose-500/12 border border-rose-500/35 text-[11px] font-semibold text-rose-600 dark:text-rose-300">
+                5+ Priority Menus · Shwapno Grocery Redirect
+              </span>
+            </div>
+            <h2 class="font-display text-2xl sm:text-3xl font-bold text-zinc-950 dark:text-white">
+              Smart Food Search &amp; Personalized Recipe Builder
+            </h2>
+            <p class="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 max-w-3xl">
+              Search any food (e.g. <strong>Egg / Dim, Korola, Dharosh, Kochur Loti, Lal Shak, Shorshe Hilsha, Kalo Bhuna, Tok Doi, Pitha, Oats, Fuchka</strong>) to explore 5+ recipes ranked around your <strong>Allergy, Pressure, Diabetic, Asthma &amp; GYM</strong> profile.
+            </p>
+          </div>
+
+          <!-- Target Meal Slot Selector for Logging & Plan Assignment -->
+          <div class="flex items-center gap-2 self-start lg:self-auto">
+            <label for="planner-rag-slot" class="text-xs font-semibold text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
+              Target Slot:
+            </label>
+            <select
+              id="planner-rag-slot"
+              class="px-3.5 py-2.5 rounded-xl bg-zinc-100 dark:bg-[#1B1F27] border border-zinc-200 dark:border-[#2E3340] text-xs font-bold text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
+            >
+              ${['Breakfast', 'Lunch', 'Snack', 'Dinner']
+                .map(
+                  (slot) =>
+                    `<option value="${slot}" ${plannerRag.mealSlot === slot ? 'selected' : ''}>${slot}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+        </div>
+
+        <!-- Search Input + Category Filter Chips -->
+        <div class="space-y-3">
+          <div class="flex flex-col sm:flex-row gap-2.5">
+            <div class="relative flex-1">
+              <span class="absolute left-3.5 top-3 text-zinc-400 pointer-events-none">${icon('search', 'w-4 h-4')}</span>
+              <input
+                id="planner-rag-search"
+                type="text"
+                autocomplete="off"
+                value="${esc(plannerRag.query || '')}"
+                placeholder="Search 105+ foods in English, Bangla, or Banglish (e.g. egg, korola, loti, hilsha, mezbhan, pitha, daab)..."
+                class="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-zinc-50 dark:bg-[#191C23] border border-zinc-200 dark:border-[#2C313D] text-xs sm:text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
+              />
+            </div>
+            ${
+              plannerRag.query || plannerRag.category !== 'all'
+                ? `
+              <button
+                type="button"
+                data-action="clear-planner-rag"
+                class="px-4 py-2.5 rounded-2xl border border-zinc-200 dark:border-[#2C313D] text-xs font-semibold text-zinc-600 dark:text-zinc-300 hover:border-[#B8F527] whitespace-nowrap"
+              >Reset Search</button>
+            `
+                : ''
+            }
+          </div>
+
+          <!-- Category Filter Tabs -->
+          <div class="flex items-center gap-1.5 overflow-x-auto pb-1">
+            ${FOOD_KB_CATEGORIES.map((cat) => {
+              const active = (plannerRag.category || 'all') === cat.id;
+              return `
+                <button
+                  type="button"
+                  data-planner-rag-cat="${esc(cat.id)}"
+                  class="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors ${
+                    active
+                      ? 'bg-[#B8F527] text-zinc-950 border-[#B8F527]'
+                      : 'bg-zinc-50 dark:bg-[#181B22] text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-[#272C36] hover:border-zinc-400'
+                  }"
+                >${esc(cat.label)}</button>
+              `;
+            }).join('')}
+          </div>
+
+          <!-- Matching Food Items Picker Strip -->
+          <div class="p-3.5 rounded-2xl bg-zinc-50/80 dark:bg-[#161920] border border-zinc-200/80 dark:border-[#242933] space-y-2">
+            <div class="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
+              <span>Select a food item (${matchingRagFoods.length} shown) to view its 5+ tailored recipes:</span>
+              <span class="font-semibold text-[#587B07] dark:text-[#B8F527]">Selected: ${esc(selectedRagFood?.shortEn || selectedRagFood?.name || '')}</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
+              ${
+                matchingRagFoods.length > 0
+                  ? matchingRagFoods
+                      .map((food) => {
+                        const isSelected = selectedRagFood?.id === food.id;
+                        return `
+                          <button
+                            type="button"
+                            data-planner-rag-food="${esc(food.id)}"
+                            class="px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
+                              isSelected
+                                ? 'bg-zinc-950 text-[#B8F527] border-[#B8F527] dark:bg-[#B8F527] dark:text-zinc-950 shadow-sm'
+                                : 'bg-white dark:bg-[#1D212A] text-zinc-700 dark:text-zinc-200 border-zinc-200 dark:border-[#2C313E] hover:border-[#B8F527]'
+                            }"
+                          >${esc(food.shortEn || food.name)}</button>
+                        `;
+                      })
+                      .join('')
+                  : `<p class="text-xs text-zinc-500 py-2">No exact food match found. Try searching "egg", "shak", "hilsha", "bhorta", "pitha", or "chicken".</p>`
+              }
+            </div>
+          </div>
+        </div>
+
+        <!-- 5-Pillar Smart Priority Filter Bar -->
+        ${renderPriorityFilterBar(state.profile, {
+          prefix: 'plan-rag',
+          allergyDrawerOpen: Boolean(plannerRag.allergyDrawerOpen),
+        })}
+
+        <!-- Selected Food Heading + 5+ Priority-Ranked Menu Cards -->
+        <div class="space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="font-display text-lg sm:text-xl font-bold text-zinc-950 dark:text-white">
+              Priority-Ranked Menus for <span class="text-[#587B07] dark:text-[#B8F527]">${esc(selectedRagFood?.name || '')}</span>
+            </h3>
+            <span class="text-xs text-zinc-500 dark:text-zinc-400">
+              Logging / Assigning to <strong>${esc(activeDay)} · ${esc(plannerRag.mealSlot || 'Lunch')}</strong>
+            </span>
+          </div>
+
+          ${renderPrioritizedMenuCards(selectedRagFood, state.profile, {
+            prefix: 'plan-rag',
+            selectedMealSlot: plannerRag.mealSlot || 'Lunch',
+            contextMode: 'planner',
+            activePlannerDay: activeDay,
+          })}
+        </div>
+      </section>
     </div>
   `;
 }
@@ -359,4 +547,129 @@ export function bindPlannerViewEvents(root) {
       }
     })
   );
+
+  // Open Recipe & Shwapno Items Modal from any of the 4 Daily Planned Meal Cards
+  root.querySelectorAll('[data-planned-recipe]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const slot = btn.getAttribute('data-planned-recipe');
+      const day = store.getState().selectedPlannerDay;
+      const meal = store.getState().mealPlan.days?.[day]?.[slot];
+      if (!meal) return;
+      const slotTitle = slot.charAt(0).toUpperCase() + slot.slice(1);
+      const resolved = resolveMealForRecipeModal(meal, store.getState().profile);
+      if (resolved) {
+        openRecipeItemsModal(resolved, {
+          initialTab: 'recipe',
+          mealSlot: slotTitle,
+          foodTitle: meal.name,
+        });
+      }
+    })
+  );
+
+  // Smart RAG Food Explorer Search Input (smooth cursor preservation)
+  const ragSearchInput = root.querySelector('#planner-rag-search');
+  ragSearchInput?.addEventListener('input', (e) => {
+    const val = e.target.value;
+    const pos = e.target.selectionStart ?? val.length;
+    const cur = store.getUI().plannerRag || {};
+    const topHits = searchRagFoodItems(val, cur.category || 'all', 1);
+    store.setUI({
+      plannerRag: {
+        ...cur,
+        query: val,
+        ...(val.trim() && topHits[0] ? { selectedFoodId: topHits[0].id } : {}),
+      },
+    });
+    const nextEl = document.getElementById('planner-rag-search');
+    if (nextEl) {
+      nextEl.focus();
+      try {
+        nextEl.setSelectionRange(pos, pos);
+      } catch {
+        // ignore selection range where unsupported
+      }
+    }
+  });
+
+  root.querySelector('[data-action="clear-planner-rag"]')?.addEventListener('click', () => {
+    const cur = store.getUI().plannerRag || {};
+    store.setUI({
+      plannerRag: {
+        ...cur,
+        query: '',
+        category: 'all',
+      },
+    });
+  });
+
+  root.querySelectorAll('[data-planner-rag-cat]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const cat = btn.getAttribute('data-planner-rag-cat') || 'all';
+      const cur = store.getUI().plannerRag || {};
+      const firstInCat = searchRagFoodItems(cur.query || '', cat, 1)[0];
+      store.setUI({
+        plannerRag: {
+          ...cur,
+          category: cat,
+          ...(firstInCat ? { selectedFoodId: firstInCat.id } : {}),
+        },
+      });
+    })
+  );
+
+  root.querySelectorAll('[data-planner-rag-food]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const foodId = btn.getAttribute('data-planner-rag-food');
+      if (!foodId) return;
+      const cur = store.getUI().plannerRag || {};
+      const foodObj = RAG_FOOD_ITEMS.find((f) => f.id === foodId);
+      store.setUI({
+        plannerRag: {
+          ...cur,
+          selectedFoodId: foodId,
+          mealSlot: foodObj?.mealType || cur.mealSlot || 'Lunch',
+        },
+      });
+    })
+  );
+
+  root.querySelector('#planner-rag-slot')?.addEventListener('change', (e) => {
+    const cur = store.getUI().plannerRag || {};
+    store.setUI({
+      plannerRag: {
+        ...cur,
+        mealSlot: e.target.value,
+      },
+    });
+  });
+
+  // Bind Shared Priority Bar & 5+ Menu Card Actions for Meal Planner
+  const curRag = store.getUI().plannerRag || {};
+  const currentMatches = searchRagFoodItems(curRag.query || '', curRag.category || 'all', 30);
+  const activeRagFood =
+    RAG_FOOD_ITEMS.find((f) => f.id === curRag.selectedFoodId) ||
+    currentMatches[0] ||
+    RAG_FOOD_ITEMS[0];
+
+  bindSmartFoodMenuEvents(root, {
+    prefix: 'plan-rag',
+    foodItem: activeRagFood,
+    getMealSlot: () => store.getUI().plannerRag?.mealSlot || 'Lunch',
+    onToggleAllergyDrawer: () => {
+      const latest = store.getUI().plannerRag || {};
+      store.setUI({
+        plannerRag: {
+          ...latest,
+          allergyDrawerOpen: !latest.allergyDrawerOpen,
+        },
+      });
+    },
+    onAssignToPlanner: (menu) => {
+      const day = store.getState().selectedPlannerDay || 'Mon';
+      const slotLabel = store.getUI().plannerRag?.mealSlot || menu.mealType || 'Lunch';
+      store.assignCustomMealToPlan(day, slotLabel.toLowerCase(), menu);
+      showToast(`Assigned ${menu.name} to ${day} ${slotLabel}`);
+    },
+  });
 }
