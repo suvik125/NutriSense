@@ -12,6 +12,7 @@ import {
   triggerNotificationVibration,
 } from '../utils/notificationEffects.js';
 import { renderRagChatbot, bindRagChatbotEvents } from './ragChatbot.js';
+import { renderRecipeItemsModal, bindRecipeItemsModalEvents } from './recipeItemsModal.js';
 
 let setupDraftBio = null;
 let setupDraftConditions = null;
@@ -60,6 +61,7 @@ export function renderModalsAndAssistant(state, ui) {
     ${renderProfileSetupModal(state, ui)}
     ${renderLogoutConfirmModal(state, ui)}
     ${renderNotificationsDrawer(state, ui)}
+    ${renderRecipeItemsModal(state, ui)}
     ${renderRagChatbot(state, ui)}
   `;
 }
@@ -1001,6 +1003,9 @@ export function bindModalsAndAssistantEvents(root) {
       }
     });
   }
+
+  // Recipe & Shwapno Items Popup Modal
+  bindRecipeItemsModalEvents(root);
 
   // Agentic RAG AI Copilot
   bindRagChatbotEvents(root);
