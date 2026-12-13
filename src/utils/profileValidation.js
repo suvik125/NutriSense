@@ -13,6 +13,8 @@ const VALID_ILLNESS_MODES = new Set(['none', 'fever', 'cold', 'stomach', 'sore_t
 const VALID_CONDITIONS = new Set([
   'Diabetes / Blood Sugar',
   'Hypertension',
+  'Asthma',
+  'GYM / Muscle Focus',
   'High Cholesterol',
   'PCOS',
   'Anemia',
