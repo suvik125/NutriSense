@@ -3,6 +3,7 @@
 
 import { DAYS_OF_WEEK, ILLNESS_OPTIONS, MEAL_CATALOG } from '../data/catalog.js';
 import { YOLO_NUTRITION_DB } from '../data/yoloFoodCatalog.js';
+import { RAG_FOOD_ITEMS, searchRagFoodItems } from '../data/ragFoodRecipeKb.js';
 import { findAllergyConflicts, getTodayISO, summarizeDailyLogs } from '../utils/nutrition.js';
 import { retrieveRagContext } from './ragKnowledgeBase.js';
 import { exportNutriSensePDF, getPdfReportLabel } from './pdfExportService.js';
@@ -72,7 +73,27 @@ function findFoodInDatabases(foodQuery) {
   const q = String(foodQuery || '').toLowerCase().trim();
   if (!q) return null;
 
+  const exactRag = RAG_FOOD_ITEMS.find(
+    (f) => f.id === q || (f.aliases || []).some((a) => a.toLowerCase() === q)
+  );
+  if (exactRag) {
+    return {
+      ...exactRag,
+      key: exactRag.id,
+      portion: '1 standard serving (220g)',
+    };
+  }
+
   if (YOLO_NUTRITION_DB[q]) return YOLO_NUTRITION_DB[q];
+
+  const ragHits = searchRagFoodItems(q, 'all', 1);
+  if (ragHits.length > 0) {
+    return {
+      ...ragHits[0],
+      key: ragHits[0].id,
+      portion: '1 standard serving (220g)',
+    };
+  }
 
   const yoloList = Object.values(YOLO_NUTRITION_DB);
   const yoloMatch =
