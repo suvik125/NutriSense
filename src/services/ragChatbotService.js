@@ -26,7 +26,32 @@ const VALID_SLOTS = new Set(['breakfast', 'lunch', 'snack', 'dinner']);
 const VALID_REPORTS = new Set(['meal_plan', 'food_logs', 'nutrition_profile', 'full_report']);
 
 const API_TIMEOUT_MS = 25000;
-const GROQ_DEV_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
+const GROQ_DEV_BASE = 'https://api.groq.com/openai/v1';
+const GROQ_DEV_ENDPOINT = `${GROQ_DEV_BASE}/chat/completions`;
+const GROQ_DEV_MODELS_ENDPOINT = `${GROQ_DEV_BASE}/models`;
+
+const RETIRED_GROQ_MODELS = new Set([
+  'llama3-8b-8192',
+  'llama3-70b-8192',
+  'mixtral-8x7b-32768',
+  'gemma-7b-it',
+  'gemma2-9b-it',
+  'llama-3.2-1b-preview',
+  'llama-3.2-3b-preview',
+  'llama-3.2-11b-vision-preview',
+  'llama-3.2-90b-vision-preview',
+  'llama-3.3-70b-specdec',
+  'deepseek-r1-distill-llama-70b',
+]);
+
+const DEFAULT_GROQ_PRODUCTION_CANDIDATES = [
+  'openai/gpt-oss-120b',
+  'qwen/qwen3.8-27b',
+  'openai/gpt-oss-20b',
+];
+
+let devGroqCachedModels = null;
+let devGroqCachedAt = 0;
 
 const COMPACT_ACTION_SCHEMA = `AVAILABLE APP ACTIONS (emit in "actions" array ONLY when user explicitly commands an app update; for questions/advice return []):
 - {"type":"navigate","view":"home"|"calculator"|"planner"|"scanner"|"myfoods"}
@@ -41,7 +66,7 @@ const COMPACT_ACTION_SCHEMA = `AVAILABLE APP ACTIONS (emit in "actions" array ON
 - {"type":"export_pdf","reportType":"meal_plan"|"food_logs"|"nutrition_profile"|"full_report"}`;
 
 const BANGLISH_WORD_REGEX =
-  /\b(ami|amar|amake|amader|tumi|tomar|apni|apnar|bhai|vai|bon|ki|keno|kivabe|kibhabe|kamne|kemne|koto|kototuku|kokhon|kon|konta|kothay|khabo|khawa|khabar|khaisi|khaichi|kheyechi|khelam|khailam|khele|khai|uchit|ucit|valo|bhalo|kharap|kom|beshi|komano|komate|barano|barate|baki|ase|ache|nai|nei|hobe|hoy|hoise|hoyeche|korbo|koro|korun|korte|dao|daw|din|dekhao|jao|niye|bolo|bolun|sokal|shokal|sokale|shokale|nasta|dupur|dupure|bikal|bikale|raat|rat|raate|rate|aj|ajke|ajker|kal|kalker|pani|jol|bhat|vaat|vat|bhaat|mach|mas|maach|murgi|murgir|goru|gorur|mangsho|mangso|dim|dimer|dal|daal|ruti|porota|biriyani|khichuri|shak|sak|sobji|shobji|bhorta|vorta|jor|sordi|thanda|pet|gastric|gola|klanto|durbol|ojon|rog|peshar|presar|diabetis|naki|ebong|kintu|tahole|taile|jodi|ektu|ekta|duita|tinta|calori|kalori|poriman)\b/i;
+  /\b(ami|amar|amr|amake|amader|tumi|tomar|tmr|apni|apnar|apnr|bhai|vai|bon|ki|keno|kivabe|kibhabe|kamne|kemne|koto|kototuku|kokhon|kon|konta|kothay|khabo|khawa|khaia|khaya|khabar|khaisi|khaichi|kheyechi|khelam|khailam|khele|khai|uchit|ucit|valo|bhalo|tik|thik|kharap|kom|beshi|komano|komate|barano|barate|baki|ase|ache|nai|nei|hobe|hoba|hoy|hoise|hoyeche|korbo|koro|korun|korte|dao|daw|din|dekhao|jao|niye|bolo|bolun|sokal|shokal|sokale|shokale|nasta|dupur|dupure|bikal|bikale|raat|rat|rata|rater|raatre|raate|rate|aj|ajke|ajker|kal|kalker|pani|jol|bhat|vaat|vat|bhaat|mach|mas|maach|murgi|murgir|goru|gorur|mangsho|mangso|dim|dimer|dal|daal|ruti|porota|biriyani|khichuri|shak|sak|sobji|shobji|bhorta|vorta|jor|sordi|thanda|pet|gastric|gola|klanto|durbol|ojon|rog|peshar|presar|diabetis|naki|ebong|kintu|tahole|taile|jodi|ektu|ekta|duita|tinta|calori|kalori|poriman)\b/i;
 
 const BANGLA_DIGIT_MAP = {
   '০': '0',
@@ -265,7 +290,7 @@ function inferMealSlotFromText(q, fallback = 'Lunch') {
   if (/\b(breakfast|sokal|shokal|sokale|shokale|nasta)\b|সকাল|নাস্তা/i.test(q)) return 'Breakfast';
   if (/\b(lunch|dupur|dupure)\b|দুপুর|লাঞ্চ/i.test(q)) return 'Lunch';
   if (/\b(snack|snacks|bikal|bikale|sondha)\b|বিকাল|বিকেল|সন্ধ্যা/i.test(q)) return 'Snack';
-  if (/\b(dinner|raat|rat|raate|rate)\b|রাত|ডিনার/i.test(q)) return 'Dinner';
+  if (/\b(dinner|raat|rat|rata|rater|raatre|raate|rate)\b|রাত|ডিনার/i.test(q)) return 'Dinner';
   return fallback;
 }
 
@@ -829,23 +854,110 @@ function buildBudgetedRagContext(ragResult, state, maxContextChars) {
 }
 
 function safeParseJsonResponse(rawText) {
-  const text = String(rawText || '').trim();
+  const text = String(rawText || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim();
   if (!text) return null;
 
   const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/```$/i, '').trim();
-  try {
-    return JSON.parse(cleaned);
-  } catch {
-    const start = cleaned.indexOf('{');
-    const end = cleaned.lastIndexOf('}');
-    if (start !== -1 && end > start) {
-      try {
-        return JSON.parse(cleaned.slice(start, end + 1));
-      } catch {
-        return null;
-      }
+  if (!cleaned) return null;
+
+  const normalizeObj = (obj) => {
+    if (!obj || typeof obj !== 'object') return null;
+    const reply = obj.reply ?? obj.response ?? obj.answer ?? obj.message ?? obj.text ?? '';
+    if (typeof reply === 'string' && reply.trim()) {
+      return {
+        reply: reply.trim(),
+        actions: Array.isArray(obj.actions) ? obj.actions : [],
+      };
     }
     return null;
+  };
+
+  try {
+    const direct = normalizeObj(JSON.parse(cleaned));
+    if (direct) return direct;
+  } catch {
+    // try substring extraction below
+  }
+
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start !== -1 && end > start) {
+    try {
+      const sub = normalizeObj(JSON.parse(cleaned.slice(start, end + 1)));
+      if (sub) return sub;
+    } catch {
+      // fall back to plain markdown text
+    }
+  }
+
+  return { reply: cleaned, actions: [] };
+}
+
+function scoreDevGroqModel(id) {
+  const lower = String(id || '').toLowerCase();
+  if (lower === 'openai/gpt-oss-120b') return 100;
+  if (lower === 'llama-3.3-70b-versatile') return 96;
+  if (lower.includes('llama-4-maverick')) return 94;
+  if (lower.includes('llama-4-scout')) return 92;
+  if (lower.includes('kimi')) return 90;
+  if (lower.includes('qwen3-32b') || lower.includes('qwen3.8')) return 88;
+  if (lower === 'openai/gpt-oss-20b') return 86;
+  if (lower.includes('llama-3.3') || lower.includes('70b')) return 82;
+  if (lower.includes('qwen')) return 78;
+  if (lower.includes('gpt-oss')) return 76;
+  if (lower.includes('llama-4')) return 74;
+  if (lower === 'llama-3.1-8b-instant') return 65;
+  return 50;
+}
+
+async function discoverDevGroqModels(devApiKey) {
+  if (devGroqCachedModels && Date.now() - devGroqCachedAt < 10 * 60 * 1000) {
+    return devGroqCachedModels;
+  }
+  try {
+    const res = await fetchWithTimeout(
+      GROQ_DEV_MODELS_ENDPOINT,
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${devApiKey}` },
+      },
+      6000
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const list = Array.isArray(data?.data) ? data.data : [];
+    const ranked = list
+      .filter((m) => {
+        if (!m || m.active === false) return false;
+        const id = String(m.id || '').trim();
+        if (!id || RETIRED_GROQ_MODELS.has(id)) return false;
+        const lower = id.toLowerCase();
+        return !(
+          lower.includes('whisper') ||
+          lower.includes('tts') ||
+          lower.includes('orpheus') ||
+          lower.includes('playai') ||
+          lower.includes('guard') ||
+          lower.includes('safeguard') ||
+          lower.includes('moderation') ||
+          lower.includes('embed') ||
+          lower.includes('rerank') ||
+          lower.includes('compound') ||
+          lower.includes('allam')
+        );
+      })
+      .map((m) => String(m.id).trim())
+      .sort((a, b) => scoreDevGroqModel(b) - scoreDevGroqModel(a));
+
+    if (ranked.length > 0) {
+      devGroqCachedModels = ranked;
+      devGroqCachedAt = Date.now();
+    }
+    return ranked;
+  } catch {
+    return [];
   }
 }
 
@@ -941,29 +1053,68 @@ async function callRagLlmEngine(userMessage, budgetedContext, plan, state, optio
   const isDev = Boolean(import.meta.env?.DEV);
   if (!isDev) return null;
 
-  // 2a. Local Dev Groq Direct (VITE_GROQ_API_KEY)
+  // 2a. Local Dev Groq Direct (VITE_GROQ_API_KEY) with Live Active-Model Discovery
   const devGroqKey = cleanEnv(import.meta.env?.VITE_GROQ_API_KEY);
   if (devGroqKey) {
-    const groqModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+    const discovered = await discoverDevGroqModels(devGroqKey);
+    const envGroqModel = cleanEnv(import.meta.env?.VITE_GROQ_MODEL);
+    const validEnvGroq =
+      envGroqModel &&
+      !RETIRED_GROQ_MODELS.has(envGroqModel) &&
+      (discovered.length === 0 || discovered.includes(envGroqModel))
+        ? envGroqModel
+        : '';
+    const basePool =
+      discovered.length > 0 ? discovered : DEFAULT_GROQ_PRODUCTION_CANDIDATES;
+    const groqModels = Array.from(
+      new Set([validEnvGroq, ...basePool].filter(Boolean))
+    ).slice(0, 4);
+
     for (const model of groqModels) {
       try {
-        const res = await fetchWithTimeout(GROQ_DEV_ENDPOINT, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${devGroqKey}`,
-          },
-          body: JSON.stringify({
+        const lowerModel = model.toLowerCase();
+        const isReasoning =
+          lowerModel.includes('gpt-oss') ||
+          lowerModel.includes('qwen3') ||
+          lowerModel.includes('qwq') ||
+          lowerModel.includes('deepseek');
+        const safeMaxTokens = isReasoning
+          ? Math.max(1350, Math.min(1600, Number(plan.maxOutputTokens) || 1200))
+          : Math.max(350, Math.min(1200, Number(plan.maxOutputTokens) || 850));
+
+        const buildGroqBody = (useJsonMode) => {
+          const payload = {
             model,
             messages: [
               { role: 'system', content: systemPrompt },
               { role: 'user', content: userPrompt },
             ],
             temperature: 0.25,
-            max_tokens: plan.maxOutputTokens,
-            response_format: { type: 'json_object' },
-          }),
+            max_tokens: safeMaxTokens,
+          };
+          if (useJsonMode) payload.response_format = { type: 'json_object' };
+          if (lowerModel.includes('gpt-oss')) payload.reasoning_effort = 'low';
+          return JSON.stringify(payload);
+        };
+
+        let res = await fetchWithTimeout(GROQ_DEV_ENDPOINT, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${devGroqKey}`,
+          },
+          body: buildGroqBody(true),
         });
+        if (res.status === 400) {
+          res = await fetchWithTimeout(GROQ_DEV_ENDPOINT, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${devGroqKey}`,
+            },
+            body: buildGroqBody(false),
+          });
+        }
         if (res.status === 401 || res.status === 403) break;
         if (!res.ok) continue;
         const data = await res.json();
@@ -980,7 +1131,7 @@ async function callRagLlmEngine(userMessage, budgetedContext, plan, state, optio
           };
         }
       } catch {
-        break;
+        continue;
       }
     }
   }
