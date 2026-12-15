@@ -178,9 +178,9 @@ export function renderRagChatbot(state, ui) {
             <div class="min-w-0">
               <div class="flex items-center gap-2">
                 <h3 class="font-display text-sm font-bold text-zinc-950 dark:text-white truncate">NutriSense AI Copilot</h3>
-                <span class="px-1.5 py-0.5 rounded-md bg-[#B8F527]/20 text-[#4d6b05] dark:text-[#B8F527] text-[9.5px] font-bold uppercase tracking-wider">RAG + Control</span>
+                <span class="px-1.5 py-0.5 rounded-md bg-[#B8F527]/20 text-[#4d6b05] dark:text-[#B8F527] text-[9.5px] font-bold uppercase tracking-wider">Groq RAG + Control</span>
               </div>
-              <p class="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">Ask nutrition, control app, or export PDFs</p>
+              <p class="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">Ask in বাংলা, Banglish, or English · Portions, App Control &amp; PDFs</p>
             </div>
             <div class="flex items-center gap-1 shrink-0">
               <button
@@ -250,7 +250,7 @@ export function renderRagChatbot(state, ui) {
               id="assistant-input"
               type="text"
               value="${escapeHtml(chatInputDraft)}"
-              placeholder="Ask nutrition, control app, or export PDF..."
+              placeholder="বাংলা, Banglish, or English — ask nutrition, portions, or commands..."
               ${ui.chatTyping ? 'disabled' : ''}
               class="flex-1 px-3.5 py-2 rounded-xl bg-zinc-100 dark:bg-[#1C1F25] border border-zinc-200 dark:border-[#2B2E36] text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-[#B8F527] disabled:opacity-60"
             />
