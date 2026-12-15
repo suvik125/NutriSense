@@ -2,14 +2,62 @@ import { icon, renderFoodImage } from '../components/icons.js';
 import { store } from '../state/store.js';
 import { ALLERGY_OPTIONS, HEALTH_CONDITIONS, ILLNESS_OPTIONS } from '../data/catalog.js';
 import {
+  getAllSelectableFoodProfiles,
+  resolveNutritionFromKey,
+} from '../data/yoloFoodCatalog.js';
+import { FOOD_KB_CATEGORIES, RAG_FOOD_ITEMS } from '../data/ragFoodRecipeKb.js';
+import {
   GOAL_ADJUSTMENTS,
   formatNumber,
   getOffsetDateISO,
   getTodayISO,
   summarizeDailyLogs,
 } from '../utils/nutrition.js';
+import {
+  MEAL_SLOT_ORDER,
+  MEAL_SLOT_SHARES,
+  extractBaseWeightG,
+  normalizeMealSlot,
+  recommendMealPortions,
+} from '../utils/portionAdvisor.js';
 import { renderCalorieRingSVG, renderNutritionHistorySVG } from '../utils/charts.js';
 import { showToast } from '../components/toast.js';
+
+function esc(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildAdvisorItemFromKey(key, customGrams = null) {
+  const profile = resolveNutritionFromKey(key, 98);
+  const baseWeightG = extractBaseWeightG(profile);
+  const chosenWeightG =
+    Number.isFinite(Number(customGrams)) && Number(customGrams) > 0
+      ? Math.round(Number(customGrams))
+      : baseWeightG;
+
+  return {
+    uid: `mf-item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    key: profile.key || profile.id || key,
+    name: profile.name,
+    portion: profile.portion,
+    baseWeightG,
+    chosenWeightG,
+    calories: Number(profile.calories) || 0,
+    proteinG: Number(profile.proteinG) || 0,
+    carbsG: Number(profile.carbsG) || 0,
+    fatG: Number(profile.fatG) || 0,
+    fiberG: Number(profile.fiberG) || 0,
+    sodiumMg: Number(profile.sodiumMg) || 260,
+    ironMg: Number(profile.ironMg) || 1.5,
+    allergens: Array.isArray(profile.allergens) ? profile.allergens : [],
+    ingredients: Array.isArray(profile.ingredients) ? profile.ingredients : [],
+    image: profile.image,
+  };
+}
 
 export function renderMyFoodsView(state, ui) {
   if (!state.isAuthenticated) {
@@ -83,6 +131,57 @@ export function renderMyFoodsView(state, ui) {
     if (iso === yesterdayISO) return 'Yesterday';
     return iso;
   };
+
+  // Smart Meal Builder & Personalized Portion Advisor state
+  const advisorUI = ui.myFoodsAdvisor || {
+    mealSlot: 'Lunch',
+    searchQuery: '',
+    category: 'all',
+    selectedItems: [],
+  };
+  const advisorSlot = normalizeMealSlot(advisorUI.mealSlot || 'Lunch');
+  const advisorItems = Array.isArray(advisorUI.selectedItems) ? advisorUI.selectedItems : [];
+  const advisorEval = recommendMealPortions({
+    items: advisorItems,
+    mealSlot: advisorSlot,
+    state,
+    dateISO: todayISO,
+  });
+  const advisorMap = new Map(advisorEval.items.map((it) => [it.uid, it]));
+
+  // Build unified catalog with category metadata for searching & filtering
+  const ragCategoryByKey = new Map(RAG_FOOD_ITEMS.map((f) => [f.id, f.category || 'all']));
+  const allCatalogFoods = getAllSelectableFoodProfiles();
+  const advQuery = String(advisorUI.searchQuery || '').toLowerCase().trim();
+  const advCat = advisorUI.category || 'all';
+
+  const matchingCatalogFoods = allCatalogFoods.filter((f) => {
+    const itemCat = ragCategoryByKey.get(f.key) || 'all';
+    const catOk = advCat === 'all' || itemCat === advCat;
+    if (!catOk) return false;
+    if (!advQuery) return true;
+    return (
+      String(f.name || '').toLowerCase().includes(advQuery) ||
+      String(f.key || '').toLowerCase().includes(advQuery) ||
+      (f.ingredients || []).some((ing) => String(ing).toLowerCase().includes(advQuery))
+    );
+  });
+
+  const quickPickKeys = advQuery || advCat !== 'all'
+    ? matchingCatalogFoods.slice(0, 8).map((f) => f.key)
+    : [
+        'plain_rice',
+        'rohu_fish_curry',
+        'lal_shak',
+        'murgi_bhuna',
+        'egg_curry',
+        'kacchi_biryani',
+        'tok_doi',
+        'preset-avocado',
+      ];
+  const quickPickFoods = quickPickKeys
+    .map((k) => allCatalogFoods.find((f) => f.key === k))
+    .filter(Boolean);
 
   return `
     <div class="space-y-8">
@@ -265,6 +364,352 @@ export function renderMyFoodsView(state, ui) {
       `
       }
 
+      <!-- Smart Meal Builder & Personalized Portion Advisor (My Foods) -->
+      <section
+        id="myfoods-portion-advisor"
+        class="rounded-3xl bg-white dark:bg-[#131518] border border-[#B8F527]/45 p-5 sm:p-7 space-y-5 shadow-sm"
+      >
+        <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+          <div class="space-y-1.5">
+            <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#B8F527]/15 border border-[#B8F527]/40 text-[11px] font-bold text-[#658C0A] dark:text-[#B8F527]">
+              ${icon('heartPulse', 'w-3.5 h-3.5')}
+              <span>Smart Meal Builder &amp; Portion Advisor</span>
+            </div>
+            <h2 class="font-display text-xl sm:text-2xl font-bold text-zinc-950 dark:text-white">
+              How Many Grams Should You Eat Right Now?
+            </h2>
+            <p class="text-xs text-zinc-600 dark:text-zinc-400 max-w-2xl leading-relaxed">
+              Pick a meal slot and choose one or more dishes. NutriSense calculates the exact gram portion (<span class="font-mono-num font-semibold text-zinc-900 dark:text-[#B8F527]">mno g</span>) tailored to your age, weight, goal, health conditions, allergies, and today's remaining calories while reserving budget for upcoming meals.
+            </p>
+          </div>
+
+          <!-- Meal Slot Fixed-Share Tabs -->
+          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+            ${MEAL_SLOT_ORDER.map((slot) => {
+              const pct = Math.round((MEAL_SLOT_SHARES[slot] || 0.25) * 100);
+              const active = advisorSlot === slot;
+              return `
+                <button
+                  type="button"
+                  data-mf-advisor-slot="${slot}"
+                  class="px-3.5 py-2 rounded-full text-xs font-bold transition-colors ${
+                    active
+                      ? 'bg-[#B8F527] text-zinc-950 shadow-sm'
+                      : 'bg-zinc-100 dark:bg-[#1C1F25] text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white'
+                  }"
+                >${slot} (${pct}%)</button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <!-- Live Daily & Slot Budget Summary Banner -->
+        <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-[#171A20] border border-zinc-200 dark:border-[#262A34] space-y-3">
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="p-2.5 rounded-xl bg-white dark:bg-[#121419] border border-zinc-200/70 dark:border-[#232730]">
+              <p class="text-[11px] text-zinc-500 dark:text-zinc-400">Daily Target</p>
+              <p class="font-mono-num text-base font-bold text-zinc-950 dark:text-white mt-0.5">${formatNumber(advisorEval.slotBudget.dailyTargetKcal)} kcal</p>
+            </div>
+            <div class="p-2.5 rounded-xl bg-white dark:bg-[#121419] border border-zinc-200/70 dark:border-[#232730]">
+              <p class="text-[11px] text-zinc-500 dark:text-zinc-400">Already Eaten Today</p>
+              <p class="font-mono-num text-base font-bold text-zinc-950 dark:text-white mt-0.5">${formatNumber(advisorEval.slotBudget.consumedDailyKcal)} kcal</p>
+            </div>
+            <div class="p-2.5 rounded-xl bg-white dark:bg-[#121419] border border-zinc-200/70 dark:border-[#232730]">
+              <p class="text-[11px] text-zinc-500 dark:text-zinc-400">${advisorSlot} Target (${advisorEval.slotBudget.sharePercent}%)</p>
+              <p class="font-mono-num text-base font-bold text-[#658C0A] dark:text-[#B8F527] mt-0.5">~${formatNumber(advisorEval.slotBudget.effectiveKcal)} kcal</p>
+            </div>
+            <div class="p-2.5 rounded-xl bg-white dark:bg-[#121419] border border-zinc-200/70 dark:border-[#232730]">
+              <p class="text-[11px] text-zinc-500 dark:text-zinc-400">
+                ${advisorEval.slotBudget.upcomingSlots.length > 0 ? `Left for ${advisorEval.slotBudget.upcomingSlots.join(' & ')}` : 'Remaining After Meal'}
+              </p>
+              <p class="font-mono-num text-base font-bold text-zinc-950 dark:text-white mt-0.5">~${formatNumber(advisorEval.slotBudget.reservedForLaterKcal)} kcal</p>
+            </div>
+          </div>
+
+          <p class="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+            ${esc(advisorEval.headlineNote)}
+          </p>
+
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mr-1">Active Profile:</span>
+            ${advisorEval.profileTags
+              .map(
+                (tag) =>
+                  `<span class="px-2 py-0.5 rounded-md bg-zinc-200/80 dark:bg-[#232730] text-[10.5px] font-semibold text-zinc-700 dark:text-zinc-200">${esc(tag)}</span>`
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <!-- Food Search, Category Filter & Catalog Picker -->
+        <div class="space-y-3">
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5">
+            <div class="relative md:col-span-4">
+              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">${icon('search', 'w-4 h-4')}</span>
+              <input
+                id="mf-advisor-search"
+                type="search"
+                value="${esc(advisorUI.searchQuery || '')}"
+                placeholder="Search rice, fish, biryani, shak, egg..."
+                aria-label="Search dishes for portion advice"
+                class="w-full pl-9 pr-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-[#B8F527]"
+              />
+            </div>
+
+            <div class="md:col-span-3">
+              <select
+                id="mf-advisor-cat"
+                aria-label="Filter food category"
+                class="w-full px-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs font-semibold text-zinc-900 dark:text-white focus:outline-none focus:border-[#B8F527]"
+              >
+                ${FOOD_KB_CATEGORIES.map(
+                  (cat) =>
+                    `<option value="${esc(cat.id)}" ${advCat === cat.id ? 'selected' : ''}>${esc(cat.label)}</option>`
+                ).join('')}
+              </select>
+            </div>
+
+            <div class="md:col-span-5 flex gap-2">
+              <select
+                id="mf-advisor-select"
+                aria-label="Choose dish from catalog"
+                class="flex-1 min-w-0 px-3 py-2.5 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs font-semibold text-zinc-900 dark:text-white focus:outline-none focus:border-[#B8F527]"
+              >
+                ${(matchingCatalogFoods.length > 0 ? matchingCatalogFoods : allCatalogFoods)
+                  .map((f) => {
+                    const g = extractBaseWeightG(f);
+                    return `<option value="${esc(f.key)}">${esc(f.name)} (~${g}g · ${f.calories} kcal)</option>`;
+                  })
+                  .join('')}
+              </select>
+              <button
+                type="button"
+                data-action="mf-add-selected"
+                class="px-4 py-2.5 rounded-xl bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors"
+              >
+                ${icon('plus', 'w-3.5 h-3.5')}
+                <span>Add Dish</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 1-Click Quick-Add Food Chips -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mr-1">Quick Add:</span>
+            ${quickPickFoods
+              .map(
+                (f) => `
+              <button
+                type="button"
+                data-mf-quick-add="${esc(f.key)}"
+                class="px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-[#1C1F25] hover:bg-[#B8F527]/20 hover:border-[#B8F527] border border-zinc-200 dark:border-[#2A2E37] text-[11px] font-medium text-zinc-800 dark:text-zinc-200 transition-colors"
+              >+ ${esc(f.name.split('(')[0].trim())}</button>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <!-- Candidate Meal Tray & Per-Item Gram Recommendations -->
+        ${
+          advisorItems.length === 0
+            ? `
+          <div class="p-6 rounded-2xl bg-zinc-50 dark:bg-[#17191E] border border-dashed border-zinc-200 dark:border-[#292D36] text-center space-y-3">
+            <p class="text-sm font-semibold text-zinc-900 dark:text-white">
+              Add 1 or more dishes above to see your personalized gram portion (<span class="font-mono-num text-[#658C0A] dark:text-[#B8F527]">mno g</span>)
+            </p>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400 max-w-lg mx-auto">
+              Or try a 1-click multi-item sample plate for <strong>${advisorSlot}</strong> to see how NutriSense balances carbs, protein, and health conditions:
+            </p>
+            <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                data-mf-combo="plain_rice,rohu_fish_curry,lal_shak"
+                class="px-3.5 py-2 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-bold transition-colors"
+              >Try Bangladeshi Thali (Rice + Rui Fish + Lal Shak)</button>
+              <button
+                type="button"
+                data-mf-combo="kacchi_biryani,tok_doi"
+                class="px-3.5 py-2 rounded-full border border-zinc-300 dark:border-[#2D313B] hover:border-[#B8F527] text-xs font-semibold text-zinc-800 dark:text-zinc-200 transition-colors"
+              >Try Kacchi Biryani + Tok Doi</button>
+              <button
+                type="button"
+                data-mf-combo="preset-avocado"
+                class="px-3.5 py-2 rounded-full border border-zinc-300 dark:border-[#2D313B] hover:border-[#B8F527] text-xs font-semibold text-zinc-800 dark:text-zinc-200 transition-colors"
+              >Try Paratha &amp; Omelette</button>
+            </div>
+          </div>
+        `
+            : `
+          <div class="space-y-3">
+            ${advisorItems
+              .map((item) => {
+                const adv = advisorMap.get(item.uid);
+                if (!adv) return '';
+                return `
+                  <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-zinc-200 dark:border-[#262A34] space-y-3">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div class="flex items-center gap-3 min-w-0">
+                        <div class="w-12 h-12 rounded-xl overflow-hidden shrink-0">
+                          ${renderFoodImage(item.image, item.name, 'w-full h-full object-cover')}
+                        </div>
+                        <div class="min-w-0">
+                          <p class="text-sm font-bold text-zinc-950 dark:text-white truncate">${esc(item.name)}</p>
+                          <p class="text-[11px] font-mono-num text-zinc-500 dark:text-zinc-400 mt-0.5">
+                            Chosen: <strong class="text-zinc-900 dark:text-white">${adv.currentWeightG}g</strong> · ${adv.currentNutrition.calories} kcal · P ${adv.currentNutrition.proteinG}g · C ${adv.currentNutrition.carbsG}g · F ${adv.currentNutrition.fatG}g
+                          </p>
+                        </div>
+                      </div>
+
+                      <!-- Custom Gram Stepper & Remove -->
+                      <div class="flex items-center gap-1.5 self-start sm:self-center shrink-0">
+                        <button
+                          type="button"
+                          data-mf-step-uid="${esc(item.uid)}"
+                          data-step="-25"
+                          class="px-2 py-1 rounded-lg bg-zinc-200/80 dark:bg-[#242832] hover:bg-zinc-300 text-xs font-mono-num font-bold text-zinc-800 dark:text-zinc-200"
+                        >-25g</button>
+                        <label class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-[#121419] border border-zinc-200 dark:border-[#2B2E36] text-xs font-mono-num">
+                          <input
+                            type="number"
+                            min="0"
+                            max="900"
+                            step="5"
+                            data-mf-gram-input="${esc(item.uid)}"
+                            value="${adv.currentWeightG}"
+                            aria-label="Grams for ${esc(item.name)}"
+                            class="w-14 bg-transparent text-center font-bold text-zinc-950 dark:text-white focus:outline-none"
+                          />
+                          <span class="text-zinc-400">g</span>
+                        </label>
+                        <button
+                          type="button"
+                          data-mf-step-uid="${esc(item.uid)}"
+                          data-step="25"
+                          class="px-2 py-1 rounded-lg bg-zinc-200/80 dark:bg-[#242832] hover:bg-zinc-300 text-xs font-mono-num font-bold text-zinc-800 dark:text-zinc-200"
+                        >+25g</button>
+                        <button
+                          type="button"
+                          data-mf-remove-uid="${esc(item.uid)}"
+                          aria-label="Remove ${esc(item.name)}"
+                          class="w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-red-500 hover:bg-red-500/10 transition-colors"
+                        >${icon('trash', 'w-4 h-4')}</button>
+                      </div>
+                    </div>
+
+                    <!-- Personalized Recommendation Box -->
+                    <div class="p-3 rounded-xl border text-xs space-y-1.5 ${
+                      adv.severity === 'danger'
+                        ? 'bg-red-500/10 border-red-500/40 text-red-700 dark:text-red-300'
+                        : adv.severity === 'caution'
+                          ? 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-200'
+                          : 'bg-[#B8F527]/10 border-[#B8F527]/35 text-zinc-800 dark:text-zinc-200'
+                    }">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          ${
+                            adv.recommendedWeightG === 0
+                              ? `<strong>Recommended for you: 0g (Avoid — Allergy Risk)</strong>`
+                              : `Better for you: <strong class="font-mono-num text-sm text-zinc-950 dark:text-[#B8F527]">~${adv.recommendedWeightG}g</strong> <span class="font-mono-num opacity-90">(${adv.recommendedNutrition.calories} kcal · P ${adv.recommendedNutrition.proteinG}g · C ${adv.recommendedNutrition.carbsG}g · F ${adv.recommendedNutrition.fatG}g)</span>`
+                          }
+                        </span>
+                        ${
+                          adv.recommendedWeightG === 0
+                            ? `<button type="button" data-mf-remove-uid="${esc(item.uid)}" class="px-2.5 py-1 rounded-full bg-red-500 text-white text-[11px] font-bold">Remove Risky Dish</button>`
+                            : Math.abs(adv.currentWeightG - adv.recommendedWeightG) > 3
+                              ? `<button type="button" data-mf-apply-one="${esc(item.uid)}" data-rec-grams="${adv.recommendedWeightG}" class="px-3 py-1 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-[11px] font-bold transition-colors">Use ${adv.recommendedWeightG}g</button>`
+                              : `<span class="px-2.5 py-0.5 rounded-full bg-[#B8F527]/25 text-[#658C0A] dark:text-[#B8F527] text-[11px] font-bold">Matched (${adv.recommendedWeightG}g)</span>`
+                        }
+                      </div>
+                      <p class="text-[11px] opacity-90 leading-snug">${esc(adv.primaryReason)}</p>
+                      ${
+                        adv.warnings.length > 0 && adv.warnings[0] !== adv.primaryReason
+                          ? `<p class="text-[11px] font-semibold leading-snug">⚠ ${esc(adv.warnings[0])}</p>`
+                          : ''
+                      }
+                      ${
+                        adv.swap
+                          ? `
+                        <div class="pt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-current/15">
+                          <span class="text-[11px]">
+                            Healthy swap: <strong>${esc(adv.swap.name)}</strong> (~${adv.swap.recommendedWeightG}g · ${adv.swap.calories} kcal) — ${esc(adv.swap.reason)}
+                          </span>
+                          <button
+                            type="button"
+                            data-mf-swap-uid="${esc(item.uid)}"
+                            data-swap-key="${esc(adv.swap.key)}"
+                            data-swap-grams="${adv.swap.recommendedWeightG}"
+                            class="px-3 py-1 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-[11px] font-bold shrink-0"
+                          >Swap to ${esc(adv.swap.name.split('(')[0].trim())}</button>
+                        </div>
+                      `
+                          : ''
+                      }
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+
+            ${
+              advisorEval.underTargetTip
+                ? `<p class="text-xs text-zinc-500 dark:text-zinc-400 italic px-1">${esc(advisorEval.underTargetTip)}</p>`
+                : ''
+            }
+
+            <!-- Summary Totals & 1-Click Log Footer -->
+            <div class="p-4 rounded-2xl bg-zinc-100/80 dark:bg-[#171A20] border border-zinc-200 dark:border-[#262A34] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div class="space-y-1 text-xs">
+                <p class="text-zinc-600 dark:text-zinc-400">
+                  Chosen Total:
+                  <span class="font-mono-num font-semibold text-zinc-900 dark:text-white">
+                    ~${advisorEval.currentTotals.weightG}g · ${advisorEval.currentTotals.calories} kcal · P ${advisorEval.currentTotals.proteinG}g · C ${advisorEval.currentTotals.carbsG}g · F ${advisorEval.currentTotals.fatG}g
+                  </span>
+                </p>
+                <p class="text-zinc-700 dark:text-zinc-200">
+                  Recommended for Your Profile (${advisorSlot}):
+                  <strong class="font-mono-num text-[#658C0A] dark:text-[#B8F527]">
+                    ~${advisorEval.recommendedTotals.weightG}g · ${advisorEval.recommendedTotals.calories} kcal · P ${advisorEval.recommendedTotals.proteinG}g · C ${advisorEval.recommendedTotals.carbsG}g · F ${advisorEval.recommendedTotals.fatG}g
+                  </strong>
+                </p>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-action="mf-apply-all-rec"
+                  class="px-3.5 py-2.5 rounded-full border border-zinc-300 dark:border-[#2E333E] bg-white dark:bg-[#13151A] hover:border-[#B8F527] text-xs font-bold text-zinc-900 dark:text-white transition-colors"
+                >Apply Recommended Grams</button>
+
+                <button
+                  type="button"
+                  data-action="mf-log-recommended"
+                  ${advisorEval.recommendedTotals.weightG <= 0 ? 'disabled' : ''}
+                  class="px-5 py-2.5 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] disabled:opacity-45 text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors shadow-sm"
+                >
+                  ${icon('check', 'w-4 h-4')}
+                  <span>Log Recommended (${advisorEval.recommendedTotals.calories} kcal)</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-action="mf-log-chosen"
+                  ${advisorEval.currentTotals.weightG <= 0 ? 'disabled' : ''}
+                  class="px-3.5 py-2.5 rounded-full border border-zinc-300 dark:border-[#2E333E] hover:border-[#B8F527] disabled:opacity-45 text-xs font-semibold text-zinc-700 dark:text-zinc-300 transition-colors"
+                >Log Chosen (${advisorEval.currentTotals.calories} kcal)</button>
+
+                <button
+                  type="button"
+                  data-action="mf-clear-tray"
+                  class="px-3 py-2 rounded-full text-xs font-medium text-zinc-500 hover:text-red-500 transition-colors"
+                >Clear</button>
+              </div>
+            </div>
+          </div>
+        `
+        }
+      </section>
+
       <!-- Bottom Grid: Searchable Food Logs + Editable Profile/Biometrics -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <!-- Food Logs -->
@@ -383,12 +828,26 @@ export function renderMyFoodsView(state, ui) {
                 <input id="prof-name" name="name" type="text" value="${state.profile.name}" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs text-zinc-900 dark:text-white" />
               </div>
               <div>
+                <label for="prof-age" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Age (yrs)</label>
+                <input id="prof-age" name="age" type="number" step="1" min="13" max="100" value="${state.profile.biometrics.age || 29}" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs font-mono-num text-zinc-900 dark:text-white" />
+              </div>
+              <div>
                 <label for="prof-weight" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Weight (kg)</label>
                 <input id="prof-weight" name="weightKg" type="number" step="0.5" min="35" max="250" value="${state.profile.biometrics.weightKg}" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs font-mono-num text-zinc-900 dark:text-white" />
               </div>
               <div>
                 <label for="prof-height" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Height (cm)</label>
                 <input id="prof-height" name="heightCm" type="number" step="0.5" min="110" max="230" value="${state.profile.biometrics.heightCm}" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs font-mono-num text-zinc-900 dark:text-white" />
+              </div>
+              <div>
+                <label for="prof-activity" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Activity Level</label>
+                <select id="prof-activity" name="activityLevel" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs text-zinc-900 dark:text-white">
+                  <option value="sedentary" ${state.profile.biometrics.activityLevel === 'sedentary' ? 'selected' : ''}>Sedentary</option>
+                  <option value="light" ${state.profile.biometrics.activityLevel === 'light' ? 'selected' : ''}>Lightly Active</option>
+                  <option value="moderate" ${(state.profile.biometrics.activityLevel || 'moderate') === 'moderate' ? 'selected' : ''}>Moderately Active</option>
+                  <option value="very" ${state.profile.biometrics.activityLevel === 'very' ? 'selected' : ''}>Very Active</option>
+                  <option value="athlete" ${state.profile.biometrics.activityLevel === 'athlete' ? 'selected' : ''}>Athlete</option>
+                </select>
               </div>
               <div>
                 <label for="prof-goal" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Goal</label>
@@ -581,6 +1040,235 @@ export function bindMyFoodsViewEvents(root) {
     })
   );
 
+  // --- Smart Meal Builder & Personalized Portion Advisor Events (My Foods) ---
+  const updateAdvisorUI = (patch) => {
+    const cur = store.getUI().myFoodsAdvisor || {
+      mealSlot: 'Lunch',
+      searchQuery: '',
+      category: 'all',
+      selectedItems: [],
+    };
+    store.setUI({
+      myFoodsAdvisor: {
+        ...cur,
+        ...patch,
+      },
+    });
+  };
+
+  root.querySelectorAll('[data-mf-advisor-slot]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const slot = normalizeMealSlot(btn.getAttribute('data-mf-advisor-slot'));
+      updateAdvisorUI({ mealSlot: slot });
+    })
+  );
+
+  root.querySelector('#mf-advisor-search')?.addEventListener('input', (e) => {
+    const val = e.target.value;
+    const pos = e.target.selectionStart ?? val.length;
+    updateAdvisorUI({ searchQuery: val });
+    requestAnimationFrame(() => {
+      const inp = document.querySelector('#mf-advisor-search');
+      if (inp) {
+        inp.focus();
+        try {
+          inp.setSelectionRange(pos, pos);
+        } catch {
+          // ignore on search inputs where unsupported
+        }
+      }
+    });
+  });
+
+  root.querySelector('#mf-advisor-cat')?.addEventListener('change', (e) => {
+    updateAdvisorUI({ category: e.target.value || 'all' });
+  });
+
+  root.querySelector('[data-action="mf-add-selected"]')?.addEventListener('click', () => {
+    const sel = root.querySelector('#mf-advisor-select');
+    const key = sel?.value;
+    if (!key) return;
+    const cur = store.getUI().myFoodsAdvisor || { selectedItems: [] };
+    const newItem = buildAdvisorItemFromKey(key);
+    updateAdvisorUI({
+      selectedItems: [...(cur.selectedItems || []), newItem],
+    });
+    showToast(`Added ${newItem.name} to Meal Advisor`);
+  });
+
+  root.querySelectorAll('[data-mf-quick-add]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-mf-quick-add');
+      if (!key) return;
+      const cur = store.getUI().myFoodsAdvisor || { selectedItems: [] };
+      const newItem = buildAdvisorItemFromKey(key);
+      updateAdvisorUI({
+        selectedItems: [...(cur.selectedItems || []), newItem],
+      });
+      showToast(`Added ${newItem.name}`);
+    })
+  );
+
+  root.querySelectorAll('[data-mf-combo]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const rawKeys = String(btn.getAttribute('data-mf-combo') || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (rawKeys.length === 0) return;
+      const built = rawKeys.map((k) => buildAdvisorItemFromKey(k));
+      updateAdvisorUI({ selectedItems: built });
+      showToast(`Loaded ${built.length}-item plate into Smart Portion Advisor`);
+    })
+  );
+
+  root.querySelectorAll('[data-mf-step-uid]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const uid = btn.getAttribute('data-mf-step-uid');
+      const step = Number(btn.getAttribute('data-step')) || 0;
+      const cur = store.getUI().myFoodsAdvisor || { selectedItems: [] };
+      const nextItems = (cur.selectedItems || []).map((it) =>
+        it.uid === uid
+          ? { ...it, chosenWeightG: Math.max(0, Math.min(900, (Number(it.chosenWeightG) || it.baseWeightG) + step)) }
+          : it
+      );
+      updateAdvisorUI({ selectedItems: nextItems });
+    })
+  );
+
+  root.querySelectorAll('[data-mf-gram-input]').forEach((inp) =>
+    inp.addEventListener('change', (e) => {
+      const uid = inp.getAttribute('data-mf-gram-input');
+      const grams = Math.max(0, Math.min(900, Math.round(Number(e.target.value) || 0)));
+      const cur = store.getUI().myFoodsAdvisor || { selectedItems: [] };
+      const nextItems = (cur.selectedItems || []).map((it) =>
+        it.uid === uid ? { ...it, chosenWeightG: grams } : it
+      );
+      updateAdvisorUI({ selectedItems: nextItems });
+    })
+  );
+
+  root.querySelectorAll('[data-mf-remove-uid]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const uid = btn.getAttribute('data-mf-remove-uid');
+      const cur = store.getUI().myFoodsAdvisor || { selectedItems: [] };
+      updateAdvisorUI({
+        selectedItems: (cur.selectedItems || []).filter((it) => it.uid !== uid),
+      });
+    })
+  );
+
+  root.querySelectorAll('[data-mf-apply-one]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const uid = btn.getAttribute('data-mf-apply-one');
+      const recGrams = Math.max(0, Math.round(Number(btn.getAttribute('data-rec-grams')) || 0));
+      const cur = store.getUI().myFoodsAdvisor || { selectedItems: [] };
+      const nextItems = (cur.selectedItems || []).map((it) =>
+        it.uid === uid ? { ...it, chosenWeightG: recGrams } : it
+      );
+      updateAdvisorUI({ selectedItems: nextItems });
+      showToast(`Updated portion to recommended ${recGrams}g`);
+    })
+  );
+
+  root.querySelectorAll('[data-mf-swap-uid]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const uid = btn.getAttribute('data-mf-swap-uid');
+      const swapKey = btn.getAttribute('data-swap-key');
+      const swapGrams = Number(btn.getAttribute('data-swap-grams')) || 180;
+      if (!uid || !swapKey) return;
+      const cur = store.getUI().myFoodsAdvisor || { selectedItems: [] };
+      const replacement = buildAdvisorItemFromKey(swapKey, swapGrams);
+      const nextItems = (cur.selectedItems || []).map((it) =>
+        it.uid === uid ? replacement : it
+      );
+      updateAdvisorUI({ selectedItems: nextItems });
+      showToast(`Swapped to ${replacement.name} (~${replacement.chosenWeightG}g)`);
+    })
+  );
+
+  root.querySelector('[data-action="mf-apply-all-rec"]')?.addEventListener('click', () => {
+    const cur = store.getUI().myFoodsAdvisor || { mealSlot: 'Lunch', selectedItems: [] };
+    const advice = recommendMealPortions({
+      items: cur.selectedItems || [],
+      mealSlot: cur.mealSlot || 'Lunch',
+      state: store.getState(),
+    });
+    const recMap = new Map(advice.items.map((it) => [it.uid, it]));
+    const nextItems = (cur.selectedItems || [])
+      .map((it) => {
+        const rec = recMap.get(it.uid);
+        if (!rec || rec.recommendedWeightG <= 0) return null;
+        return { ...it, chosenWeightG: rec.recommendedWeightG };
+      })
+      .filter(Boolean);
+
+    updateAdvisorUI({ selectedItems: nextItems });
+    showToast(
+      `Applied recommended portions (~${advice.recommendedTotals.weightG}g · ${advice.recommendedTotals.calories} kcal)`
+    );
+  });
+
+  root.querySelector('[data-action="mf-clear-tray"]')?.addEventListener('click', () => {
+    updateAdvisorUI({ selectedItems: [] });
+  });
+
+  const logAdvisorItems = async (useRecommended = true) => {
+    const cur = store.getUI().myFoodsAdvisor || { mealSlot: 'Lunch', selectedItems: [] };
+    const mealSlot = normalizeMealSlot(cur.mealSlot || 'Lunch');
+    const items = cur.selectedItems || [];
+    if (items.length === 0) return;
+
+    const advice = recommendMealPortions({
+      items,
+      mealSlot,
+      state: store.getState(),
+    });
+    const advMap = new Map(advice.items.map((it) => [it.uid, it]));
+
+    let loggedCount = 0;
+    for (const item of items) {
+      const adv = advMap.get(item.uid);
+      if (!adv) continue;
+      const targetGrams = useRecommended ? adv.recommendedWeightG : adv.currentWeightG;
+      if (targetGrams <= 0) continue;
+      const nut = useRecommended ? adv.recommendedNutrition : adv.currentNutrition;
+
+      const saved = await store.addFoodLog({
+        name: item.name,
+        mealType: mealSlot,
+        calories: nut.calories,
+        proteinG: nut.proteinG,
+        carbsG: nut.carbsG,
+        fatG: nut.fatG,
+        fiberG: nut.fiberG,
+        portion: `~${targetGrams}g (${useRecommended ? 'Recommended Portion' : 'Custom Portion'})`,
+        image: item.image,
+        confidence: 98,
+        allergens: item.allergens || [],
+        source: 'Smart Portion Advisor',
+      });
+      if (saved) loggedCount += 1;
+    }
+
+    if (loggedCount > 0) {
+      updateAdvisorUI({ selectedItems: [] });
+      showToast(
+        `Logged ${loggedCount} item${loggedCount === 1 ? '' : 's'} to ${mealSlot} — daily budget updated`
+      );
+    } else {
+      showToast('No safe non-zero items to log', 'warning');
+    }
+  };
+
+  root.querySelector('[data-action="mf-log-recommended"]')?.addEventListener('click', () => {
+    logAdvisorItems(true);
+  });
+
+  root.querySelector('[data-action="mf-log-chosen"]')?.addEventListener('click', () => {
+    logAdvisorItems(false);
+  });
+
   // Instant visual toggle on checkbox labels inside profile form
   root.querySelectorAll('#profile-edit-form input[type="checkbox"]').forEach((cb) =>
     cb.addEventListener('change', () => {
@@ -595,14 +1283,17 @@ export function bindMyFoodsViewEvents(root) {
       store.saveProfileAndTargets({
         name: form.name.value.trim() || store.getState().profile.name,
         biometrics: {
+          age: Number(form.age?.value) || store.getState().profile.biometrics.age || 29,
           weightKg: Number(form.weightKg.value) || store.getState().profile.biometrics.weightKg,
           heightCm: Number(form.heightCm.value) || store.getState().profile.biometrics.heightCm,
+          activityLevel:
+            form.activityLevel?.value || store.getState().profile.biometrics.activityLevel || 'moderate',
           goal: form.goal.value,
         },
         healthConditions: conditions,
         allergies,
       });
-      showToast('Updated profile filters & targets');
+      showToast('Updated profile filters & portion recommendations');
     })
   );
 
@@ -618,13 +1309,16 @@ export function bindMyFoodsViewEvents(root) {
     store.saveProfileAndTargets({
       name: form.name.value.trim() || store.getState().profile.name,
       biometrics: {
+        age: Number(form.age?.value) || store.getState().profile.biometrics.age || 29,
         weightKg: Number(form.weightKg.value) || 75,
         heightCm: Number(form.heightCm.value) || 175,
+        activityLevel:
+          form.activityLevel?.value || store.getState().profile.biometrics.activityLevel || 'moderate',
         goal: form.goal.value,
       },
       healthConditions: conditions,
       allergies,
     });
-    showToast('Saved profile & recalculated nutrition targets');
+    showToast('Saved profile & recalculated portion targets');
   });
 }
