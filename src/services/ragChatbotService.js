@@ -1,21 +1,23 @@
 // src/services/ragChatbotService.js
-// Agentic RAG Copilot: Grounded Q&A + Live System Control + PDF Export + Real-Time SSE Streaming
+// Agentic RAG Copilot: Groq Llama-3.3-70B Primary + Gemini Backup + Phonetic Banglish RAG
+// Replies in clean বাংলা হরফ for Bangla/Banglish queries and English for English queries.
 
 import { DAYS_OF_WEEK, ILLNESS_OPTIONS, MEAL_CATALOG } from '../data/catalog.js';
 import { YOLO_NUTRITION_DB } from '../data/yoloFoodCatalog.js';
 import { RAG_FOOD_ITEMS, searchRagFoodItems } from '../data/ragFoodRecipeKb.js';
 import { findAllergyConflicts, getTodayISO, summarizeDailyLogs } from '../utils/nutrition.js';
+import { extractBaseWeightG } from '../utils/portionAdvisor.js';
 import { retrieveRagContext } from './ragKnowledgeBase.js';
 import { exportNutriSensePDF, getPdfReportLabel } from './pdfExportService.js';
 import { showToast } from '../components/toast.js';
 
 export const ASSISTANT_QUICK_REPLIES = [
+  'Amar diabetes ase, dupure bhat ar rui mach koto gram khabo?',
+  'Ami 2 glass pani khaisi ar ajker baki calorie koto?',
+  'Amar jor asche, recovery mode on kore meal plan dekhao',
+  'Kacchi biriyani naki khichuri — weight loss er jonno konta valo?',
   'Download my weekly meal plan as PDF',
-  'I have a fever, activate recovery mode & open planner',
-  'Log 2 glasses of water & check today remaining calories',
   'Log 1 plate Rui Fish Curry for lunch',
-  'How many calories in Kacchi Biryani vs Khichuri?',
-  'Switch to light mode & regenerate today meal plan',
 ];
 
 const VALID_VIEWS = new Set(['home', 'calculator', 'planner', 'scanner', 'myfoods']);
@@ -24,20 +26,64 @@ const VALID_SLOTS = new Set(['breakfast', 'lunch', 'snack', 'dinner']);
 const VALID_REPORTS = new Set(['meal_plan', 'food_logs', 'nutrition_profile', 'full_report']);
 
 const API_TIMEOUT_MS = 25000;
-const ACTION_START = '<<<ACTIONS>>>';
-const ACTION_END = '<<<END_ACTIONS>>>';
+const GROQ_DEV_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 
-const COMPACT_ACTION_SCHEMA = `ACTIONS (include ONLY if requested):
-navigate(view:home|calculator|planner|scanner|myfoods)
-set_theme(theme:dark|light|toggle)
-set_illness_mode(illnessMode:none|fever|cold|stomach|sore_throat|fatigue)
-regenerate_meal_plan()
-regenerate_day_plan(day:Mon..Sun)
-swap_meal(day:Mon..Sun,slot:breakfast|lunch|snack|dinner)
-log_water(glasses:1..8,reset?:bool)
-log_food(foodName:string,mealType:Breakfast|Lunch|Snack|Dinner)
-open_notifications() | mark_notifications_read()
-export_pdf(reportType:meal_plan|food_logs|nutrition_profile|full_report)`;
+const COMPACT_ACTION_SCHEMA = `AVAILABLE APP ACTIONS (emit in "actions" array ONLY when user explicitly commands an app update; for questions/advice return []):
+- {"type":"navigate","view":"home"|"calculator"|"planner"|"scanner"|"myfoods"}
+- {"type":"set_theme","theme":"dark"|"light"|"toggle"}
+- {"type":"set_illness_mode","illnessMode":"none"|"fever"|"cold"|"stomach"|"sore_throat"|"fatigue"}
+- {"type":"regenerate_meal_plan"}
+- {"type":"regenerate_day_plan","day":"Mon".."Sun"}
+- {"type":"swap_meal","day":"Mon".."Sun","slot":"breakfast"|"lunch"|"snack"|"dinner"}
+- {"type":"log_water","glasses":1..8,"reset":false}
+- {"type":"log_food","foodName":"exact dish name","mealType":"Breakfast"|"Lunch"|"Snack"|"Dinner","grams":optional_number}
+- {"type":"open_notifications"} | {"type":"mark_notifications_read"}
+- {"type":"export_pdf","reportType":"meal_plan"|"food_logs"|"nutrition_profile"|"full_report"}`;
+
+const BANGLISH_WORD_REGEX =
+  /\b(ami|amar|amake|amader|tumi|tomar|apni|apnar|bhai|vai|bon|ki|keno|kivabe|kibhabe|kamne|kemne|koto|kototuku|kokhon|kon|konta|kothay|khabo|khawa|khabar|khaisi|khaichi|kheyechi|khelam|khailam|khele|khai|uchit|ucit|valo|bhalo|kharap|kom|beshi|komano|komate|barano|barate|baki|ase|ache|nai|nei|hobe|hoy|hoise|hoyeche|korbo|koro|korun|korte|dao|daw|din|dekhao|jao|niye|bolo|bolun|sokal|shokal|sokale|shokale|nasta|dupur|dupure|bikal|bikale|raat|rat|raate|rate|aj|ajke|ajker|kal|kalker|pani|jol|bhat|vaat|vat|bhaat|mach|mas|maach|murgi|murgir|goru|gorur|mangsho|mangso|dim|dimer|dal|daal|ruti|porota|biriyani|khichuri|shak|sak|sobji|shobji|bhorta|vorta|jor|sordi|thanda|pet|gastric|gola|klanto|durbol|ojon|rog|peshar|presar|diabetis|naki|ebong|kintu|tahole|taile|jodi|ektu|ekta|duita|tinta|calori|kalori|poriman)\b/i;
+
+const BANGLA_DIGIT_MAP = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+const NUMBER_WORD_MAP = {
+  ek: '1',
+  ekta: '1',
+  'এক': '1',
+  'একটা': '1',
+  dui: '2',
+  duita: '2',
+  'দুই': '2',
+  'দুইটা': '2',
+  'দুটা': '2',
+  tin: '3',
+  tinta: '3',
+  'তিন': '3',
+  'তিনটা': '3',
+  char: '4',
+  charta: '4',
+  'চার': '4',
+  pach: '5',
+  'পাঁচ': '5',
+  choy: '6',
+  'ছয়': '6',
+  'ছয়': '6',
+  sat: '7',
+  'সাত': '7',
+  at: '8',
+  aat: '8',
+  'আট': '8',
+};
 
 function cleanEnv(val) {
   return String(val || '')
@@ -46,32 +92,119 @@ function cleanEnv(val) {
     .trim();
 }
 
+function normalizeBanglaNumbers(input) {
+  let s = String(input || '').replace(/[০-৯]/g, (d) => BANGLA_DIGIT_MAP[d] || d);
+  Object.entries(NUMBER_WORD_MAP).forEach(([word, num]) => {
+    const rx = new RegExp(`(^|\\s)${word}(?=\\s|$)`, 'gi');
+    s = s.replace(rx, `$1${num}`);
+  });
+  return s;
+}
+
 function normalizeDay(input, fallbackDay = 'Mon') {
   const raw = String(input || '').trim().toLowerCase();
   const map = {
-    mon: 'Mon', monday: 'Mon',
-    tue: 'Tue', tuesday: 'Tue',
-    wed: 'Wed', wednesday: 'Wed',
-    thu: 'Thu', thursday: 'Thu',
-    fri: 'Fri', friday: 'Fri',
-    sat: 'Sat', saturday: 'Sat',
-    sun: 'Sun', sunday: 'Sun',
+    mon: 'Mon', monday: 'Mon', sombar: 'Mon', shombar: 'Mon', 'সোমবার': 'Mon',
+    tue: 'Tue', tuesday: 'Tue', mongolbar: 'Tue', 'মঙ্গলবার': 'Tue',
+    wed: 'Wed', wednesday: 'Wed', budhbar: 'Wed', 'বুধবার': 'Wed',
+    thu: 'Thu', thursday: 'Thu', brihospotibar: 'Thu', 'বৃহস্পতিবার': 'Thu',
+    fri: 'Fri', friday: 'Fri', sukrobar: 'Fri', shukrobar: 'Fri', 'শুক্রবার': 'Fri',
+    sat: 'Sat', saturday: 'Sat', sonibar: 'Sat', shonibar: 'Sat', 'শনিবার': 'Sat',
+    sun: 'Sun', sunday: 'Sun', robibar: 'Sun', 'রবিবার': 'Sun',
   };
   return map[raw] || (DAYS_OF_WEEK.includes(fallbackDay) ? fallbackDay : 'Mon');
 }
 
-function detectLanguageStyle(text) {
+export function detectLanguageStyle(text) {
   const s = String(text || '');
   if (/[\u0980-\u09FF]/.test(s)) return 'bn';
-  if (/\b(ami|amar|tumi|koto|khabo|khaisi|kheyechi|ajker|pani|jor|sordi|bhalo|kemon|ekta|ar|na|hobe)\b/i.test(s)) {
-    return 'banglish';
-  }
+  if (BANGLISH_WORD_REGEX.test(s)) return 'banglish';
   return 'en';
 }
+
+export function wantsBanglaScriptReply(text) {
+  const style = detectLanguageStyle(text);
+  return style === 'bn' || style === 'banglish';
+}
+
+function phoneticKey(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/bh/g, 'b')
+    .replace(/v/g, 'b')
+    .replace(/chh/g, 's')
+    .replace(/ch/g, 's')
+    .replace(/sh/g, 's')
+    .replace(/kh/g, 'k')
+    .replace(/gh/g, 'g')
+    .replace(/th/g, 't')
+    .replace(/dh/g, 'd')
+    .replace(/aa/g, 'a')
+    .replace(/ee/g, 'i')
+    .replace(/oo/g, 'u')
+    .replace(/iy/g, 'i')
+    .replace(/(.)\1+/g, '$1')
+    .trim();
+}
+
+const BANGLISH_DISH_ALIASES = {
+  bhat: 'plain_rice',
+  vaat: 'plain_rice',
+  vat: 'plain_rice',
+  bhaat: 'plain_rice',
+  'ভাত': 'plain_rice',
+  'সাদা ভাত': 'plain_rice',
+  'রুই মাছ': 'rohu_fish_curry',
+  'রুই': 'rohu_fish_curry',
+  'rui mach': 'rohu_fish_curry',
+  'rui mas': 'rohu_fish_curry',
+  'machher jhol': 'rohu_fish_curry',
+  'maser jhol': 'rohu_fish_curry',
+  'ইলিশ': 'ilish_bhuna',
+  ilish: 'ilish_bhuna',
+  'কাচ্চি': 'kacchi_biryani',
+  kacchi: 'kacchi_biryani',
+  'kacchi biriyani': 'kacchi_biryani',
+  'চিকেন বিরিয়ানি': 'chicken_biryani',
+  'chicken biriyani': 'chicken_biryani',
+  'খিচুড়ি': 'bhuna_khichuri',
+  'খিচুড়ি': 'bhuna_khichuri',
+  khichuri: 'bhuna_khichuri',
+  'মুরগি': 'murgi_bhuna',
+  'মুরগির মাংস': 'murgi_bhuna',
+  'murgi': 'murgi_bhuna',
+  'murgir mangsho': 'murgi_bhuna',
+  'ডিম': 'egg_curry',
+  'ডিমের তরকারি': 'egg_curry',
+  'dim': 'egg_curry',
+  'লাল শাক': 'lal_shak',
+  'lal shak': 'lal_shak',
+  'টক দই': 'tok_doi',
+  'tok doi': 'tok_doi',
+};
 
 function findFoodInDatabases(foodQuery) {
   const q = String(foodQuery || '').toLowerCase().trim();
   if (!q) return null;
+
+  const aliasKey = BANGLISH_DISH_ALIASES[q];
+  if (aliasKey) {
+    if (YOLO_NUTRITION_DB[aliasKey]) return YOLO_NUTRITION_DB[aliasKey];
+    const ragAlias = RAG_FOOD_ITEMS.find((f) => f.id === aliasKey);
+    if (ragAlias) {
+      return { ...ragAlias, key: ragAlias.id, portion: '1 standard serving (220g)' };
+    }
+  }
+
+  for (const [phrase, mappedKey] of Object.entries(BANGLISH_DISH_ALIASES)) {
+    if (phrase.length >= 3 && q.includes(phrase)) {
+      if (YOLO_NUTRITION_DB[mappedKey]) return YOLO_NUTRITION_DB[mappedKey];
+      const ragHit = RAG_FOOD_ITEMS.find((f) => f.id === mappedKey);
+      if (ragHit) {
+        return { ...ragHit, key: ragHit.id, portion: '1 standard serving (220g)' };
+      }
+    }
+  }
 
   const exactRag = RAG_FOOD_ITEMS.find(
     (f) => f.id === q || (f.aliases || []).some((a) => a.toLowerCase() === q)
@@ -108,16 +241,18 @@ function findFoodInDatabases(foodQuery) {
     catalogItems.find((m) => q.includes(m.name.toLowerCase()));
   if (catMatch) return catMatch;
 
+  const qPh = phoneticKey(q);
   const tokens = q.split(/\s+/).filter((w) => w.length >= 3);
   if (tokens.length > 0) {
     let best = null;
     let bestHits = 0;
-    [...yoloList, ...catalogItems].forEach((item) => {
-      const hay = `${item.name} ${item.key || ''}`.toLowerCase();
-      const hits = tokens.filter((t) => hay.includes(t)).length;
-      if (hits > bestHits) {
-        bestHits = hits;
-        best = item;
+    [...yoloList, ...catalogItems, ...RAG_FOOD_ITEMS].forEach((item) => {
+      const hay = `${item.name} ${item.key || item.id || ''} ${(item.aliases || []).join(' ')}`.toLowerCase();
+      const hayPh = phoneticKey(hay);
+      const hits = tokens.filter((t) => hay.includes(t) || hayPh.includes(phoneticKey(t))).length;
+      if (hits > bestHits || (qPh.length >= 4 && hayPh.includes(qPh) && hits >= bestHits)) {
+        bestHits = Math.max(hits, 1);
+        best = item.id && !item.portion ? { ...item, key: item.id, portion: '1 standard serving (220g)' } : item;
       }
     });
     if (best && bestHits >= 1) return best;
@@ -126,117 +261,170 @@ function findFoodInDatabases(foodQuery) {
   return null;
 }
 
-function detectDeterministicActions(userMessage, state) {
-  const q = String(userMessage || '').toLowerCase();
-  const actions = [];
-  const isHypotheticalQuestion = /\b(should i|can i|could i|would it|is it safe|is it ok|what if)\b/i.test(q);
+function inferMealSlotFromText(q, fallback = 'Lunch') {
+  if (/\b(breakfast|sokal|shokal|sokale|shokale|nasta)\b|সকাল|নাস্তা/i.test(q)) return 'Breakfast';
+  if (/\b(lunch|dupur|dupure)\b|দুপুর|লাঞ্চ/i.test(q)) return 'Lunch';
+  if (/\b(snack|snacks|bikal|bikale|sondha)\b|বিকাল|বিকেল|সন্ধ্যা/i.test(q)) return 'Snack';
+  if (/\b(dinner|raat|rat|raate|rate)\b|রাত|ডিনার/i.test(q)) return 'Dinner';
+  return fallback;
+}
 
-  if (/\b(pdf|download|export|print)\b/i.test(q)) {
+function detectDeterministicActions(userMessage, state) {
+  const normalizedInput = normalizeBanglaNumbers(userMessage);
+  const q = normalizedInput.toLowerCase();
+  const actions = [];
+
+  const isHypotheticalOrAdviceQuestion =
+    /\b(should i|can i|could i|would it|is it safe|is it ok|what if|khele ki|khawa ki|khabo naki|koto gram|kototuku|koto calorie|koto calori|uchit|ucit|valo hobe|bhalo hobe|thik hobe|somossa|naki)\b|কত\s*গ্রাম|খাওয়া\s*উচিত|খাওয়া\s*উচিত|খেলে\s*কি|ভালো\s*হবে/i.test(
+      q
+    );
+
+  // 1. PDF Export (English + Banglish + Bangla)
+  if (/\b(pdf|download|export|print)\b|পিডিএফ|ডাউনলোড|প্রিন্ট/i.test(q)) {
     let reportType = 'full_report';
-    if (/\b(meal\s*plan|weekly|diet\s*plan|routine)\b/i.test(q)) {
+    if (/\b(meal\s*plan|weekly|diet\s*plan|routine)\b|মিল\s*প্ল্যান|রুটিন/i.test(q)) {
       reportType = 'meal_plan';
-    } else if (/\b(food\s*log|history|intake|eaten|logged)\b/i.test(q)) {
+    } else if (/\b(food\s*log|history|intake|eaten|logged)\b|ফুড\s*লগ|হিস্ট্রি/i.test(q)) {
       reportType = 'food_logs';
-    } else if (/\b(profile|target|bmi|macro|biometric)\b/i.test(q)) {
+    } else if (/\b(profile|target|bmi|macro|biometric)\b|প্রোফাইল/i.test(q)) {
       reportType = 'nutrition_profile';
     }
     actions.push({ type: 'export_pdf', reportType });
   }
 
-  if (/\b(dark\s*mode|dark\s*theme)\b/i.test(q)) {
+  // 2. Theme Switching
+  if (/\b(dark\s*mode|dark\s*theme)\b|ডার্ক\s*মোড/i.test(q)) {
     actions.push({ type: 'set_theme', theme: 'dark' });
-  } else if (/\b(light\s*mode|light\s*theme)\b/i.test(q)) {
+  } else if (/\b(light\s*mode|light\s*theme)\b|লাইট\s*মোড/i.test(q)) {
     actions.push({ type: 'set_theme', theme: 'light' });
-  } else if (/\b(toggle\s*theme|switch\s*theme|change\s*theme)\b/i.test(q)) {
+  } else if (/\b(toggle\s*theme|switch\s*theme|change\s*theme|theme\s*change)\b|থিম\s*বদলাও/i.test(q)) {
     actions.push({ type: 'set_theme', theme: 'toggle' });
   }
 
+  // 3. Illness / Recovery Mode
   const wantsIllnessChange =
-    /\b(mode|activate|set|switch|turn\s*on|have|feeling|sick|ill|recover|recovering|amar|ache|hoyeche)\b/i.test(q);
-  if (wantsIllnessChange && !isHypotheticalQuestion) {
+    /\b(mode|activate|set|switch|turn\s*on|have|feeling|sick|ill|recover|recovering|amar|ache|ase|asche|hoyeche|hoise|lagche)\b|আমার|আসছে|হয়েছে|হয়েছে|মনে হচ্ছে|চালু/i.test(
+      q
+    );
+  if (wantsIllnessChange && !isHypotheticalOrAdviceQuestion) {
     if (/\b(fever|jor)\b|জ্বর/i.test(q)) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'fever' });
     } else if (/\b(cold|congestion|sordi|thanda)\b|সর্দি|ঠান্ডা/i.test(q)) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'cold' });
-    } else if (/\b(stomach|upset|gastric|acidity|diarrhea|pet\s*kharap)\b/i.test(q)) {
+    } else if (/\b(stomach|upset|gastric|acidity|diarrhea|pet\s*kharap)\b|পেট\s*খারাপ|গ্যাস্ট্রিক/i.test(q)) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'stomach' });
-    } else if (/\b(sore\s*throat|throat|gola\s*byatha)\b/i.test(q)) {
+    } else if (/\b(sore\s*throat|throat|gola\s*byatha|gola\s*betha)\b|গলা\s*ব্যথা/i.test(q)) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'sore_throat' });
-    } else if (/\b(fatigue|tired|exhausted|weak|klanto|durbol)\b/i.test(q)) {
+    } else if (/\b(fatigue|tired|exhausted|weak|klanto|durbol)\b|ক্লান্ত|দুর্বল/i.test(q)) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'fatigue' });
-    } else if (/\b(normal\s*mode|feeling\s*great|reset\s*illness|turn\s*off\s*recovery|healthy\s*mode)\b/i.test(q)) {
+    } else if (/\b(normal\s*mode|feeling\s*great|reset\s*illness|turn\s*off\s*recovery|healthy\s*mode|normal\s*koro)\b|সুস্থ/i.test(q)) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'none' });
     }
   }
 
-  const waterMatch = q.match(
-    /(?:log|add|drank|drink|khaisi|kheyechi)\s+(\d+)?\s*(?:glass|glasses|cup|cups)?\s*(?:of\s+)?(?:water|pani|jol)/i
-  );
-  if (waterMatch && !isHypotheticalQuestion) {
-    const qty = Math.max(1, Math.min(8, Number(waterMatch[1]) || 1));
-    actions.push({ type: 'log_water', glasses: qty });
-  } else if (/\b(reset\s*water|clear\s*water)\b/i.test(q)) {
-    actions.push({ type: 'log_water', reset: true });
+  // 4. Water Logging (Supports BOTH English SVO & Bangla/Banglish SOV word orders!)
+  const isHypotheticalWater = /\b(should i|uchit|ucit|koto\s*glass\s*pani\s*khabo)\b|খাওয়া\s*উচিত/i.test(q);
+  if (!isHypotheticalWater) {
+    const waterVerbFirst = q.match(
+      /(?:log|add|drank|drink|khaisi|khaichi|kheyechi|khelam)\s+(\d+)?\s*(?:glass|glasses|cup|cups|গ্লাস)?\s*(?:of\s+)?(?:water|pani|jol|পানি|জল)/i
+    );
+    const waterNounFirst = q.match(
+      /(?:(\d+)\s*)?(?:glass|glasses|cup|cups|গ্লাস)\s*(?:of\s+)?(?:water|pani|jol|পানি|জল)\s*(?:khaisi|khaichi|kheyechi|khelam|khailam|add|log|অ্যাড|লগ|খাইছি|খেয়েছি|খেয়েছি|খেলাম)/i
+    );
+    const waterPostQty = q.match(
+      /(?:water|pani|jol|পানি|জল)\s*(?:khaisi|khaichi|kheyechi|khelam|khailam|add|log|খাইছি|খেয়েছি|খেয়েছি|খেলাম)\s*(\d+)?\s*(?:glass|glasses|গ্লাস)?/i
+    );
+
+    const matchedWater = waterNounFirst || waterVerbFirst || waterPostQty;
+    if (matchedWater) {
+      const qty = Math.max(1, Math.min(8, Number(matchedWater[1]) || 1));
+      actions.push({ type: 'log_water', glasses: qty });
+    } else if (/\b(reset\s*water|clear\s*water|pani\s*reset)\b/i.test(q)) {
+      actions.push({ type: 'log_water', reset: true });
+    }
   }
 
-  if (/\b(regenerate|refresh|new)\b.*\b(weekly|week|full)\b.*\b(meal|plan)\b/i.test(q)) {
+  // 5. Meal Plan Regenerate / Swap
+  if (/\b(regenerate|refresh|new)\b.*\b(weekly|week|full)\b.*\b(meal|plan)\b|সাপ্তাহিক.*প্ল্যান.*নতুন/i.test(q)) {
     actions.push({ type: 'regenerate_meal_plan' });
-  } else if (/\b(regenerate|refresh)\b.*\b(today|mon|tue|wed|thu|fri|sat|sun|day|meal\s*plan)\b/i.test(q)) {
-    const dayMatch = q.match(/\b(mon|monday|tue|tuesday|wed|wednesday|thu|thursday|fri|friday|sat|saturday|sun|sunday)\b/i);
+  } else if (
+    /\b(regenerate|refresh|change|bodlao|notun)\b.*\b(today|mon|tue|wed|thu|fri|sat|sun|day|meal\s*plan|plan)\b|মিল\s*প্ল্যান.*বদলাও/i.test(
+      q
+    ) &&
+    !/\b(recovery|fever|jor|cold|sordi)\b/i.test(q)
+  ) {
+    const dayMatch = q.match(
+      /\b(mon|monday|tue|tuesday|wed|wednesday|thu|thursday|fri|friday|sat|saturday|sun|sunday|sombar|mongolbar|budhbar|brihospotibar|sukrobar|sonibar|robibar)\b/i
+    );
     const targetDay = dayMatch
       ? normalizeDay(dayMatch[1], state?.selectedPlannerDay)
       : state?.selectedPlannerDay || 'Mon';
     actions.push({ type: 'regenerate_day_plan', day: targetDay });
-  } else if (/\b(swap|change|replace)\b.*\b(breakfast|lunch|snack|dinner)\b/i.test(q)) {
-    const slotMatch = q.match(/\b(breakfast|lunch|snack|dinner)\b/i);
-    const dayMatch = q.match(/\b(mon|monday|tue|tuesday|wed|wednesday|thu|thursday|fri|friday|sat|saturday|sun|sunday)\b/i);
-    if (slotMatch) {
-      actions.push({
-        type: 'swap_meal',
-        day: dayMatch ? normalizeDay(dayMatch[1], state?.selectedPlannerDay) : state?.selectedPlannerDay || 'Mon',
-        slot: slotMatch[1].toLowerCase(),
-      });
-    }
+  } else if (/\b(swap|replace|bodlao)\b.*\b(breakfast|lunch|snack|dinner|nasta|dupur|raat)\b/i.test(q)) {
+    const slot = inferMealSlotFromText(q, 'Lunch').toLowerCase();
+    const dayMatch = q.match(
+      /\b(mon|monday|tue|tuesday|wed|wednesday|thu|thursday|fri|friday|sat|saturday|sun|sunday)\b/i
+    );
+    actions.push({
+      type: 'swap_meal',
+      day: dayMatch ? normalizeDay(dayMatch[1], state?.selectedPlannerDay) : state?.selectedPlannerDay || 'Mon',
+      slot,
+    });
   }
 
+  // 6. Food Logging (English + Banglish + Bangla, with optional gram extraction)
+  const explicitFoodLogIntent =
+    /\b(log|add|record|track)\b|লগ\s*কর|অ্যাড\s*কর/i.test(q) ||
+    /\b(khaisi|khaichi|kheyechi|khelam)\b.*\b(log|add|track|hisabe|rakho)\b/i.test(q);
+
   if (
-    /\b(log|add|record|track)\b/i.test(q) &&
-    !/\b(water|pani|jol|pdf|food\s*log)\b/i.test(q) &&
-    !isHypotheticalQuestion
+    explicitFoodLogIntent &&
+    !/\b(water|pani|jol|pdf|food\s*log)\b|পানি|জল|পিডিএফ/i.test(q) &&
+    !isHypotheticalOrAdviceQuestion &&
+    !/[?؟]/.test(q)
   ) {
-    const mealTypeMatch = q.match(/\b(breakfast|lunch|snack|dinner)\b/i);
+    const gramMatch = q.match(/(\d+)\s*(?:g|gm|gram|grams|গ্রাম)\b/i);
+    const customGrams = gramMatch ? Math.max(15, Math.min(900, Number(gramMatch[1]))) : null;
+    const inferredSlot = inferMealSlotFromText(q, '');
+
     const cleanedFoodPhrase = q
+      .replace(/(\d+)\s*(?:g|gm|gram|grams|গ্রাম)\b/gi, ' ')
       .replace(
-        /\b(please|can you|log|add|record|track|me|my|for|as|to|1|2|plate|bowl|cup|piece|pieces|serving|of|breakfast|lunch|snack|dinner|food)\b/gi,
+        /\b(please|can you|log|add|record|track|koro|korun|dao|daw|ami|amar|ajke|me|my|for|as|to|e|te|1|2|plate|bowl|cup|piece|pieces|serving|of|breakfast|lunch|snack|dinner|sokal|shokal|sokale|nasta|dupur|dupure|bikal|bikale|raat|rate|food|khaisi|khaichi|kheyechi|khelam)\b|লগ|অ্যাড|করো|করুন|প্লেট|বাটি/gi,
         ' '
       )
       .replace(/\s+/g, ' ')
       .trim();
+
     const matchedFood = findFoodInDatabases(cleanedFoodPhrase);
     if (matchedFood) {
       actions.push({
         type: 'log_food',
         foodName: matchedFood.name,
         foodKey: matchedFood.key || null,
-        mealType: mealTypeMatch
-          ? mealTypeMatch[1].charAt(0).toUpperCase() + mealTypeMatch[1].slice(1).toLowerCase()
-          : matchedFood.mealType || 'Lunch',
+        mealType: inferredSlot || matchedFood.mealType || 'Lunch',
+        grams: customGrams,
       });
     }
   }
 
-  if (/\b(open|go\s*to|show|navigate|switch\s*to)\b/i.test(q)) {
-    if (/\b(planner|meal\s*plan)\b/i.test(q) && !/\b(pdf|download|export)\b/i.test(q)) {
+  // 7. View Navigation (English + Banglish + Bangla)
+  if (
+    /\b(open|go\s*to|show|navigate|switch\s*to|dekhao|jao|niye\s*jao|kholo)\b|দেখাও|যাও|খোলো/i.test(
+      q
+    )
+  ) {
+    if (/\b(planner|meal\s*plan)\b|মিল\s*প্ল্যান|প্ল্যানার/i.test(q) && !/\b(pdf|download|export)\b|পিডিএফ/i.test(q)) {
       actions.push({ type: 'navigate', view: 'planner' });
-    } else if (/\b(scanner|photo\s*scan|camera)\b/i.test(q)) {
+    } else if (/\b(scanner|photo\s*scan|camera)\b|স্ক্যানার|ক্যামেরা/i.test(q)) {
       actions.push({ type: 'navigate', view: 'scanner' });
-    } else if (/\b(calculator|bmi|profile|targets)\b/i.test(q) && !/\b(pdf|download|export)\b/i.test(q)) {
+    } else if (/\b(calculator|bmi|targets)\b|ক্যালকুলেটর/i.test(q) && !/\b(pdf|download|export)\b/i.test(q)) {
       actions.push({ type: 'navigate', view: 'calculator' });
-    } else if (/\b(my\s*foods|myfoods|food\s*history|logs)\b/i.test(q) && !/\b(pdf|download|export)\b/i.test(q)) {
+    } else if (/\b(my\s*foods|myfoods|food\s*history|logs)\b|মাই\s*ফুড/i.test(q) && !/\b(pdf|download|export)\b/i.test(q)) {
       actions.push({ type: 'navigate', view: 'myfoods' });
-    } else if (/\b(home|dashboard)\b/i.test(q)) {
+    } else if (/\b(home|dashboard)\b|হোম|ড্যাশবোর্ড/i.test(q)) {
       actions.push({ type: 'navigate', view: 'home' });
-    } else if (/\b(notifications|reminders)\b/i.test(q)) {
+    } else if (/\b(notifications|reminders)\b|নোটিফিকেশন/i.test(q)) {
       actions.push({ type: 'open_notifications' });
     }
   }
@@ -370,22 +558,27 @@ async function executeSystemActions(rawActions = [], storeInstance) {
         if (dbMatch) {
           const allergies = state?.profile?.allergies || [];
           const conflicts = findAllergyConflicts(dbMatch.allergens || [], allergies);
+          const baseG = extractBaseWeightG(dbMatch);
+          const reqG = Number(act.grams) > 0 ? Math.round(Number(act.grams)) : null;
+          const mult = reqG ? reqG / Math.max(1, baseG) : 1;
+          const finalCalories = Math.round((Number(dbMatch.calories) || 0) * mult);
+
           const logged = await storeInstance.addFoodLog({
             name: dbMatch.name,
             mealType: act.mealType || dbMatch.mealType || 'Lunch',
-            calories: dbMatch.calories,
-            proteinG: dbMatch.proteinG,
-            carbsG: dbMatch.carbsG,
-            fatG: dbMatch.fatG,
-            fiberG: dbMatch.fiberG || 0,
-            portion: dbMatch.portion || '1 serving',
+            calories: finalCalories,
+            proteinG: Math.round((Number(dbMatch.proteinG) || 0) * mult),
+            carbsG: Math.round((Number(dbMatch.carbsG) || 0) * mult),
+            fatG: Math.round((Number(dbMatch.fatG) || 0) * mult),
+            fiberG: Math.round((Number(dbMatch.fiberG) || 0) * mult),
+            portion: reqG ? `~${reqG}g` : dbMatch.portion || '1 serving',
             image: dbMatch.image,
             allergens: dbMatch.allergens || [],
             source: 'AI Copilot',
           });
           if (logged) {
             const warnText = conflicts.length > 0 ? ` (Allergy alert: ${conflicts.join(', ')})` : '';
-            executed.push(`Logged ${dbMatch.name} (+${dbMatch.calories} kcal)${warnText}`);
+            executed.push(`Logged ${dbMatch.name}${reqG ? ` (~${reqG}g)` : ''} (+${finalCalories} kcal)${warnText}`);
             showToast(`Logged ${dbMatch.name}`);
           }
         }
@@ -428,41 +621,31 @@ async function executeSystemActions(rawActions = [], storeInstance) {
 
 function getQueryPlan(userMessage, deterministicActions) {
   const q = String(userMessage || '').trim();
-  const lower = q.toLowerCase();
+  const lower = normalizeBanglaNumbers(q).toLowerCase();
 
   const isGreeting =
-    /^(hi|hello|hey|assalamu\s?alaikum|salam|good\s*(morning|afternoon|evening)|হাই|হ্যালো|সালাম|কেমন\s*আছো?)[!.,\s]*$/i.test(
+    /^(hi|hello|hey|hlw|assalamu\s?alaikum|salam|good\s*(morning|afternoon|evening)|kemon\s*aso|kemon\s*achen|হাই|হ্যালো|সালাম|আসসালামু\s*আলাইকুম|কেমন\s*আছো?)[!.,?\s]*$/i.test(
       lower
     );
 
   const isProgressCheck =
-    /\b(remaining|left|progress|today'?s?\s*(calorie|calories|macro|macros|intake|summary|water|hydration)|koto\s*(calorie|kcal)\s*baki|ajker\s*(calorie|hisab))\b/i.test(
+    /\b(remaining|left|progress|today'?s?\s*(calorie|calories|macro|macros|intake|summary|water|hydration)|baki\s*(calorie|calori|kcal)|calorie\s*baki|ajker\s*(calorie|calori|hisab)|koto\s*(calorie|calori|kcal)\s*baki)\b|কত\s*ক্যালরি\s*বাকি|আজকের\s*হিসাব|বাকি\s*ক্যালরি/i.test(
       lower
     );
 
+  // Only count as an open advice/domain question if it isn't purely asking "how many calories remaining today?"
+  const cleanedForOpenCheck = lower.replace(
+    /\b(ajker\s*baki\s*(calorie|calori|kcal)\s*koto|baki\s*(calorie|calori|kcal)\s*koto|koto\s*(calorie|calori|kcal)\s*baki|how\s*many\s*calories\s*(left|remaining))\b/gi,
+    ''
+  );
+
   const hasOpenQuestionOrAdvice =
-    /[?؟]/.test(q) ||
-    /\b(why|how|what|which|compare|vs|versus|suggest|recommend|advice|best|better|healthy|unhealthy|weight|lose|gain|muscle|protein\s*rich|allergy|allergies|diabetes|bp|fever|cold|stomach|sore\s*throat|fatigue|sick|ill|jor|sordi|gastric|recipe|alternative|substitute|diet\s*plan|explain|should\s*i|can\s*i|kivabe|keno|ki\s*khabo|bhalo|kemon)\b/i.test(
-      lower
+    /\b(why|how|what|which|compare|vs|versus|naki|konta|suggest|recommend|advice|best|better|healthy|unhealthy|lose|gain|muscle|allergy|allergies|diabetes|diabetis|sugar|peshar|presar|bp|cholesterol|anemia|recipe|alternative|substitute|diet\s*plan|explain|should\s*i|can\s*i|kivabe|kemne|kamne|keno|ki\s*khabo|koto\s*gram|kototuku|uchit|ucit|valo|bhalo|somossa)\b/i.test(
+      cleanedForOpenCheck
     ) ||
-    /(কি\s*খাব|কেন|কিভাবে|ভালো|তুলনা|ডায়েট|এলার্জি|জ্বর|সর্দি)/.test(q);
-
-  const mightNeedActions =
-    deterministicActions.length > 0 ||
-    /\b(open|go\s*to|show|navigate|switch|theme|dark|light|mode|activate|illness|recovery|fever|cold|stomach|throat|fatigue|water|pani|jol|log|add|record|track|khaisi|kheyechi|swap|replace|change|regenerate|refresh|pdf|download|export|print|report|notification|reminder)\b/i.test(
-      lower
-    ) ||
-    /(জ্বর|সর্দি|পানি|খাইছি|খেয়েছি|ডাউনলোড|রিপোর্ট|বদলাও)/.test(q);
-
-  const isComplexPlan =
-    /\b(meal\s*plan|diet\s*plan|weekly|routine|compare|vs|versus|allergy|fever|cold|stomach|sore\s*throat|fatigue|recovery|weight\s*loss|muscle|macro\s*split|explain)\b/i.test(
-      lower
-    ) || /(ডায়েট|রুটিন|তুলনা|এলার্জি|জ্বর|সর্দি)/.test(q);
-
-  const isSimpleLookup =
-    /\b(calorie|calories|kcal|protein|carb|carbs|fat|fiber|nutrition|ক্যালরি|প্রোটিন)\b/i.test(lower) &&
-    q.length < 85 &&
-    !isComplexPlan;
+    /(কি\s*খাব|কী\s*খাব|কত\s*গ্রাম|খাওয়া\s*উচিত|খাওয়া\s*উচিত|কেন|কিভাবে|কীভাবে|ভালো|তুলনা|ডায়েট|ডায়াবেটিস|প্রেশার|এলার্জি)/.test(
+      q
+    );
 
   const hasIllnessAction = deterministicActions.some(
     (a) => a.type === 'set_illness_mode' && a.illnessMode !== 'none'
@@ -474,28 +657,27 @@ function getQueryPlan(userMessage, deterministicActions) {
       !hasIllnessAction &&
       (deterministicActions.length > 0 || isProgressCheck));
 
-  let topK = 3;
-  let maxContextChars = 1400;
-  let historyLimit = 3;
-  let maxOutputTokens = 700;
+  const isComplexPlan =
+    /\b(meal\s*plan|diet\s*plan|weekly|routine|compare|vs|versus|naki|konta|allergy|fever|jor|cold|sordi|stomach|sore\s*throat|fatigue|recovery|weight\s*loss|muscle|diabetes|diabetis|peshar|bp|gram|uchit|ucit|explain)\b/i.test(
+      lower
+    ) || /(ডায়েট|রুটিন|তুলনা|এলার্জি|জ্বর|সর্দি|ডায়াবেটিস|কত\s*গ্রাম)/.test(q);
 
-  if (isSimpleLookup) {
-    topK = 2;
-    maxContextChars = 1000;
-    historyLimit = 2;
-    maxOutputTokens = 450;
-  } else if (isComplexPlan) {
+  let topK = 4;
+  let maxContextChars = 1700;
+  let historyLimit = 3;
+  let maxOutputTokens = 750;
+
+  if (isComplexPlan) {
     topK = 5;
-    maxContextChars = 2200;
+    maxContextChars = 2400;
     historyLimit = 4;
-    maxOutputTokens = 1000;
+    maxOutputTokens = 950;
   }
 
   return {
     isGreeting,
     isProgressCheck,
     canUseFastPath,
-    mightNeedActions,
     topK,
     maxContextChars,
     historyLimit,
@@ -503,7 +685,7 @@ function getQueryPlan(userMessage, deterministicActions) {
   };
 }
 
-function formatTodaySummaryBlock(state) {
+function formatTodaySummaryBlock(state, useBangla = false) {
   const today = getTodayISO();
   const todayTotals = summarizeDailyLogs(state?.foodLogs || [], today);
   const targets = state?.nutritionTargets || {};
@@ -514,6 +696,15 @@ function formatTodaySummaryBlock(state) {
   const glasses = state?.hydration?.glasses || 0;
   const goalGlasses = state?.hydration?.goalGlasses || 8;
 
+  if (useBangla) {
+    return [
+      `**আজকের পুষ্টি অগ্রগতি (${today}):**`,
+      `- **ক্যালরি:** ${todayTotals.calories} / ${targetKcal} kcal (**${remainingKcal} kcal বাকি আছে**)`,
+      `- **ম্যাক্রো:** প্রোটিন ${todayTotals.proteinG}g (${remainingProtein}g বাকি) · কার্ব ${todayTotals.carbsG}g · ফ্যাট ${todayTotals.fatG}g`,
+      `- **পানি (Hydration):** ${glasses}/${goalGlasses} গ্লাস`,
+    ].join('\n');
+  }
+
   return [
     `**Today's Progress (${today}):**`,
     `- **Calories:** ${todayTotals.calories} / ${targetKcal} kcal (**${remainingKcal} kcal remaining**)`,
@@ -523,31 +714,35 @@ function formatTodaySummaryBlock(state) {
 }
 
 function buildFastPathReply(userMessage, plan, state, executedActions) {
+  const useBangla = wantsBanglaScriptReply(userMessage);
+
   if (plan.isGreeting && executedActions.length === 0) {
-    const lang = detectLanguageStyle(userMessage);
     const name = state?.profile?.name ? ` ${state.profile.name}` : '';
-    if (lang === 'bn') {
-      return `হ্যালো${name}! আমি আপনার NutriSense AI Copilot। খাবারের ক্যালরি, মিল প্ল্যান, ফুড লগ, বা ডায়েট নিয়ে যেকোনো প্রশ্ন করতে পারেন।`;
+    if (useBangla) {
+      return `হ্যালো${name}! আমি আপনার **NutriSense AI Copilot**। যেকোনো খাবারের ক্যালরি, আপনার প্রোফাইল অনুযায়ী কত গ্রাম খাবার খাওয়া উচিত, মিল প্ল্যান, পানি বা ফুড লগ নিয়ে বাংলা, Banglish বা English-এ প্রশ্ন করতে পারেন।`;
     }
-    if (lang === 'banglish') {
-      return `Hello${name}! Ami tomar NutriSense AI Copilot. Khabarer calorie, meal plan, water/food log, ba diet niye ja janar ache bolo.`;
-    }
-    return `Hello${name}! I'm your NutriSense AI Copilot. Ask me about food calories, meal plans, allergy-safe swaps, or quick app actions.`;
+    return `Hello${name}! I'm your **NutriSense AI Copilot**. Ask me about food calories, personalized gram portions, meal plans, allergy-safe swaps, or quick app actions.`;
   }
 
   const lines = [];
   if (executedActions.length > 0) {
-    lines.push('**Done!** Executed on NutriSense:');
+    lines.push(
+      useBangla
+        ? '**সম্পন্ন হয়েছে!** আপনার নির্দেশ অনুযায়ী NutriSense আপডেট করা হয়েছে:'
+        : '**Done!** Executed on NutriSense:'
+    );
     executedActions.forEach((a) => lines.push(`- ${a}`));
   }
 
-  const loggedFoodAction = executedActions.some((a) => a.startsWith('Logged '));
-  if (plan.isProgressCheck || loggedFoodAction) {
+  const loggedFoodOrWater = executedActions.some(
+    (a) => a.startsWith('Logged ') || a.startsWith('Reset ')
+  );
+  if (plan.isProgressCheck || loggedFoodOrWater) {
     if (lines.length > 0) lines.push('');
-    lines.push(formatTodaySummaryBlock(state));
+    lines.push(formatTodaySummaryBlock(state, useBangla));
   }
 
-  return lines.join('\n') || 'Done!';
+  return lines.join('\n') || (useBangla ? 'সম্পন্ন হয়েছে!' : 'Done!');
 }
 
 function buildCompactHistory(chatHistory = [], limit = 3, maxChars = 240) {
@@ -555,7 +750,7 @@ function buildCompactHistory(chatHistory = [], limit = 3, maxChars = 240) {
   return chatHistory
     .slice(-limit)
     .map((m) => {
-      const role = m?.role === 'user' ? 'U' : 'A';
+      const role = m?.role === 'user' ? 'User' : 'Assistant';
       const cleaned = String(m?.text || m?.content || '').replace(/\s+/g, ' ').trim();
       if (!cleaned) return '';
       const clipped = cleaned.length > maxChars ? `${cleaned.slice(0, maxChars)}…` : cleaned;
@@ -586,6 +781,7 @@ function buildBudgetedRagContext(ragResult, state, maxContextChars) {
   chunks.forEach((chunk, origIdx) => {
     const isCriticalLive =
       String(chunk?.id || '').startsWith('live:profile') ||
+      String(chunk?.id || '').startsWith('live:portion_advice') ||
       String(chunk?.id || '').startsWith('live:allergy') ||
       (Array.isArray(chunk?.allergyConflicts) && chunk.allergyConflicts.length > 0);
 
@@ -653,25 +849,6 @@ function safeParseJsonResponse(rawText) {
   }
 }
 
-function parseActionBlock(rawActionSection) {
-  if (!rawActionSection) return [];
-  const cleaned = String(rawActionSection)
-    .replace(ACTION_START, '')
-    .replace(ACTION_END, '')
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/```$/i, '')
-    .trim();
-  const start = cleaned.indexOf('[');
-  const end = cleaned.lastIndexOf(']');
-  if (start === -1 || end <= start) return [];
-  try {
-    const parsed = JSON.parse(cleaned.slice(start, end + 1));
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
 async function fetchWithTimeout(url, options, timeoutMs = API_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -685,302 +862,166 @@ async function fetchWithTimeout(url, options, timeoutMs = API_TIMEOUT_MS) {
   }
 }
 
-async function readProxySseStream(response, onChunk) {
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-
-  let sseBuffer = '';
-  let accumulated = '';
-  let finalReply = null;
-  let finalActions = [];
-  let finalMode = 'gemini-rag-stream';
-
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-
-    sseBuffer += decoder.decode(value, { stream: true });
-    const lines = sseBuffer.split(/\r?\n/);
-    sseBuffer = lines.pop() || '';
-
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i].trim();
-      if (!line.startsWith('data:')) continue;
-      const dataStr = line.slice(5).trim();
-      if (!dataStr) continue;
-
-      let evt;
-      try {
-        evt = JSON.parse(dataStr);
-      } catch {
-        continue;
-      }
-
-      if (evt.type === 'delta' && typeof evt.text === 'string') {
-        accumulated += evt.text;
-        onChunk?.(accumulated, evt.text);
-      } else if (evt.type === 'done') {
-        finalReply = typeof evt.reply === 'string' && evt.reply ? evt.reply : accumulated;
-        finalActions = Array.isArray(evt.actions) ? evt.actions : [];
-        if (evt.mode) finalMode = evt.mode;
-      } else if (evt.type === 'error') {
-        throw new Error(evt.error || 'Stream error');
-      }
-    }
-  }
-
-  const reply = (finalReply ?? accumulated).trim();
-  if (!reply) return null;
-  return { reply, actions: finalActions, mode: finalMode };
-}
-
-async function readDevGeminiSseStream(response, model, onChunk) {
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-
-  let sseBuffer = '';
-  let pendingVisible = '';
-  let fullVisible = '';
-  let actionRaw = '';
-  let inActionBlock = false;
-  const holdbackLen = ACTION_START.length;
-
-  const pushDelta = (delta) => {
-    if (!delta) return;
-    if (inActionBlock) {
-      actionRaw += delta;
-      return;
-    }
-    pendingVisible += delta;
-    const idx = pendingVisible.indexOf(ACTION_START);
-    if (idx !== -1) {
-      const safe = pendingVisible.slice(0, idx);
-      if (safe) {
-        fullVisible += safe;
-        onChunk?.(fullVisible, safe);
-      }
-      actionRaw += pendingVisible.slice(idx);
-      pendingVisible = '';
-      inActionBlock = true;
-      return;
-    }
-    if (pendingVisible.length > holdbackLen) {
-      const cut = pendingVisible.length - holdbackLen;
-      const safe = pendingVisible.slice(0, cut);
-      fullVisible += safe;
-      onChunk?.(fullVisible, safe);
-      pendingVisible = pendingVisible.slice(cut);
-    }
-  };
-
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    sseBuffer += decoder.decode(value, { stream: true });
-    const lines = sseBuffer.split(/\r?\n/);
-    sseBuffer = lines.pop() || '';
-
-    for (let i = 0; i < lines.length; i += 1) {
-      const line = lines[i].trim();
-      if (!line.startsWith('data:')) continue;
-      const jsonStr = line.slice(5).trim();
-      if (!jsonStr || jsonStr === '[DONE]') continue;
-      try {
-        const chunkObj = JSON.parse(jsonStr);
-        const parts = chunkObj?.candidates?.[0]?.content?.parts || [];
-        for (let p = 0; p < parts.length; p += 1) {
-          if (!parts[p]?.thought && typeof parts[p]?.text === 'string') {
-            pushDelta(parts[p].text);
-          }
-        }
-      } catch {
-        // Ignore partial chunk
-      }
-    }
-  }
-
-  if (!inActionBlock && pendingVisible) {
-    const idx = pendingVisible.indexOf(ACTION_START);
-    if (idx !== -1) {
-      const safe = pendingVisible.slice(0, idx);
-      if (safe) {
-        fullVisible += safe;
-        onChunk?.(fullVisible, safe);
-      }
-      actionRaw += pendingVisible.slice(idx);
-    } else {
-      fullVisible += pendingVisible;
-      onChunk?.(fullVisible, pendingVisible);
-    }
-  }
-
-  const reply = fullVisible.trim();
-  if (!reply) return null;
-  return {
-    reply,
-    actions: parseActionBlock(actionRaw),
-    mode: `gemini-rag-local-stream (${model})`,
-  };
-}
-
-function buildPrompt(userMessage, budgetedContext, plan, state, wantStream) {
+function buildPrompts(userMessage, budgetedContext, plan, state) {
+  const useBangla = wantsBanglaScriptReply(userMessage);
   const recentHistory = buildCompactHistory(state?.chatHistory, plan.historyLimit, 240);
 
-  let actionRule;
-  let outputFormat;
+  const languageRule = useBangla
+    ? `LANGUAGE RULE (STRICT): The user wrote in Bangla or Banglish (Romanized Bengali). You MUST write the entire "reply" in natural, warm, clear Bangladeshi বাংলা হরফ (Bengali Unicode script). Do NOT reply in Romanized Banglish and do NOT reply in English (except short units/labels like kcal, g, mg, BMI, PDF, [S1]). Never mix Hindi words.`
+    : `LANGUAGE RULE (STRICT): The user wrote in English. Write the entire "reply" in clear, concise English.`;
 
-  if (wantStream) {
-    actionRule = plan.mightNeedActions
-      ? `4. Only emit actions explicitly requested by the user.\n${COMPACT_ACTION_SCHEMA}`
-      : `4. Do NOT emit any action block.`;
-    outputFormat = plan.mightNeedActions
-      ? `Write your response directly in clean Markdown (do NOT wrap in JSON). Only if triggering actions, append at the very end:\n${ACTION_START}[...]${ACTION_END}`
-      : `Write your response directly in clean Markdown (do NOT wrap in JSON).`;
-  } else {
-    actionRule = plan.mightNeedActions
-      ? `4. Only emit "actions" explicitly requested by the user.\n${COMPACT_ACTION_SCHEMA}`
-      : `4. Return "actions": [] (no app action requested).`;
-    outputFormat = `Return ONLY valid JSON: {"reply":"markdown response","actions":[]}`;
-  }
+  const systemPrompt = [
+    `You are NutriSense AI Copilot, a clinical-grade Bangladeshi & global nutrition assistant with live app control.`,
+    languageRule,
+    `GROUNDING & PORTION RULES:`,
+    `1. Base all nutrition numbers, user biometrics, health conditions, remaining daily calories, and recommended gram portions (~mno g) strictly on CONTEXT below; cite sources like [S1], [S2].`,
+    `2. When CONTEXT contains [Smart Portion Advisor] or user asks how much/how many grams to eat, highlight the exact recommended gram amount (~mno g), its calories/macros, why it fits their profile/diseases & meal-slot budget, and any HealthySwap.`,
+    `3. Always warn clearly if any dish conflicts with USER ALLERGIES or health conditions (Diabetes, Hypertension, High Cholesterol, active illness). Include a brief 1-line note that guidance is informational and not medical advice when discussing diseases/illness.`,
+    `4. Format "reply" cleanly using concise Markdown bullets and **bold** key numbers.`,
+    COMPACT_ACTION_SCHEMA,
+    `OUTPUT FORMAT: Return ONLY a valid JSON object matching {"reply":"markdown string","actions":[]}.`,
+  ].join('\n\n');
 
-  const promptParts = [
-    `You are NutriSense AI Copilot (Bangladeshi & global nutrition assistant).`,
-    `RULES:`,
-    `1. Ground nutrition facts, targets, logs, and plans in CONTEXT below; cite [S1], [S2].`,
-    `2. Reply in the user's language (English, Bangla, or Banglish) using concise, practical bullets.`,
-    `3. Always warn on user allergy conflicts. Add a 1-line non-medical-advice note for illness/health advice.`,
-    actionRule,
-    `CONTEXT:\n${budgetedContext.contextText || 'None'}`,
-  ];
-
+  const userParts = [`CONTEXT:\n${budgetedContext.contextText || 'None'}`];
   if (recentHistory) {
-    promptParts.push(`RECENT CHAT:\n${recentHistory}`);
+    userParts.push(`RECENT CHAT:\n${recentHistory}`);
   }
+  userParts.push(`USER MESSAGE: ${userMessage}`);
 
-  promptParts.push(`USER: ${userMessage}`, outputFormat);
-  return promptParts.join('\n\n');
+  const userPrompt = userParts.join('\n\n');
+  const fullPrompt = `${systemPrompt}\n\n${userPrompt}`;
+
+  return { systemPrompt, userPrompt, fullPrompt };
 }
 
-async function callGeminiRagEngine(userMessage, budgetedContext, plan, state, options = {}) {
+async function callRagLlmEngine(userMessage, budgetedContext, plan, state, options = {}) {
   const { onChunk } = options;
-  const wantStream = typeof onChunk === 'function';
-  const prompt = buildPrompt(userMessage, budgetedContext, plan, state, wantStream);
+  const { systemPrompt, userPrompt, fullPrompt } = buildPrompts(
+    userMessage,
+    budgetedContext,
+    plan,
+    state
+  );
   const startedAt = Date.now();
 
+  // 1. Primary path: Vercel Serverless Proxy (/api/chat -> Groq Llama-3.3-70B primary + Gemini backup)
   try {
     const proxyRes = await fetchWithTimeout('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        prompt,
-        stream: wantStream,
+        systemPrompt,
+        userPrompt,
+        prompt: fullPrompt,
         maxOutputTokens: plan.maxOutputTokens,
       }),
     });
 
     if (proxyRes.ok) {
       const contentType = proxyRes.headers.get('content-type') || '';
-
-      if (wantStream && contentType.includes('text/event-stream') && proxyRes.body) {
-        const streamed = await readProxySseStream(proxyRes, onChunk);
-        if (streamed) {
-          return {
-            ...streamed,
-            apiMs: Date.now() - startedAt,
-            promptChars: prompt.length,
-          };
-        }
-      } else if (contentType.includes('application/json')) {
+      if (contentType.includes('application/json')) {
         const parsed = await proxyRes.json();
-        if (parsed && typeof parsed.reply === 'string') {
-          if (wantStream) onChunk(parsed.reply, parsed.reply);
+        if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+          onChunk?.(parsed.reply, parsed.reply);
           return {
             reply: parsed.reply,
             actions: Array.isArray(parsed.actions) ? parsed.actions : [],
-            mode: parsed.mode || 'gemini-rag-server',
+            mode: parsed.mode || 'groq-rag-server',
             apiMs: Date.now() - startedAt,
-            promptChars: prompt.length,
+            promptChars: fullPrompt.length,
           };
         }
       }
     }
   } catch {
-    // Fall through to local DEV fallback only
+    // Fall through to local DEV fallback when running `npm run dev` without Vercel CLI
   }
 
-  // Local dev fallback only — skipped in production builds
+  // 2. Local Vite dev fallback ONLY (never bundled with secrets in production)
   const isDev = Boolean(import.meta.env?.DEV);
-  const devApiKey = isDev ? cleanEnv(import.meta.env?.VITE_GEMINI_API_KEY) : '';
-  if (!devApiKey) return null;
+  if (!isDev) return null;
 
-  const primaryModel = cleanEnv(import.meta.env?.VITE_GEMINI_MODEL) || 'gemini-2.5-flash';
-  const fallbackModel = 'gemini-2.5-flash-lite';
-  const modelsToTry = primaryModel === fallbackModel ? [primaryModel] : [primaryModel, fallbackModel];
-
-  for (let i = 0; i < modelsToTry.length; i += 1) {
-    const model = modelsToTry[i];
-    try {
-      if (wantStream) {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(devApiKey)}`;
-        const response = await fetchWithTimeout(endpoint, {
+  // 2a. Local Dev Groq Direct (VITE_GROQ_API_KEY)
+  const devGroqKey = cleanEnv(import.meta.env?.VITE_GROQ_API_KEY);
+  if (devGroqKey) {
+    const groqModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+    for (const model of groqModels) {
+      try {
+        const res = await fetchWithTimeout(GROQ_DEV_ENDPOINT, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${devGroqKey}`,
+          },
           body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.3,
-              maxOutputTokens: plan.maxOutputTokens,
-            },
+            model,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            temperature: 0.25,
+            max_tokens: plan.maxOutputTokens,
+            response_format: { type: 'json_object' },
           }),
         });
-
-        if (response.status === 401 || response.status === 403) break;
-        if (!response.ok || !response.body) {
-          if (response.status === 404 && i === 0) continue;
-          break;
-        }
-
-        const streamed = await readDevGeminiSseStream(response, model, onChunk);
-        if (streamed) {
-          return {
-            ...streamed,
-            apiMs: Date.now() - startedAt,
-            promptChars: prompt.length,
-          };
-        }
-      } else {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(devApiKey)}`;
-        const response = await fetchWithTimeout(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0.3,
-              maxOutputTokens: plan.maxOutputTokens,
-              responseMimeType: 'application/json',
-            },
-          }),
-        });
-
-        if (response.status === 401 || response.status === 403) break;
-        if (!response.ok) {
-          if (response.status === 404 && i === 0) continue;
-          break;
-        }
-
-        const data = await response.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (res.status === 401 || res.status === 403) break;
+        if (!res.ok) continue;
+        const data = await res.json();
+        const rawText = data?.choices?.[0]?.message?.content;
         const parsed = safeParseJsonResponse(rawText);
-        if (parsed && typeof parsed.reply === 'string') {
+        if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+          onChunk?.(parsed.reply, parsed.reply);
           return {
-            reply: parsed.reply,
+            reply: parsed.reply.trim(),
             actions: Array.isArray(parsed.actions) ? parsed.actions : [],
-            mode: `gemini-rag-local (${model})`,
+            mode: `groq-rag-dev (${model})`,
             apiMs: Date.now() - startedAt,
-            promptChars: prompt.length,
+            promptChars: fullPrompt.length,
           };
         }
+      } catch {
+        break;
+      }
+    }
+  }
+
+  // 2b. Local Dev Gemini Backup (VITE_GEMINI_API_KEY)
+  const devGeminiKey = cleanEnv(import.meta.env?.VITE_GEMINI_API_KEY);
+  if (!devGeminiKey) return null;
+
+  const primaryGemini = cleanEnv(import.meta.env?.VITE_GEMINI_MODEL) || 'gemini-2.5-flash';
+  const modelsToTry = Array.from(new Set([primaryGemini, 'gemini-2.5-flash-lite']));
+
+  for (const model of modelsToTry) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(devGeminiKey)}`;
+      const response = await fetchWithTimeout(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: fullPrompt }] }],
+          generationConfig: {
+            temperature: 0.3,
+            maxOutputTokens: plan.maxOutputTokens,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+      if (response.status === 401 || response.status === 403) break;
+      if (!response.ok) continue;
+
+      const data = await response.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const parsed = safeParseJsonResponse(rawText);
+      if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+        onChunk?.(parsed.reply, parsed.reply);
+        return {
+          reply: parsed.reply.trim(),
+          actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+          mode: `gemini-rag-dev (${model})`,
+          apiMs: Date.now() - startedAt,
+          promptChars: fullPrompt.length,
+        };
       }
     } catch {
       break;
@@ -991,24 +1032,45 @@ async function callGeminiRagEngine(userMessage, budgetedContext, plan, state, op
 }
 
 function buildLocalRagFallbackReply(userMessage, ragResult, state, executedActions) {
+  const useBangla = wantsBanglaScriptReply(userMessage);
   const lines = [];
 
   if (executedActions.length > 0) {
-    lines.push('**Done!** I executed the requested updates on NutriSense:');
+    lines.push(
+      useBangla
+        ? '**সম্পন্ন হয়েছে!** আপনার অনুরোধ অনুযায়ী NutriSense আপডেট করা হয়েছে:'
+        : '**Done!** I executed the requested updates on NutriSense:'
+    );
     executedActions.forEach((a) => lines.push(`- ${a}`));
     lines.push('');
   }
 
   const chunks = Array.isArray(ragResult?.retrievedChunks) ? ragResult.retrievedChunks : [];
-  const domainChunks = chunks.filter((c) => !String(c?.id || '').startsWith('live:')).slice(0, 3);
+  const portionChunk = chunks.find((c) => c?.id === 'live:portion_advice');
+  const domainChunks = chunks
+    .filter((c) => !String(c?.id || '').startsWith('live:'))
+    .slice(0, 3);
+
+  if (portionChunk) {
+    lines.push(
+      useBangla
+        ? `**আপনার প্রোফাইল অনুযায়ী সাজেস্টেড পরিমাণ (Smart Portion):**\n- ${portionChunk.content}`
+        : `**Personalized Portion Guidance:**\n- ${portionChunk.content}`
+    );
+    lines.push('');
+  }
 
   if (domainChunks.length > 0) {
-    lines.push('**Grounded NutriSense Knowledge:**');
+    lines.push(
+      useBangla ? '**NutriSense পুষ্টি তথ্যভাণ্ডার থেকে:**' : '**Grounded NutriSense Knowledge:**'
+    );
     domainChunks.forEach((chunk) => {
       const idx = chunks.findIndex((c) => c.id === chunk.id) + 1;
       const warn =
         Array.isArray(chunk.allergyConflicts) && chunk.allergyConflicts.length > 0
-          ? ` *(Allergy Alert: ${chunk.allergyConflicts.join(', ')})*`
+          ? useBangla
+            ? ` *(অ্যালার্জি সতর্কতা: ${chunk.allergyConflicts.join(', ')})*`
+            : ` *(Allergy Alert: ${chunk.allergyConflicts.join(', ')})*`
           : '';
       const content = String(chunk.content || '');
       lines.push(
@@ -1020,12 +1082,19 @@ function buildLocalRagFallbackReply(userMessage, ragResult, state, executedActio
 
   if (
     domainChunks.length === 0 ||
-    /\b(remaining|left|today|target|koto|ajker|progress|compare)\b/i.test(userMessage)
+    /\b(remaining|left|today|target|koto|ajker|baki|progress|compare)\b|বাকি|আজকের/i.test(
+      userMessage
+    )
   ) {
-    lines.push(formatTodaySummaryBlock(state));
+    lines.push(formatTodaySummaryBlock(state, useBangla));
   }
 
-  lines.push('', '_Informational nutrition guidance only — not medical advice._');
+  lines.push(
+    '',
+    useBangla
+      ? '_এটি শুধুমাত্র পুষ্টি বিষয়ক তথ্যগত সহায়তা — চিকিৎসকের পরামর্শের বিকল্প নয়।_'
+      : '_Informational nutrition guidance only — not medical advice._'
+  );
   return lines.join('\n');
 }
 
@@ -1036,7 +1105,7 @@ export async function processRagChatMessage(userMessage, storeInstance, options 
   const deterministicActions = detectDeterministicActions(userMessage, stateBefore);
   const plan = getQueryPlan(userMessage, deterministicActions);
 
-  // Fast Path: instant local response (0 Gemini tokens)
+  // Fast Path: instant local response (0 LLM tokens)
   if (plan.canUseFastPath) {
     const { executed, pdfAction } = await executeSystemActions(deterministicActions, storeInstance);
     const finalState = storeInstance.getState();
@@ -1068,40 +1137,40 @@ export async function processRagChatMessage(userMessage, storeInstance, options 
   const ragMs = Date.now() - ragStart;
 
   onStatus?.('Thinking...');
-  const geminiResult = await callGeminiRagEngine(userMessage, budgeted, plan, stateBefore, {
+  const llmResult = await callRagLlmEngine(userMessage, budgeted, plan, stateBefore, {
     onChunk,
   });
 
   const combinedActions = [
-    ...(geminiResult?.actions || []),
+    ...(llmResult?.actions || []),
     ...deterministicActions,
   ];
 
   const { executed, pdfAction } = await executeSystemActions(combinedActions, storeInstance);
 
   const finalState = storeInstance.getState();
-  const text = geminiResult?.reply
-    ? geminiResult.reply
+  const text = llmResult?.reply
+    ? llmResult.reply
     : buildLocalRagFallbackReply(userMessage, ragResult, finalState, executed);
 
-  if (!geminiResult?.reply) {
+  if (!llmResult?.reply) {
     onChunk?.(text, text);
   }
 
   return {
     text,
     meta: {
-      mode: geminiResult?.mode || 'local-rag',
+      mode: llmResult?.mode || 'local-rag',
       sources: budgeted.sources,
       actionsExecuted: executed,
       pdfAction,
       metrics: {
         fastPath: false,
         ragMs,
-        apiMs: geminiResult?.apiMs || 0,
+        apiMs: llmResult?.apiMs || 0,
         totalMs: Date.now() - totalStart,
-        estimatedPromptTokens: geminiResult?.promptChars
-          ? Math.ceil(geminiResult.promptChars / 4)
+        estimatedPromptTokens: llmResult?.promptChars
+          ? Math.ceil(llmResult.promptChars / 4)
           : 0,
       },
     },
