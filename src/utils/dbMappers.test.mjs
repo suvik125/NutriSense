@@ -15,12 +15,43 @@ import {
   mapNotificationRowToState,
   mapTargetsRowToState,
   mapTargetsToRow,
+  mapUserProfileToRow,
 } from './dbMappers.js';
 
 test('deriveInitials extracts up to two uppercase initials', () => {
   assert.equal(deriveInitials('Alex Mercer'), 'AM');
   assert.equal(deriveInitials('Maya'), 'M');
   assert.equal(deriveInitials(''), 'NS');
+});
+
+test('mapUserProfileToRow maps avatar_url alongside existing user_profiles columns', () => {
+  const row = mapUserProfileToRow('user-42', {
+    theme: 'dark',
+    selectedPlannerDay: 'Thu',
+    chartRangeDays: 30,
+    profile: {
+      name: 'Samira Sen',
+      email: 'samira@example.com',
+      avatarInitials: 'SS',
+      avatarUrl: 'https://proj.supabase.co/storage/v1/object/public/avatars/user-42/avatar.webp?t=1',
+      illnessMode: 'none',
+    },
+  });
+  assert.equal(row.user_id, 'user-42');
+  assert.equal(row.avatar_initials, 'SS');
+  assert.equal(
+    row.avatar_url,
+    'https://proj.supabase.co/storage/v1/object/public/avatars/user-42/avatar.webp?t=1'
+  );
+  assert.equal(row.chart_range_days, 30);
+
+  const emptyAvatarRow = mapUserProfileToRow('user-42', {
+    theme: 'light',
+    selectedPlannerDay: 'Mon',
+    chartRangeDays: 7,
+    profile: { name: 'Samira Sen', email: 'samira@example.com', avatarInitials: 'SS' },
+  });
+  assert.equal(emptyAvatarRow.avatar_url, '');
 });
 
 test('health profile round-trip mapping preserves biometrics, conditions, and allergies', () => {

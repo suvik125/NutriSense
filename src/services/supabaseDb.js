@@ -217,6 +217,7 @@ export async function fetchUserWorkspace(user, defaults) {
       name: profileRow.name || fallbackName,
       email: profileRow.email || fallbackEmail,
       avatarInitials: profileRow.avatar_initials || deriveInitials(profileRow.name || fallbackName),
+      avatarUrl: typeof profileRow.avatar_url === 'string' ? profileRow.avatar_url : '',
       illnessMode: profileRow.illness_mode || 'none',
       biometrics: healthState.biometrics,
       healthConditions: healthState.healthConditions,
@@ -231,6 +232,17 @@ export async function fetchUserWorkspace(user, defaults) {
   };
 }
 
+function isMissingAvatarColumnError(error) {
+  if (!error) return false;
+  const code = String(error.code || '');
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    code === '42703' ||
+    code === 'PGRST204' ||
+    (msg.includes('avatar_url') && (msg.includes('column') || msg.includes('schema cache')))
+  );
+}
+
 export async function updateUserProfileFields(userId, fields) {
   const { data, error } = await supabase
     .from('user_profiles')
@@ -242,11 +254,93 @@ export async function updateUserProfileFields(userId, fields) {
   return data;
 }
 
+export async function uploadUserAvatarToStorage(
+  userId,
+  blob,
+  { mimeType = 'image/webp', extension = 'webp' } = {}
+) {
+  if (!userId || !blob) {
+    return { ok: false, publicUrl: '', error: 'Missing user or avatar file.' };
+  }
+  const safeExt = extension === 'jpg' ? 'jpg' : 'webp';
+  const filePath = `${userId}/avatar.${safeExt}`;
+  try {
+    const { error: uploadError } = await supabase.storage
+      .from('avatars')
+      .upload(filePath, blob, {
+        upsert: true,
+        contentType: mimeType || 'image/webp',
+        cacheControl: '3600',
+      });
+    if (uploadError) {
+      return { ok: false, publicUrl: '', error: uploadError.message || 'Storage upload failed' };
+    }
+    const { data: urlData } = supabase.storage.from('avatars').getPublicUrl(filePath);
+    const basePublicUrl = urlData?.publicUrl || '';
+    if (!basePublicUrl) {
+      return { ok: false, publicUrl: '', error: 'Could not resolve public avatar URL.' };
+    }
+    return {
+      ok: true,
+      publicUrl: `${basePublicUrl}?t=${Date.now()}`,
+      error: '',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      publicUrl: '',
+      error: err?.message || 'Storage upload unavailable',
+    };
+  }
+}
+
+export async function removeUserAvatarFromStorage(userId) {
+  if (!userId) return;
+  try {
+    await supabase.storage
+      .from('avatars')
+      .remove([`${userId}/avatar.webp`, `${userId}/avatar.jpg`, `${userId}/avatar.png`]);
+  } catch {
+    // Non-fatal if bucket is not provisioned yet or objects do not exist
+  }
+}
+
+export async function updateUserAvatarUrl(userId, avatarUrl) {
+  const { data, error } = await supabase
+    .from('user_profiles')
+    .update({
+      avatar_url: typeof avatarUrl === 'string' ? avatarUrl : '',
+      updated_at: new Date().toISOString(),
+    })
+    .eq('user_id', userId)
+    .select()
+    .single();
+
+  if (error) {
+    if (isMissingAvatarColumnError(error)) {
+      return { ok: false, columnMissing: true, data: null, error: error.message };
+    }
+    assertNoError(error, 'Failed to save profile picture');
+  }
+
+  return { ok: true, columnMissing: false, data, error: '' };
+}
+
 export async function upsertProfileHealthAndTargets(userId, state) {
-  const [profileRes, healthRes, targetsRes] = await Promise.all([
-    supabase
+  const profileRow = mapUserProfileToRow(userId, state);
+  let profileRes = await supabase
+    .from('user_profiles')
+    .upsert(profileRow, { onConflict: 'user_id' });
+
+  // Safe fallback if migration 004_user_profile_avatar.sql has not been executed yet
+  if (profileRes.error && isMissingAvatarColumnError(profileRes.error)) {
+    const { avatar_url: _omit, ...legacyProfileRow } = profileRow;
+    profileRes = await supabase
       .from('user_profiles')
-      .upsert(mapUserProfileToRow(userId, state), { onConflict: 'user_id' }),
+      .upsert(legacyProfileRow, { onConflict: 'user_id' });
+  }
+
+  const [healthRes, targetsRes] = await Promise.all([
     supabase
       .from('user_health_profiles')
       .upsert(mapHealthProfileToRow(userId, state.profile), { onConflict: 'user_id' }),

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" fill="none">
+  <defs>
+    <radialGradient id="fh-glow" cx="68%" cy="46%" r="55%">
+      <stop offset="0%" stop-color="#B9F43A" stop-opacity="0.34"/>
+      <stop offset="50%" stop-color="#75D66D" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#080D0A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fh-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#B9F43A"/>
+      <stop offset="100%" stop-color="#75D66D" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="fh-body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#223528"/>
+      <stop offset="60%" stop-color="#132018"/>
+      <stop offset="100%" stop-color="#0A110D"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="360" rx="20" fill="#080D0A"/>
+  <rect width="640" height="360" rx="20" fill="url(#fh-glow)"/>
+  <g opacity="0.22" stroke="#75D66D" stroke-width="1">
+    <circle cx="430" cy="180" r="128"/>
+    <circle cx="430" cy="180" r="168" stroke-dasharray="6 8"/>
+  </g>
+  <!-- Athletic Female Strength & Conditioning Silhouette (Black + Neon Green) -->
+  <g transform="translate(278, 24)">
+    <!-- High Ponytail + Head -->
+    <path d="M174 34 C202 22 224 44 216 74 C206 58 194 52 178 52 Z" fill="#1C2E22" stroke="#B9F43A" stroke-width="1.6"/>
+    <ellipse cx="154" cy="54" rx="23" ry="27" fill="url(#fh-body)" stroke="url(#fh-rim)" stroke-width="2.2"/>
+    <!-- Neck & Athletic Shoulders -->
+    <path d="M142 80 L166 80 L178 104 L130 104 Z" fill="url(#fh-body)"/>
+    <!-- Toned Female Athletic Torso & Waist -->
+    <path d="M104 114 C122 102 138 100 154 102 C170 100 186 102 204 114 L212 146 L186 196 L198 258 L204 324 L104 324 L110 258 L122 196 L96 146 Z" fill="url(#fh-body)" stroke="url(#fh-rim)" stroke-width="2.2"/>
+    <!-- Left Arm Overhead / Raised Press -->
+    <path d="M104 116 L68 152 L54 108 L74 96 L90 124" fill="url(#fh-body)" stroke="#B9F43A" stroke-width="2.2" stroke-linejoin="round"/>
+    <!-- Right Arm Kettlebell / Dumbbell Curl -->
+    <path d="M204 116 L246 154 L268 112 L248 100 L226 126" fill="url(#fh-body)" stroke="#B9F43A" stroke-width="2.2" stroke-linejoin="round"/>
+    <!-- Kettlebell / Weight in Neon Green -->
+    <circle cx="268" cy="88" r="16" fill="#142219" stroke="#B9F43A" stroke-width="2.5"/>
+    <path d="M258 76 C258 64 278 64 278 76" stroke="#B9F43A" stroke-width="3" stroke-linecap="round"/>
+    <!-- Athletic Top Trim & Core Highlight -->
+    <path d="M116 148 Q154 162 192 148" stroke="#B9F43A" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M132 198 Q154 206 176 198" stroke="#75D66D" stroke-width="1.8" stroke-linecap="round" opacity="0.8"/>
+    <path d="M122 252 Q154 260 186 252" stroke="#B9F43A" stroke-width="1.8" stroke-linecap="round" opacity="0.7"/>
+  </g>
+  <path d="M40 296 Q170 250 280 278 T590 230" stroke="#B9F43A" stroke-width="2.5" stroke-opacity="0.45" stroke-linecap="round"/>
+</svg>

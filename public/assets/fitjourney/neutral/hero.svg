@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" fill="none">
+  <defs>
+    <radialGradient id="nh-glow" cx="68%" cy="46%" r="55%">
+      <stop offset="0%" stop-color="#B9F43A" stop-opacity="0.32"/>
+      <stop offset="55%" stop-color="#75D66D" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#080D0A" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="640" height="360" rx="20" fill="#080D0A"/>
+  <rect width="640" height="360" rx="20" fill="url(#nh-glow)"/>
+  <g opacity="0.25" stroke="#75D66D" stroke-width="1.2">
+    <circle cx="435" cy="180" r="118"/>
+    <circle cx="435" cy="180" r="156" stroke-dasharray="6 8"/>
+  </g>
+  <!-- Neutral Kinetic Fitness Emblem -->
+  <g transform="translate(345, 76)">
+    <circle cx="90" cy="40" r="24" fill="#18281D" stroke="#B9F43A" stroke-width="2.5"/>
+    <path d="M48 92 L90 76 L138 96 L156 138" stroke="#B9F43A" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M90 78 L78 144 L42 192" stroke="#75D66D" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M84 134 L126 154 L138 204" stroke="#B9F43A" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <path d="M40 296 Q170 250 280 278 T590 230" stroke="#B9F43A" stroke-width="2.5" stroke-opacity="0.45" stroke-linecap="round"/>
+</svg>

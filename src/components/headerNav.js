@@ -1,6 +1,7 @@
 import { icon } from './icons.js';
 import { store } from '../state/store.js';
 import { showToast } from './toast.js';
+import { renderUserAvatar } from '../utils/avatar.js';
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Home', iconName: 'home' },
@@ -8,6 +9,7 @@ const NAV_ITEMS = [
   { id: 'planner', label: 'Meal Plan', iconName: 'calendar' },
   { id: 'scanner', label: 'Scanner', iconName: 'scan' },
   { id: 'myfoods', label: 'My Foods', iconName: 'utensils' },
+  { id: 'fitjourney', label: 'FitJourney', iconName: 'dumbbell', showDesktopIcon: true },
 ];
 
 export function renderHeaderNav(state) {
@@ -21,13 +23,14 @@ export function renderHeaderNav(state) {
         type="button"
         data-nav="${item.id}"
         aria-current="${active ? 'page' : 'false'}"
-        class="relative py-1.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8F527] rounded-md px-1 ${
+        class="relative py-1.5 text-[13px] xl:text-sm font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8F527] rounded-md px-1 ${
           active
             ? 'text-zinc-950 dark:text-[#B8F527] font-semibold'
             : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
         }"
       >
-        ${item.label}
+        ${item.showDesktopIcon ? icon(item.iconName, 'w-3.5 h-3.5 shrink-0') : ''}
+        <span>${item.label}</span>
         ${
           active
             ? '<span class="absolute left-1 right-1 -bottom-0.5 h-0.5 rounded-full bg-zinc-950 dark:bg-[#B8F527]"></span>'
@@ -46,7 +49,7 @@ export function renderHeaderNav(state) {
           data-nav="${item.id}"
           aria-label="${item.label}"
           aria-current="page"
-          class="flex items-center gap-2 px-3.5 min-h-[44px] rounded-full bg-[#B8F527] text-zinc-950 font-semibold text-xs whitespace-nowrap shrink-0 shadow-sm transition-transform active:scale-95"
+          class="flex items-center gap-1.5 px-2.5 sm:px-3.5 min-h-[42px] sm:min-h-[44px] rounded-full bg-[#B8F527] text-zinc-950 font-semibold text-xs whitespace-nowrap shrink-0 shadow-sm transition-transform active:scale-95"
         >
           ${icon(item.iconName, 'w-4 h-4 shrink-0')}
           <span>${item.label}</span>
@@ -59,7 +62,7 @@ export function renderHeaderNav(state) {
         data-nav="${item.id}"
         aria-label="${item.label}"
         aria-current="false"
-        class="flex items-center justify-center w-11 h-11 rounded-full bg-zinc-800/70 text-zinc-400 hover:text-white hover:bg-zinc-700/80 transition-colors shrink-0"
+        class="flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-zinc-800/70 text-zinc-400 hover:text-white hover:bg-zinc-700/80 transition-colors shrink-0"
       >
         ${icon(item.iconName, 'w-4 h-4')}
       </button>
@@ -87,9 +90,16 @@ export function renderHeaderNav(state) {
         data-action="sign-out"
         class="inline-flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold bg-zinc-900 text-white dark:bg-[#1E2127] dark:text-zinc-100 border border-zinc-200 dark:border-[#2C3038] hover:border-[#B8F527]/60 whitespace-nowrap shrink-0 transition-colors"
       >
-        <span class="w-5 h-5 rounded-full bg-[#B8F527] text-zinc-950 flex items-center justify-center text-[10px] font-bold">${state.profile.avatarInitials}</span>
-        <span class="hidden lg:inline">Sign Out</span>
-        <span class="lg:hidden">${icon('logout', 'w-3.5 h-3.5')}</span>
+        ${renderUserAvatar(state.profile, {
+          sizeClass: 'w-5 h-5',
+          roundedClass: 'rounded-full',
+          textClass: 'text-[10px] font-bold',
+          bgClass: 'bg-[#B8F527] text-zinc-950',
+          alt: `${state.profile.name || 'Account'} avatar`,
+          dataAttr: 'data-navbar-user-avatar',
+        })}
+        <span class="hidden xl:inline">Sign Out</span>
+        <span class="xl:hidden">${icon('logout', 'w-3.5 h-3.5')}</span>
       </button>
     `
     : `
@@ -105,7 +115,7 @@ export function renderHeaderNav(state) {
   return `
     <!-- Desktop & Tablet Floating Top Navigation -->
     <header class="print:hidden sticky top-0 z-40 px-3 sm:px-6 pt-3">
-      <div class="max-w-7xl mx-auto h-14 px-4 sm:px-6 rounded-2xl bg-white/90 dark:bg-[#121417]/90 backdrop-blur-md border border-zinc-200 dark:border-[#24272E] flex items-center justify-between gap-4 md:gap-8">
+      <div class="max-w-7xl mx-auto h-14 px-3.5 sm:px-5 xl:px-6 rounded-2xl bg-white/90 dark:bg-[#121417]/90 backdrop-blur-md border border-zinc-200 dark:border-[#24272E] flex items-center justify-between gap-2 lg:gap-4 xl:gap-8">
         <!-- Zone 1: Brand Wordmark -->
         <button
           type="button"
@@ -116,12 +126,12 @@ export function renderHeaderNav(state) {
         </button>
 
         <!-- Zone 2: Primary Navigation Links -->
-        <nav class="hidden md:flex items-center gap-6" aria-label="Main navigation">
+        <nav class="hidden lg:flex items-center gap-3.5 xl:gap-6" aria-label="Main navigation">
           ${desktopLinks}
         </nav>
 
         <!-- Zone 3: Actions -->
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 xl:gap-2 shrink-0">
           <button
             type="button"
             data-action="toggle-theme"
@@ -151,7 +161,7 @@ export function renderHeaderNav(state) {
               ? `<button
                   type="button"
                   data-action="demo-signin"
-                  class="hidden sm:inline-flex items-center px-3.5 py-2 rounded-full text-xs font-semibold border border-zinc-300 dark:border-[#2D313B] text-zinc-800 dark:text-zinc-200 hover:border-[#B8F527] whitespace-nowrap shrink-0 transition-colors"
+                  class="hidden sm:inline-flex items-center px-3 xl:px-3.5 py-2 rounded-full text-xs font-semibold border border-zinc-300 dark:border-[#2D313B] text-zinc-800 dark:text-zinc-200 hover:border-[#B8F527] whitespace-nowrap shrink-0 transition-colors"
                 >Demo Sign-in</button>`
               : ''
           }
@@ -161,9 +171,9 @@ export function renderHeaderNav(state) {
       </div>
     </header>
 
-    <!-- Mobile Floating Capsule Bottom Navigation (matching reference bottom-right UI) -->
+    <!-- Mobile & Tablet Portrait Floating Capsule Bottom Navigation -->
     <nav
-      class="print:hidden md:hidden fixed bottom-3 left-3 right-3 z-40 max-w-md mx-auto"
+      class="print:hidden lg:hidden fixed bottom-3 left-3 right-3 z-40 max-w-md mx-auto"
       aria-label="Mobile navigation"
     >
       <div class="bg-[#121417]/95 backdrop-blur-md border border-[#272A32] rounded-full p-1.5 flex items-center justify-between gap-1 shadow-2xl">

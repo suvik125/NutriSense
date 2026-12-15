@@ -23,13 +23,17 @@ import {
   insertFoodLog,
   insertNotification,
   markAllNotificationsReadRows,
+  removeUserAvatarFromStorage,
+  updateUserAvatarUrl,
   updateUserProfileFields,
+  uploadUserAvatarToStorage,
   upsertMealPlanAndItems,
   upsertMealPlanDayItems,
   upsertNotificationPrefs,
   upsertProfileHealthAndTargets,
   upsertSingleMealPlanItem,
 } from '../services/supabaseDb.js';
+import { isSafeAvatarUrl } from '../utils/avatar.js';
 import { processRagChatMessage } from '../services/ragChatbotService.js';
 import { showToast } from '../components/toast.js';
 import {
@@ -46,6 +50,27 @@ import {
   triggerBrowserNotification,
   triggerNotificationVibration,
 } from '../utils/notificationEffects.js';
+import {
+  calculateMetCalories,
+  createDefaultFitJourneyState,
+  generateAdaptivePlanProposal,
+  generateWeeklyWorkoutPlan,
+  stepLiveSessionTick,
+} from '../utils/fitjourneyEngine.js';
+import { getExerciseById } from '../data/fitjourneyExercises.js';
+import {
+  fetchFitJourneyWorkspace,
+  insertActivityCalorieRow,
+  insertBodyMeasurementRow,
+  insertRecoveryLogRow,
+  insertWorkoutLogRow,
+  loadLocalFitJourneyState,
+  saveLocalFitJourneyState,
+  syncActiveWorkoutProgram,
+  syncEmailPreferencesRow,
+  syncExerciseProfile,
+  triggerFitJourneyEmailAutomation,
+} from '../services/fitjourneyDb.js';
 
 const LEGACY_STORAGE_KEY = 'nutrisense_state_v1';
 const DEMO_STORAGE_KEY = 'nutrisense_demo_state_v1';
@@ -54,6 +79,7 @@ const NOTIFICATIONS_STORAGE_KEY = 'nutrisense_notifications_v1';
 const NOTIF_PREFS_STORAGE_KEY = 'nutrisense_notification_prefs_v1';
 const HYDRATION_STORAGE_KEY = 'nutrisense_hydration_v1';
 const MEAL_REMINDER_SENT_KEY = 'nutrisense_meal_reminders_sent_v1';
+const AVATAR_CACHE_STORAGE_KEY = 'nutrisense_avatar_cache_v1';
 const PRIVATE_VIEWS = new Set(['myfoods', 'profile']);
 
 function createWelcomeChatMessage() {
@@ -85,6 +111,26 @@ function writeStoredJSON(key, value) {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+function readCachedAvatarUrl(ownerKey) {
+  if (!ownerKey) return '';
+  const { exists, value } = readStoredJSON(AVATAR_CACHE_STORAGE_KEY);
+  if (!exists || !value || typeof value !== 'object') return '';
+  const candidate = value[ownerKey];
+  return isSafeAvatarUrl(candidate) ? candidate : '';
+}
+
+function writeCachedAvatarUrl(ownerKey, avatarUrl) {
+  if (!ownerKey) return;
+  const { exists, value } = readStoredJSON(AVATAR_CACHE_STORAGE_KEY);
+  const map = exists && value && typeof value === 'object' ? { ...value } : {};
+  if (avatarUrl && isSafeAvatarUrl(avatarUrl)) {
+    map[ownerKey] = avatarUrl;
+  } else {
+    delete map[ownerKey];
+  }
+  writeStoredJSON(AVATAR_CACHE_STORAGE_KEY, map);
 }
 
 function buildDefaultHydration(today = getTodayISO()) {
@@ -310,6 +356,7 @@ export function createInitialState(preservedTheme = readStoredTheme()) {
     name: 'Alex Mercer',
     email: 'alex.mercer@nutrisense.demo',
     avatarInitials: 'AM',
+    avatarUrl: '',
     biometrics: {
       age: 29,
       gender: 'male',
@@ -399,6 +446,7 @@ export function createInitialState(preservedTheme = readStoredTheme()) {
     },
     hydration: buildDefaultHydration(today),
     chatHistory: [createWelcomeChatMessage()],
+    fitjourney: loadLocalFitJourneyState(),
   };
 }
 
@@ -572,6 +620,9 @@ class NutriStore {
       writeStoredJSON(NOTIFICATIONS_STORAGE_KEY, this.state.notifications || []);
       writeStoredJSON(NOTIF_PREFS_STORAGE_KEY, this.state.notificationPrefs || {});
       writeStoredJSON(HYDRATION_STORAGE_KEY, this.state.hydration || buildDefaultHydration());
+      if (this.state.fitjourney) {
+        saveLocalFitJourneyState(this.state.fitjourney);
+      }
       if (this.state.isDemoMode) {
         localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(this.state));
       } else {
@@ -632,11 +683,28 @@ class NutriStore {
         const { hasSavedHealthProfile, ...workspaceState } = workspace;
         const localBrowserPrefs = readLocalBrowserPrefs();
         const storedHydration = readStoredHydration(getTodayISO());
+        const fjWorkspace = await fetchFitJourneyWorkspace(user.id).catch(() => ({
+          migrated: false,
+          data: loadLocalFitJourneyState(),
+        }));
         this._hydratedUserId = user.id;
         const shouldShowProfileSetup =
           !hasSavedHealthProfile && !this._dismissedProfileSetupUsers.has(user.id);
+        const remoteAvatarUrl = isSafeAvatarUrl(workspaceState.profile?.avatarUrl)
+          ? workspaceState.profile.avatarUrl
+          : '';
+        const resolvedAvatarUrl = remoteAvatarUrl || readCachedAvatarUrl(user.id);
+        if (remoteAvatarUrl) {
+          writeCachedAvatarUrl(user.id, remoteAvatarUrl);
+        }
+
         this.setState({
           ...workspaceState,
+          profile: {
+            ...workspaceState.profile,
+            avatarUrl: resolvedAvatarUrl,
+          },
+          fitjourney: fjWorkspace.data || createDefaultFitJourneyState(),
           notificationPrefs: {
             ...defaults.notificationPrefs,
             ...workspaceState.notificationPrefs,
@@ -782,7 +850,8 @@ class NutriStore {
         window.location.pathname === '/login' ||
         window.location.pathname === '/docs' ||
         window.location.pathname === '/profile' ||
-        window.location.pathname === '/community'
+        window.location.pathname === '/community' ||
+        window.location.pathname === '/fitjourney'
       ) {
         window.history.pushState(null, '', '/');
       }
@@ -794,11 +863,16 @@ class NutriStore {
       if (window.location.pathname !== '/community') {
         window.history.pushState(null, '', '/community');
       }
+    } else if (view === 'fitjourney') {
+      if (window.location.pathname !== '/fitjourney') {
+        window.history.pushState(null, '', '/fitjourney');
+      }
     } else if (
       window.location.pathname === '/login' ||
       window.location.pathname === '/docs' ||
       window.location.pathname === '/profile' ||
-      window.location.pathname === '/community'
+      window.location.pathname === '/community' ||
+      window.location.pathname === '/fitjourney'
     ) {
       window.history.pushState(null, '', '/');
     }
@@ -831,6 +905,7 @@ class NutriStore {
         .map((p) => p[0]?.toUpperCase() || '')
         .join('') || 'AM';
 
+    const cachedDemoAvatar = readCachedAvatarUrl('demo');
     this.setState((prev) => ({
       authUserId: null,
       isAuthenticated: true,
@@ -841,6 +916,9 @@ class NutriStore {
         name: cleanName,
         email,
         avatarInitials: initials,
+        avatarUrl: isSafeAvatarUrl(prev.profile?.avatarUrl)
+          ? prev.profile.avatarUrl
+          : cachedDemoAvatar,
       },
     }));
     this.setUI({
@@ -1011,6 +1089,108 @@ class NutriStore {
       message: `Saved profile preferences for ${nextName}.`,
       category: 'Profile',
     });
+
+    return { ok: true };
+  }
+
+  async uploadUserAvatar({ blob, dataUrl, mimeType = 'image/webp', extension = 'webp' }) {
+    if (!isSafeAvatarUrl(dataUrl)) {
+      return { ok: false, error: 'Processed avatar image is invalid.' };
+    }
+
+    const prevAvatarUrl = this.state.profile?.avatarUrl || '';
+    const isSupa = this.isSupabaseUser();
+    const ownerKey = isSupa ? this.state.authUserId : 'demo';
+
+    let finalUrl = dataUrl;
+    let storageMode = isSupa ? 'data-url-fallback' : 'local-demo';
+
+    if (isSupa) {
+      const userId = this.state.authUserId;
+      // 1. Try Supabase Storage bucket 'avatars' first
+      if (blob) {
+        const storageRes = await uploadUserAvatarToStorage(userId, blob, {
+          mimeType,
+          extension,
+        });
+        if (storageRes.ok && isSafeAvatarUrl(storageRes.publicUrl)) {
+          finalUrl = storageRes.publicUrl;
+          storageMode = 'supabase-storage';
+        }
+      }
+
+      // 2. Optimistically update state & local cache so every surface updates immediately
+      writeCachedAvatarUrl(ownerKey, finalUrl);
+      this.setState((prev) => ({
+        profile: {
+          ...prev.profile,
+          avatarUrl: finalUrl,
+        },
+      }));
+
+      // 3. Persist avatar_url to public.user_profiles
+      const dbSync = await this.runDbSync(() => updateUserAvatarUrl(userId, finalUrl));
+      if (!dbSync.ok) {
+        writeCachedAvatarUrl(ownerKey, prevAvatarUrl);
+        this.setState((prev) => ({
+          profile: {
+            ...prev.profile,
+            avatarUrl: prevAvatarUrl,
+          },
+        }));
+        return { ok: false, error: dbSync.error || 'Could not save profile picture.' };
+      }
+
+      if (dbSync.data?.columnMissing) {
+        storageMode = 'local-cache-pending-migration';
+      }
+    } else {
+      writeCachedAvatarUrl(ownerKey, finalUrl);
+      this.setState((prev) => ({
+        profile: {
+          ...prev.profile,
+          avatarUrl: finalUrl,
+        },
+      }));
+    }
+
+    this.addNotification({
+      title: 'Profile Photo Updated',
+      message: 'Your profile picture is now synced across NutriSense and FitJourney.',
+      category: 'Profile',
+    });
+
+    return { ok: true, avatarUrl: finalUrl, storageMode };
+  }
+
+  async removeUserAvatar() {
+    const prevAvatarUrl = this.state.profile?.avatarUrl || '';
+    const isSupa = this.isSupabaseUser();
+    const ownerKey = isSupa ? this.state.authUserId : 'demo';
+
+    writeCachedAvatarUrl(ownerKey, '');
+    this.setState((prev) => ({
+      profile: {
+        ...prev.profile,
+        avatarUrl: '',
+      },
+    }));
+
+    if (isSupa) {
+      const userId = this.state.authUserId;
+      await removeUserAvatarFromStorage(userId);
+      const dbSync = await this.runDbSync(() => updateUserAvatarUrl(userId, ''));
+      if (!dbSync.ok) {
+        writeCachedAvatarUrl(ownerKey, prevAvatarUrl);
+        this.setState((prev) => ({
+          profile: {
+            ...prev.profile,
+            avatarUrl: prevAvatarUrl,
+          },
+        }));
+        return { ok: false, error: dbSync.error || 'Could not remove profile picture.' };
+      }
+    }
 
     return { ok: true };
   }
@@ -1604,6 +1784,574 @@ class NutriStore {
     this.setState((prev) => ({
       nutriNoteIndex: (prev.nutriNoteIndex + delta + 4) % 4,
     }));
+  }
+
+  // =========================================================================
+  // NutriSense FitJourney Module Actions (Isolated state slice)
+  // =========================================================================
+
+  _updateFitJourney(updater) {
+    this.setState((prev) => {
+      const currentFj = prev.fitjourney || createDefaultFitJourneyState();
+      const patch = typeof updater === 'function' ? updater(currentFj, prev) : updater;
+      return {
+        fitjourney: {
+          ...currentFj,
+          ...patch,
+        },
+      };
+    });
+  }
+
+  /**
+   * Updates FitJourney state silently WITHOUT notifying global view re-render subscribers.
+   * Used by the Live Workout timer tick & in-modal controls to prevent full DOM teardown/flicker.
+   */
+  _updateFitJourneySilent(updater, { persist = false } = {}) {
+    const currentFj = this.state.fitjourney || createDefaultFitJourneyState();
+    const patch = typeof updater === 'function' ? updater(currentFj, this.state) : updater;
+    if (!patch || Object.keys(patch).length === 0) return this.state.fitjourney;
+    this.state = {
+      ...this.state,
+      fitjourney: {
+        ...currentFj,
+        ...patch,
+      },
+    };
+    if (persist) {
+      this.persist();
+    }
+    return this.state.fitjourney;
+  }
+
+  completeFitJourneyOnboarding(draftProfile) {
+    const nextProfile = {
+      ...this.state.fitjourney?.fitnessProfile,
+      ...draftProfile,
+      updatedAt: new Date().toISOString(),
+    };
+    const nextPlan = generateWeeklyWorkoutPlan(nextProfile, this.state.profile);
+    this._updateFitJourney({
+      onboardingCompleted: true,
+      fitnessProfile: nextProfile,
+      activeProgram: nextPlan,
+    });
+    if (this.isSupabaseUser()) {
+      const userId = this.state.authUserId;
+      syncExerciseProfile(userId, nextProfile, true).catch(() => {});
+      syncActiveWorkoutProgram(userId, nextPlan).catch(() => {});
+    }
+  }
+
+  regenerateFitJourneyPlan() {
+    const fj = this.state.fitjourney || createDefaultFitJourneyState();
+    const nextPlan = generateWeeklyWorkoutPlan(fj.fitnessProfile, this.state.profile);
+    this._updateFitJourney({ activeProgram: nextPlan });
+    if (this.isSupabaseUser()) {
+      syncActiveWorkoutProgram(this.state.authUserId, nextPlan).catch(() => {});
+    }
+  }
+
+  toggleFitJourneyChecklistExercise(dateISO, planExerciseId, checked) {
+    this._updateFitJourney((fj) => {
+      const dayMap = { ...(fj.dailyChecklists?.[dateISO] || {}) };
+      if (checked) dayMap[planExerciseId] = true;
+      else delete dayMap[planExerciseId];
+      return {
+        dailyChecklists: {
+          ...(fj.dailyChecklists || {}),
+          [dateISO]: dayMap,
+        },
+      };
+    });
+  }
+
+  swapFitJourneyPlanExercise(dayName, planExerciseId, newExerciseId) {
+    const newDef = getExerciseById(newExerciseId);
+    if (!newDef) return;
+    this._updateFitJourney((fj) => {
+      if (!fj.activeProgram?.days) return {};
+      const nextDays = fj.activeProgram.days.map((d) => {
+        if (d.dayName !== dayName) return d;
+        return {
+          ...d,
+          exercises: d.exercises.map((ex) =>
+            ex.planExerciseId === planExerciseId
+              ? {
+                  ...ex,
+                  exerciseId: newDef.id,
+                  name: newDef.name,
+                  category: newDef.category,
+                  visualKey: newDef.visualKey,
+                  primaryMuscle: newDef.primaryMuscle,
+                  secondaryMuscles: newDef.secondaryMuscles,
+                  equipment: newDef.equipment,
+                  metValue: newDef.metValue,
+                  reps: newDef.defaultReps,
+                  durationSec: newDef.defaultDurationSec,
+                  restSec: newDef.defaultRestSec,
+                }
+              : ex
+          ),
+        };
+      });
+      const updatedProgram = { ...fj.activeProgram, days: nextDays };
+      if (this.isSupabaseUser()) {
+        syncActiveWorkoutProgram(this.state.authUserId, updatedProgram).catch(() => {});
+      }
+      return { activeProgram: updatedProgram };
+    });
+  }
+
+  logFitJourneyDayCompleted(dayName, { difficultyFeedback = 'just_right', durationMinutes = null, exercisesOverride = null } = {}) {
+    const fj = this.state.fitjourney || createDefaultFitJourneyState();
+    const dayPlan = fj.activeProgram?.days?.find((d) => d.dayName === dayName);
+    if (!dayPlan) return;
+
+    const todayISO = getTodayISO();
+    const weightKg = Number(this.state.profile?.biometrics?.weightKg) || 72;
+    const mins = Math.max(5, Number(durationMinutes) || dayPlan.estimatedMinutes || 30);
+    const exercisesList = exercisesOverride || (dayPlan.exercises || []).map((ex) => ({
+      exerciseId: ex.exerciseId,
+      name: ex.name,
+      primaryMuscle: ex.primaryMuscle,
+      secondaryMuscles: ex.secondaryMuscles,
+      completedSets: ex.sets,
+      actualReps: ex.reps,
+      durationSec: ex.durationSec,
+      weightKg: 0,
+      metValue: ex.metValue,
+    }));
+
+    const avgMet =
+      exercisesList.length > 0
+        ? exercisesList.reduce((s, e) => s + (Number(e.metValue) || 4.5), 0) / exercisesList.length
+        : 4.5;
+    const calRes = calculateMetCalories({ met: avgMet, weightKg, durationMinutes: mins });
+
+    const logEntry = {
+      id: `fj-wlog-${Date.now()}`,
+      dateISO: todayISO,
+      dayName: dayPlan.dayName,
+      title: dayPlan.title,
+      status: 'completed',
+      durationMinutes: mins,
+      estimatedCalories: calRes.calories,
+      difficultyFeedback,
+      notes: '',
+      exercises: exercisesList,
+      completedAt: new Date().toISOString(),
+    };
+
+    const nextChecklist = { ...(fj.dailyChecklists?.[todayISO] || {}) };
+    (dayPlan.exercises || []).forEach((ex) => {
+      nextChecklist[ex.planExerciseId] = true;
+    });
+
+    this._updateFitJourney((prevFj) => ({
+      workoutLogs: [logEntry, ...(prevFj.workoutLogs || [])],
+      dailyChecklists: {
+        ...(prevFj.dailyChecklists || {}),
+        [todayISO]: nextChecklist,
+      },
+    }));
+
+    if (this.isSupabaseUser()) {
+      insertWorkoutLogRow(this.state.authUserId, logEntry).catch(() => {});
+    }
+  }
+
+  quickLogSingleExercise(exerciseId) {
+    const ex = getExerciseById(exerciseId);
+    if (!ex) return;
+    const todayISO = getTodayISO();
+    const weightKg = Number(this.state.profile?.biometrics?.weightKg) || 72;
+    const mins = 10;
+    const calRes = calculateMetCalories({ met: ex.metValue, weightKg, durationMinutes: mins });
+    const logEntry = {
+      id: `fj-qlog-${Date.now()}`,
+      dateISO: todayISO,
+      dayName: getCurrentDayShortName(),
+      title: `${ex.name} (Quick Session)`,
+      status: 'completed',
+      durationMinutes: mins,
+      estimatedCalories: calRes.calories,
+      difficultyFeedback: 'just_right',
+      notes: '',
+      exercises: [
+        {
+          exerciseId: ex.id,
+          name: ex.name,
+          primaryMuscle: ex.primaryMuscle,
+          secondaryMuscles: ex.secondaryMuscles,
+          completedSets: ex.defaultSets,
+          actualReps: ex.defaultReps,
+          durationSec: ex.defaultDurationSec,
+          weightKg: 0,
+          metValue: ex.metValue,
+        },
+      ],
+      completedAt: new Date().toISOString(),
+    };
+    this._updateFitJourney((prevFj) => ({
+      workoutLogs: [logEntry, ...(prevFj.workoutLogs || [])],
+    }));
+    if (this.isSupabaseUser()) {
+      insertWorkoutLogRow(this.state.authUserId, logEntry).catch(() => {});
+    }
+  }
+
+  createFitJourneyAdaptiveProposal() {
+    const fj = this.state.fitjourney || createDefaultFitJourneyState();
+    const proposal = generateAdaptivePlanProposal({
+      fitnessProfile: fj.fitnessProfile,
+      currentPlan: fj.activeProgram,
+      workoutLogs: fj.workoutLogs || [],
+      recoveryLogs: fj.recoveryLogs || [],
+      nutritionProfile: this.state.profile,
+      referenceDateISO: getTodayISO(),
+    });
+    if (!proposal) return null;
+    this._updateFitJourney((prevFj) => ({
+      planProposals: [proposal, ...(prevFj.planProposals || []).filter((p) => p.status !== 'pending')],
+    }));
+    return proposal;
+  }
+
+  resolveFitJourneyProposal(proposalId, approve) {
+    this._updateFitJourney((prevFj) => {
+      const target = (prevFj.planProposals || []).find((p) => p.id === proposalId);
+      if (!target) return {};
+      const nextProposals = (prevFj.planProposals || []).map((p) =>
+        p.id === proposalId ? { ...p, status: approve ? 'approved' : 'dismissed' } : p
+      );
+      if (!approve) {
+        return { planProposals: nextProposals };
+      }
+      const nextProfile = target.proposedFitnessProfile || prevFj.fitnessProfile;
+      const nextPlan = target.proposedPlan || prevFj.activeProgram;
+      if (this.isSupabaseUser()) {
+        syncExerciseProfile(this.state.authUserId, nextProfile, true).catch(() => {});
+        syncActiveWorkoutProgram(this.state.authUserId, nextPlan).catch(() => {});
+      }
+      return {
+        planProposals: nextProposals,
+        fitnessProfile: nextProfile,
+        activeProgram: nextPlan,
+      };
+    });
+  }
+
+  startFitJourneyLiveSession(dayName) {
+    const fj = this.state.fitjourney || createDefaultFitJourneyState();
+    const dayPlan =
+      fj.activeProgram?.days?.find((d) => d.dayName === dayName) ||
+      fj.activeProgram?.days?.find((d) => !d.isRestDay);
+    if (!dayPlan || !dayPlan.exercises?.length) return;
+
+    const session = {
+      id: `live-${Date.now()}`,
+      open: true,
+      paused: false,
+      mode: 'exercise',
+      dayName: dayPlan.dayName,
+      title: dayPlan.title,
+      currentIndex: 0,
+      elapsedSeconds: 0,
+      timerSeconds: Math.max(15, dayPlan.exercises[0].durationSec || 60),
+      difficultyFeedback: 'just_right',
+      exercises: dayPlan.exercises.map((ex) => ({
+        ...ex,
+        currentSet: 1,
+        completedSets: ex.sets,
+        actualReps: ex.reps ?? ex.durationSec ?? 12,
+        weightKg: 0,
+        completed: false,
+      })),
+    };
+    this._updateFitJourney({ activeLiveSession: session });
+  }
+
+  updateFitJourneyLiveSession(patch) {
+    this._updateFitJourney((fj) => {
+      if (!fj.activeLiveSession) return {};
+      return {
+        activeLiveSession: {
+          ...fj.activeLiveSession,
+          ...patch,
+        },
+      };
+    });
+  }
+
+  updateFitJourneyLiveSessionSilent(patch, { persist = true } = {}) {
+    this._updateFitJourneySilent(
+      (fj) => {
+        if (!fj.activeLiveSession) return {};
+        return {
+          activeLiveSession: {
+            ...fj.activeLiveSession,
+            ...patch,
+          },
+        };
+      },
+      { persist }
+    );
+    return this.state.fitjourney?.activeLiveSession || null;
+  }
+
+  tickFitJourneyLiveSession() {
+    const cur = this.state.fitjourney?.activeLiveSession;
+    const step = stepLiveSessionTick(cur);
+    if (!step.changed) return step;
+    this._updateFitJourneySilent({ activeLiveSession: step.session }, { persist: false });
+    return step;
+  }
+
+  toggleFitJourneyLiveRestMode({ silent = false } = {}) {
+    const cur = this.state.fitjourney?.activeLiveSession;
+    if (!cur) return null;
+    const ex = cur.exercises[cur.currentIndex];
+    if (!ex) return null;
+    const patch =
+      cur.mode === 'rest'
+        ? {
+            mode: 'exercise',
+            timerSeconds: Math.max(15, ex.durationSec || 60),
+          }
+        : {
+            mode: 'rest',
+            timerSeconds: Math.max(10, ex.restSec || 45),
+          };
+    if (silent) {
+      return this.updateFitJourneyLiveSessionSilent(patch, { persist: true });
+    }
+    this.updateFitJourneyLiveSession(patch);
+    return this.state.fitjourney?.activeLiveSession || null;
+  }
+
+  updateFitJourneyLiveExerciseField(field, value, { silent = false } = {}) {
+    const updater = (fj) => {
+      const cur = fj.activeLiveSession;
+      if (!cur) return {};
+      const exercises = cur.exercises.map((ex, i) =>
+        i === cur.currentIndex ? { ...ex, [field]: Number.isFinite(value) ? value : 0 } : ex
+      );
+      return { activeLiveSession: { ...cur, exercises } };
+    };
+    if (silent) {
+      this._updateFitJourneySilent(updater, { persist: true });
+      return this.state.fitjourney?.activeLiveSession || null;
+    }
+    this._updateFitJourney(updater);
+    return this.state.fitjourney?.activeLiveSession || null;
+  }
+
+  completeCurrentFitJourneyLiveExercise({ silent = false } = {}) {
+    const updater = (fj) => {
+      const cur = fj.activeLiveSession;
+      if (!cur) return {};
+      const exercises = cur.exercises.map((ex, i) =>
+        i === cur.currentIndex ? { ...ex, completed: true, completedSets: ex.currentSet || ex.sets } : ex
+      );
+      const nextIdx = Math.min(exercises.length - 1, cur.currentIndex + 1);
+      const nextEx = exercises[nextIdx];
+      return {
+        activeLiveSession: {
+          ...cur,
+          exercises,
+          currentIndex: nextIdx,
+          mode: 'exercise',
+          timerSeconds: Math.max(15, nextEx?.durationSec || 60),
+        },
+      };
+    };
+    if (silent) {
+      this._updateFitJourneySilent(updater, { persist: true });
+      return this.state.fitjourney?.activeLiveSession || null;
+    }
+    this._updateFitJourney(updater);
+    return this.state.fitjourney?.activeLiveSession || null;
+  }
+
+  advanceFitJourneyLiveExercise({ silent = false } = {}) {
+    const cur = this.state.fitjourney?.activeLiveSession;
+    if (!cur) return null;
+    const nextIdx = Math.min(cur.exercises.length - 1, cur.currentIndex + 1);
+    const nextEx = cur.exercises[nextIdx];
+    const patch = {
+      currentIndex: nextIdx,
+      mode: 'exercise',
+      timerSeconds: Math.max(15, nextEx?.durationSec || 60),
+    };
+    if (silent) {
+      return this.updateFitJourneyLiveSessionSilent(patch, { persist: true });
+    }
+    this.updateFitJourneyLiveSession(patch);
+    return this.state.fitjourney?.activeLiveSession || null;
+  }
+
+  jumpFitJourneyLiveExercise(index, { silent = false } = {}) {
+    const cur = this.state.fitjourney?.activeLiveSession;
+    if (!cur || index < 0 || index >= cur.exercises.length) return null;
+    const target = cur.exercises[index];
+    const patch = {
+      currentIndex: index,
+      mode: 'exercise',
+      timerSeconds: Math.max(15, target?.durationSec || 60),
+    };
+    if (silent) {
+      return this.updateFitJourneyLiveSessionSilent(patch, { persist: true });
+    }
+    this.updateFitJourneyLiveSession(patch);
+    return this.state.fitjourney?.activeLiveSession || null;
+  }
+
+  discardFitJourneyLiveSession() {
+    this._updateFitJourney({ activeLiveSession: null });
+  }
+
+  finishFitJourneyLiveSession() {
+    const cur = this.state.fitjourney?.activeLiveSession;
+    if (!cur) return;
+    const mins = Math.max(5, Math.round((cur.elapsedSeconds || 0) / 60) || 20);
+    this.logFitJourneyDayCompleted(cur.dayName, {
+      difficultyFeedback: cur.difficultyFeedback || 'just_right',
+      durationMinutes: mins,
+      exercisesOverride: cur.exercises.map((ex) => ({
+        exerciseId: ex.exerciseId,
+        name: ex.name,
+        primaryMuscle: ex.primaryMuscle,
+        secondaryMuscles: ex.secondaryMuscles,
+        completedSets: ex.completedSets || ex.sets,
+        actualReps: ex.actualReps ?? ex.reps,
+        durationSec: ex.durationSec,
+        weightKg: Number(ex.weightKg) || 0,
+        metValue: ex.metValue,
+      })),
+    });
+    this._updateFitJourney({ activeLiveSession: null });
+  }
+
+  addFitJourneyActivityCalorieLog({ activityName, calories, durationMinutes, source = 'manual' }) {
+    const entry = {
+      id: `fj-cal-${Date.now()}`,
+      activityName,
+      calories: Math.round(Number(calories) || 0),
+      durationMinutes: Math.round(Number(durationMinutes) || 0),
+      source,
+      dateISO: getTodayISO(),
+    };
+    this._updateFitJourney((fj) => ({
+      activityCalorieLogs: [entry, ...(fj.activityCalorieLogs || [])],
+    }));
+    if (this.isSupabaseUser()) {
+      insertActivityCalorieRow(this.state.authUserId, entry).catch(() => {});
+    }
+  }
+
+  addFitJourneyBodyMeasurement(payload) {
+    const entry = {
+      id: `fj-bm-${Date.now()}`,
+      dateISO: getTodayISO(),
+      ...payload,
+    };
+    this._updateFitJourney((fj) => ({
+      bodyMeasurements: [entry, ...(fj.bodyMeasurements || [])],
+      fitnessProfile:
+        payload.targetWeightKg != null
+          ? { ...fj.fitnessProfile, targetWeightKg: payload.targetWeightKg }
+          : fj.fitnessProfile,
+    }));
+    if (this.isSupabaseUser()) {
+      insertBodyMeasurementRow(this.state.authUserId, entry).catch(() => {});
+    }
+  }
+
+  addFitJourneyRecoveryLog(payload) {
+    const entry = {
+      id: `fj-rec-${Date.now()}`,
+      dateISO: getTodayISO(),
+      sorenessLevel: Number(payload.sorenessLevel) || 2,
+      fatigueLevel: Number(payload.fatigueLevel) || 2,
+      painReported: Boolean(payload.painReported),
+      affectedMuscles: payload.affectedMuscles || [],
+      mobilityRoutineCompleted: payload.mobilityRoutineCompleted || '',
+      notes: payload.notes || '',
+    };
+    this._updateFitJourney((fj) => ({
+      recoveryLogs: [entry, ...(fj.recoveryLogs || [])],
+    }));
+    if (this.isSupabaseUser()) {
+      insertRecoveryLogRow(this.state.authUserId, entry).catch(() => {});
+    }
+  }
+
+  updateFitJourneyEmailPreferences(prefsPatch) {
+    const nextPrefs = {
+      ...(this.state.fitjourney?.emailPreferences || {}),
+      ...prefsPatch,
+    };
+    this._updateFitJourney({ emailPreferences: nextPrefs });
+    if (this.isSupabaseUser()) {
+      syncEmailPreferencesRow(this.state.authUserId, nextPrefs).catch(() => {});
+    }
+  }
+
+  async dispatchFitJourneyEmailWorkflow(workflowType) {
+    const fj = this.state.fitjourney || createDefaultFitJourneyState();
+    const recipientEmail =
+      fj.emailPreferences?.recipientEmail || this.state.profile?.email || '';
+    const timezone = fj.emailPreferences?.timezone || 'Asia/Dhaka';
+
+    if (!recipientEmail) {
+      const msg = 'Enter a recipient email address first before testing workflow dispatch.';
+      return { ok: false, status: 'failed', message: msg };
+    }
+
+    let accessToken = null;
+    try {
+      const { data } = await supabase.auth.getSession();
+      accessToken = data?.session?.access_token || null;
+    } catch {
+      accessToken = null;
+    }
+
+    let result;
+    try {
+      result = await triggerFitJourneyEmailAutomation({
+        workflowType,
+        recipientEmail,
+        timezone,
+        accessToken,
+        payload: {
+          memberName: this.state.profile?.name || 'Member',
+          programName: fj.activeProgram?.name || 'FitJourney Plan',
+          workoutsLogged: (fj.workoutLogs || []).length,
+        },
+      });
+    } catch {
+      result = {
+        ok: false,
+        status: 'unconfigured',
+        message:
+          'Serverless endpoint /api/fitjourney-automation is not reachable in local static Vite preview; deploy on Vercel with N8N_WEBHOOK_BASE_URL to enable live Gmail delivery.',
+      };
+    }
+
+    const deliveryEntry = {
+      id: `fj-deliv-${Date.now()}`,
+      workflowType,
+      status: result.status || (result.ok ? 'sent' : 'unconfigured'),
+      responseMessage: result.message || 'Workflow dispatch processed.',
+      createdAt: new Date().toISOString(),
+    };
+
+    this._updateFitJourney((prevFj) => ({
+      emailDeliveries: [deliveryEntry, ...(prevFj.emailDeliveries || [])].slice(0, 20),
+    }));
+
+    return deliveryEntry;
   }
 }
 

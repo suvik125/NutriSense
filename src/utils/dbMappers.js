@@ -21,6 +21,7 @@ export function mapUserProfileToRow(userId, state) {
     name: state.profile.name,
     email: state.profile.email,
     avatar_initials: state.profile.avatarInitials || deriveInitials(state.profile.name),
+    avatar_url: typeof state.profile.avatarUrl === 'string' ? state.profile.avatarUrl : '',
     theme: state.theme === 'light' ? 'light' : 'dark',
     illness_mode: state.profile.illnessMode || 'none',
     selected_planner_day: state.selectedPlannerDay || 'Wed',

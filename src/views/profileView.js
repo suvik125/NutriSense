@@ -16,6 +16,12 @@ import {
   validateHealthProfile,
   validatePersonalProfile,
 } from '../utils/profileValidation.js';
+import {
+  isSafeAvatarUrl,
+  processAvatarFileToSquare,
+  renderUserAvatar,
+  validateAvatarFile,
+} from '../utils/avatar.js';
 
 const JOB_LABELS = {
   desk: 'Desk / Sedentary Work',
@@ -48,6 +54,7 @@ let personalSaving = false;
 let personalDraft = null;
 let personalError = '';
 let personalSuccess = '';
+let avatarUploading = false;
 
 // Health section edit state
 let healthEditing = false;
@@ -198,8 +205,48 @@ export function renderProfileView(state) {
       <section class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-7 space-y-6">
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-5">
           <div class="flex items-center gap-4 min-w-0">
-            <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#B8F527] text-zinc-950 font-display text-xl sm:text-2xl font-bold flex items-center justify-center shrink-0">
-              ${escapeHtml(profile.avatarInitials || 'NS')}
+            <div class="relative shrink-0">
+              <input
+                id="profile-avatar-file-input"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                class="sr-only"
+                aria-label="Upload profile photo"
+              />
+              <button
+                type="button"
+                data-action="upload-avatar"
+                ${avatarUploading ? 'disabled' : ''}
+                title="Upload profile photo"
+                aria-label="Upload profile photo"
+                class="group relative block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8F527] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#131518] cursor-pointer disabled:opacity-75 disabled:cursor-wait"
+              >
+                ${renderUserAvatar(profile, {
+                  sizeClass: 'w-14 h-14 sm:w-16 sm:h-16',
+                  roundedClass: 'rounded-2xl',
+                  textClass: 'font-display text-xl sm:text-2xl font-bold',
+                  bgClass: 'bg-[#B8F527] text-zinc-950',
+                  alt: `${profile.name || 'Member'} profile photo`,
+                  extraClass:
+                    'ring-2 ring-transparent group-hover:ring-[#B8F527]/80 transition-all shadow-sm',
+                  dataAttr: 'data-profile-header-avatar',
+                })}
+                <span
+                  aria-hidden="true"
+                  class="pointer-events-none absolute inset-0 rounded-2xl bg-zinc-950/0 group-hover:bg-zinc-950/25 transition-colors flex items-center justify-center"
+                >
+                  ${
+                    avatarUploading
+                      ? '<span class="w-5 h-5 rounded-full border-2 border-white/90 border-t-transparent animate-spin"></span>'
+                      : ''
+                  }
+                </span>
+                <span
+                  aria-hidden="true"
+                  data-avatar-plus-badge
+                  class="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-zinc-950 dark:bg-[#B8F527] text-[#B8F527] dark:text-zinc-950 border-2 border-white dark:border-[#131518] flex items-center justify-center text-sm font-extrabold leading-none shadow-md group-hover:scale-110 transition-transform"
+                >${avatarUploading ? '·' : '+'}</span>
+              </button>
             </div>
             <div class="min-w-0">
               <p class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">Account &amp; Wellness Settings</p>
@@ -371,11 +418,38 @@ function renderPersonalSection(state, colSpanClass) {
               <div class="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">Authentication-managed · Read-only</div>
             </dd>
           </div>
-          <div class="py-3 flex items-center justify-between gap-4">
+          <div class="py-3 flex items-center justify-between gap-4 flex-wrap">
             <dt class="text-xs font-medium text-zinc-500 dark:text-zinc-400">Profile Avatar Badge</dt>
-            <dd class="flex items-center gap-2 font-mono-num text-xs font-bold text-zinc-900 dark:text-white">
-              <span class="w-6 h-6 rounded-full bg-[#B8F527] text-zinc-950 flex items-center justify-center text-[10px]">${escapeHtml(profile.avatarInitials || 'NS')}</span>
-              <span>Auto-derived initials</span>
+            <dd class="flex items-center gap-2.5 flex-wrap justify-end">
+              <div class="flex items-center gap-2 font-mono-num text-xs font-bold text-zinc-900 dark:text-white">
+                ${renderUserAvatar(profile, {
+                  sizeClass: 'w-7 h-7',
+                  roundedClass: 'rounded-full',
+                  textClass: 'text-[10px] font-bold',
+                  bgClass: 'bg-[#B8F527] text-zinc-950',
+                  alt: `${profile.name || 'Member'} avatar badge`,
+                  dataAttr: 'data-personal-avatar-badge',
+                })}
+                <span>${isSafeAvatarUrl(profile.avatarUrl) ? 'Uploaded photo' : 'Auto-derived initials'}</span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-action="upload-avatar"
+                  ${avatarUploading ? 'disabled' : ''}
+                  class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-zinc-100 hover:bg-zinc-200 dark:bg-[#1E2128] dark:hover:bg-[#272B34] text-zinc-800 dark:text-zinc-200 transition-colors cursor-pointer disabled:opacity-60"
+                >${avatarUploading ? 'Saving...' : isSafeAvatarUrl(profile.avatarUrl) ? 'Change Photo' : 'Upload Photo'}</button>
+                ${
+                  isSafeAvatarUrl(profile.avatarUrl)
+                    ? `<button
+                        type="button"
+                        data-action="remove-avatar"
+                        ${avatarUploading ? 'disabled' : ''}
+                        class="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer disabled:opacity-60"
+                      >Remove Photo</button>`
+                    : ''
+                }
+              </div>
             </dd>
           </div>
           <div class="py-3 flex items-center justify-between gap-4">
@@ -408,6 +482,42 @@ function renderPersonalSection(state, colSpanClass) {
       ${feedbackHtml}
 
       <form id="personal-profile-form" class="space-y-4" novalidate>
+        <div class="flex items-center justify-between gap-3 p-3 rounded-2xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36]">
+          <div class="flex items-center gap-3 min-w-0">
+            ${renderUserAvatar(profile, {
+              sizeClass: 'w-11 h-11',
+              roundedClass: 'rounded-xl',
+              textClass: 'font-display text-sm font-bold',
+              bgClass: 'bg-[#B8F527] text-zinc-950',
+              alt: `${profile.name || 'Member'} profile photo preview`,
+            })}
+            <div class="min-w-0">
+              <p class="text-xs font-semibold text-zinc-900 dark:text-white">Profile Photo</p>
+              <p class="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                ${isSafeAvatarUrl(profile.avatarUrl) ? 'Synced across Profile, FitJourney & Navbar' : 'JPEG, PNG, or WebP (max 5 MB)'}
+              </p>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-action="upload-avatar"
+              ${avatarUploading ? 'disabled' : ''}
+              class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-200/80 hover:bg-zinc-300/80 dark:bg-[#252932] dark:hover:bg-[#2F3440] text-zinc-900 dark:text-white transition-colors cursor-pointer disabled:opacity-60"
+            >${avatarUploading ? 'Saving...' : isSafeAvatarUrl(profile.avatarUrl) ? 'Change' : 'Upload'}</button>
+            ${
+              isSafeAvatarUrl(profile.avatarUrl)
+                ? `<button
+                    type="button"
+                    data-action="remove-avatar"
+                    ${avatarUploading ? 'disabled' : ''}
+                    class="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer disabled:opacity-60"
+                  >Remove</button>`
+                : ''
+            }
+          </div>
+        </div>
+
         <div>
           <label for="profile-name" class="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">Full Name</label>
           <input
@@ -546,12 +656,24 @@ function renderHealthSection(state, colSpanClass) {
     return `
       <section id="health-profile-section" class="${colSpanClass} rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-7 space-y-5">
         <div class="flex items-start justify-between gap-4">
-          <div>
-            <p class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">Section B</p>
-            <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white mt-0.5">Health Profile Information</h2>
-            <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-              Biometrics, activity, fitness goals, health considerations, and allergens synced with Calculator and Meal Planner.
-            </p>
+          <div class="flex items-start gap-3.5 min-w-0">
+            ${renderUserAvatar(profile, {
+              sizeClass: 'w-11 h-11',
+              roundedClass: 'rounded-xl',
+              textClass: 'font-display text-sm font-bold',
+              bgClass: 'bg-[#B8F527] text-zinc-950',
+              borderClass: 'border border-zinc-200 dark:border-[#2C303A]',
+              alt: `${profile.name || 'Member'} health profile avatar`,
+              extraClass: 'mt-0.5',
+              dataAttr: 'data-health-profile-avatar',
+            })}
+            <div class="min-w-0">
+              <p class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">Section B</p>
+              <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white mt-0.5">Health Profile Information</h2>
+              <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                Biometrics, activity, fitness goals, health considerations, and allergens synced with Calculator and Meal Planner.
+              </p>
+            </div>
           </div>
           <button
             type="button"
@@ -629,10 +751,22 @@ function renderHealthSection(state, colSpanClass) {
   return `
     <section id="health-profile-section" class="${colSpanClass} rounded-3xl bg-white dark:bg-[#131518] border border-[#B8F527]/50 p-5 sm:p-7 space-y-5">
       <div class="flex items-start justify-between gap-4">
-        <div>
-          <p class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">Section B · Editing</p>
-          <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white mt-0.5">Health Profile Information</h2>
-          <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Saving recalculates daily nutrition targets and updates your adaptive meal plan.</p>
+        <div class="flex items-start gap-3.5 min-w-0">
+          ${renderUserAvatar(profile, {
+            sizeClass: 'w-11 h-11',
+            roundedClass: 'rounded-xl',
+            textClass: 'font-display text-sm font-bold',
+            bgClass: 'bg-[#B8F527] text-zinc-950',
+            borderClass: 'border border-zinc-200 dark:border-[#2C303A]',
+            alt: `${profile.name || 'Member'} health profile avatar`,
+            extraClass: 'mt-0.5',
+            dataAttr: 'data-health-profile-avatar',
+          })}
+          <div class="min-w-0">
+            <p class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">Section B · Editing</p>
+            <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white mt-0.5">Health Profile Information</h2>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Saving recalculates daily nutrition targets and updates your adaptive meal plan.</p>
+          </div>
         </div>
       </div>
 
@@ -796,6 +930,75 @@ export function bindProfileViewEvents(root, rerender) {
       rerender();
     })
   );
+
+  // Profile avatar upload & remove controls
+  const avatarFileInput = root.querySelector('#profile-avatar-file-input');
+  root.querySelectorAll('[data-action="upload-avatar"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (avatarUploading) return;
+      avatarFileInput?.click();
+    });
+  });
+
+  avatarFileInput?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const validation = validateAvatarFile(file);
+    if (!validation.valid) {
+      showToast(validation.error, 'error');
+      e.target.value = '';
+      return;
+    }
+
+    avatarUploading = true;
+    personalError = '';
+    personalSuccess = '';
+    rerender();
+
+    try {
+      const processed = await processAvatarFileToSquare(file);
+      const res = await store.uploadUserAvatar(processed);
+      avatarUploading = false;
+      if (!res?.ok) {
+        personalError = res?.error || 'Unable to upload profile photo. Please try again.';
+        showToast(personalError, 'error');
+      } else {
+        personalSuccess = 'Profile photo saved and synced across NutriSense & FitJourney.';
+        showToast('Profile photo updated');
+      }
+      rerender();
+    } catch (err) {
+      avatarUploading = false;
+      const msg = err?.message || 'Unable to process the selected image.';
+      personalError = msg;
+      showToast(msg, 'error');
+      rerender();
+    } finally {
+      e.target.value = '';
+    }
+  });
+
+  root.querySelectorAll('[data-action="remove-avatar"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (avatarUploading) return;
+      avatarUploading = true;
+      personalError = '';
+      personalSuccess = '';
+      rerender();
+
+      const res = await store.removeUserAvatar();
+      avatarUploading = false;
+      if (!res?.ok) {
+        personalError = res?.error || 'Could not remove profile photo.';
+        showToast(personalError, 'error');
+      } else {
+        personalSuccess = 'Profile photo removed — initials badge restored.';
+        showToast('Profile photo removed');
+      }
+      rerender();
+    });
+  });
 
   // Personal section controls
   root.querySelector('[data-action="edit-personal-profile"]')?.addEventListener('click', () => {

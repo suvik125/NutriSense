@@ -153,3 +153,318 @@
     color: #09090b !important;
   }
 }
+
+/* ============================================================================
+   NutriSense FitJourney — Strictly Isolated Scoped Theme (.fj-*)
+   Never modifies global NutriSense styles or broad tag selectors.
+   ============================================================================ */
+.fj-shell {
+  --fj-bg: #F4F7F3;
+  --fj-surface: #FFFFFF;
+  --fj-surface-2: #EEF3EC;
+  --fj-border: rgba(20, 48, 28, 0.12);
+  --fj-border-accent: rgba(101, 140, 10, 0.35);
+  --fj-neon: #658C0A;
+  --fj-neon-bright: #B9F43A;
+  --fj-neon-soft: rgba(185, 244, 58, 0.22);
+  --fj-green-2: #2F7D32;
+  --fj-text: #101A13;
+  --fj-muted: #536457;
+  background-color: var(--fj-bg);
+  color: var(--fj-text);
+  border: 1px solid var(--fj-border);
+  border-radius: 1.5rem;
+}
+
+.dark .fj-shell {
+  --fj-bg: #080D0A;
+  --fj-surface: #111914;
+  --fj-surface-2: #1A251D;
+  --fj-border: rgba(117, 214, 109, 0.16);
+  --fj-border-accent: rgba(185, 244, 58, 0.42);
+  --fj-neon: #B9F43A;
+  --fj-neon-bright: #B9F43A;
+  --fj-neon-soft: rgba(185, 244, 58, 0.14);
+  --fj-green-2: #75D66D;
+  --fj-text: #F4F7F2;
+  --fj-muted: #A7B0A5;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+.fj-card {
+  background-color: var(--fj-surface);
+  border: 1px solid var(--fj-border);
+  border-radius: 1.25rem;
+}
+
+.fj-card-glow {
+  background-color: var(--fj-surface);
+  border: 1px solid var(--fj-border-accent);
+  border-radius: 1.25rem;
+}
+
+.dark .fj-card-glow {
+  box-shadow: 0 0 0 1px rgba(185, 244, 58, 0.08), 0 12px 32px rgba(0, 0, 0, 0.38);
+}
+
+.fj-surface-2 {
+  background-color: var(--fj-surface-2);
+  border: 1px solid var(--fj-border);
+}
+
+.fj-hero-banner {
+  background: radial-gradient(circle at 78% 42%, rgba(185, 244, 58, 0.22), transparent 56%),
+    linear-gradient(135deg, #0B140E 0%, #111D15 55%, #09100C 100%);
+  border: 1px solid rgba(185, 244, 58, 0.24);
+  color: #F4F7F2;
+}
+
+:root:not(.dark) .fj-hero-banner {
+  box-shadow: 0 18px 38px -16px rgba(11, 20, 14, 0.3);
+}
+
+.fj-hero-progress-glass {
+  background: linear-gradient(145deg, rgba(22, 38, 27, 0.82) 0%, rgba(10, 19, 13, 0.72) 100%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(185, 244, 58, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(244, 247, 242, 0.08),
+    0 12px 28px rgba(0, 0, 0, 0.32),
+    0 0 26px rgba(185, 244, 58, 0.08);
+}
+
+.fj-cta-btn {
+  background-color: #B9F43A;
+  color: #080D0A;
+  font-weight: 700;
+  transition: transform 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.fj-cta-btn:hover {
+  background-color: #C7FA55;
+  box-shadow: 0 0 20px rgba(185, 244, 58, 0.32);
+}
+
+.fj-cta-btn:active {
+  transform: scale(0.98);
+}
+
+.fj-sidebar-item {
+  color: var(--fj-muted);
+  border: 1px solid transparent;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.fj-sidebar-item:hover {
+  background-color: var(--fj-surface-2);
+  color: var(--fj-text);
+}
+
+.fj-sidebar-item-active {
+  background-color: var(--fj-neon-soft);
+  border-color: var(--fj-border-accent);
+  color: var(--fj-text);
+  font-weight: 600;
+}
+
+.dark .fj-sidebar-item-active {
+  color: #B9F43A;
+}
+
+.fj-muscle-region {
+  cursor: pointer;
+  transition: opacity 150ms ease, filter 150ms ease, stroke-width 150ms ease;
+}
+
+.fj-muscle-region:hover,
+.fj-muscle-region:focus-visible {
+  outline: none;
+  filter: drop-shadow(0 0 8px rgba(185, 244, 58, 0.8));
+}
+
+.fj-muscle-region-selected {
+  stroke: #F4F7F2 !important;
+  stroke-width: 2.2 !important;
+  filter: drop-shadow(0 0 10px rgba(185, 244, 58, 0.9));
+}
+
+.fj-ring-glow {
+  filter: drop-shadow(0 0 10px rgba(185, 244, 58, 0.42));
+}
+
+.fj-hero-ring-glow {
+  filter: drop-shadow(0 0 11px rgba(185, 244, 58, 0.65));
+}
+
+.fj-hero-ring-halo {
+  background: radial-gradient(circle, rgba(185, 244, 58, 0.16) 0%, transparent 72%);
+}
+
+.fj-ex-photo-frame {
+  position: relative;
+  overflow: hidden;
+  background-color: #0b140e;
+}
+
+.fj-ex-photo-vignette {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(8, 13, 10, 0.06) 0%,
+    rgba(8, 13, 10, 0.14) 55%,
+    rgba(8, 13, 10, 0.56) 100%
+  );
+  box-shadow: inset 0 0 26px rgba(8, 13, 10, 0.34);
+}
+
+.fj-ex-photo-secondary {
+  opacity: 0;
+  transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.fj-ex-card-media:hover .fj-ex-photo-secondary,
+.fj-ex-card-media[data-fj-pos='finish'] .fj-ex-photo-secondary {
+  opacity: 1;
+}
+
+.fj-ex-pos-btn {
+  background: rgba(8, 13, 10, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(185, 244, 58, 0.38);
+  color: #f4f7f2;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.fj-ex-pos-btn:hover {
+  background: rgba(18, 30, 22, 0.92);
+  border-color: #b9f43a;
+  color: #b9f43a;
+}
+
+/* FitJourney Full-Width Header Bar & Highlighted Menu Trigger */
+.fj-topbar {
+  background: rgba(255, 255, 255, 0.88);
+  border: 1px solid var(--fj-border);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+}
+
+.dark .fj-topbar {
+  background: linear-gradient(135deg, rgba(17, 25, 20, 0.94) 0%, rgba(12, 19, 15, 0.92) 100%);
+  border-color: rgba(117, 214, 109, 0.2);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.fj-menu-trigger {
+  background: linear-gradient(135deg, #142619 0%, #1d3624 100%);
+  border: 1.5px solid #84cc16;
+  color: #f4f7f2;
+  box-shadow: 0 4px 16px rgba(20, 38, 25, 0.2), 0 0 0 1px rgba(185, 244, 58, 0.22);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 160ms ease,
+    background 160ms ease,
+    border-color 160ms ease;
+}
+
+.fj-menu-trigger:hover {
+  background: linear-gradient(135deg, #1a3321 0%, #24472e 100%);
+  border-color: #b9f43a;
+  box-shadow: 0 8px 22px rgba(101, 140, 10, 0.28), 0 0 0 2px rgba(185, 244, 58, 0.35);
+  transform: translateY(-1px);
+}
+
+.fj-menu-trigger:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.fj-menu-trigger:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(185, 244, 58, 0.55);
+}
+
+.dark .fj-menu-trigger {
+  background: linear-gradient(135deg, rgba(185, 244, 58, 0.2) 0%, rgba(117, 214, 109, 0.1) 100%);
+  border: 1.5px solid rgba(185, 244, 58, 0.85);
+  color: #f4f7f2;
+  box-shadow:
+    0 0 0 1px rgba(185, 244, 58, 0.16),
+    0 6px 22px rgba(185, 244, 58, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.dark .fj-menu-trigger:hover {
+  background: linear-gradient(135deg, rgba(185, 244, 58, 0.3) 0%, rgba(117, 214, 109, 0.16) 100%);
+  border-color: #b9f43a;
+  box-shadow:
+    0 0 0 1px rgba(185, 244, 58, 0.32),
+    0 8px 26px rgba(185, 244, 58, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  transform: translateY(-1px);
+}
+
+.fj-menu-trigger-icon {
+  color: #b9f43a;
+}
+
+.fj-active-tab-pill {
+  background: var(--fj-surface-2);
+  border: 1px solid var(--fj-border);
+  color: var(--fj-text);
+}
+
+.dark .fj-active-tab-pill {
+  background: rgba(26, 37, 29, 0.85);
+  border-color: rgba(117, 214, 109, 0.24);
+}
+
+/* FitJourney Glassmorphic Collapsible Slide-Over Drawer */
+.fj-drawer-overlay {
+  pointer-events: none;
+  visibility: hidden;
+  transition: visibility 220ms ease;
+}
+
+.fj-drawer-overlay.fj-drawer-open {
+  pointer-events: auto;
+  visibility: visible;
+}
+
+.fj-drawer-backdrop {
+  background: rgba(5, 11, 7, 0.56);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.fj-drawer-overlay.fj-drawer-open .fj-drawer-backdrop {
+  opacity: 1;
+}
+
+.fj-drawer-panel {
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--fj-border);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.2);
+  transform: translateX(calc(-100% - 24px));
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark .fj-drawer-panel {
+  background: linear-gradient(165deg, rgba(16, 26, 19, 0.96) 0%, rgba(9, 15, 11, 0.97) 100%);
+  border: 1px solid rgba(185, 244, 58, 0.28);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(185, 244, 58, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.fj-drawer-overlay.fj-drawer-open .fj-drawer-panel {
+  transform: translateX(0);
+}
+
+

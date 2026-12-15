@@ -14,6 +14,8 @@ import { renderMyFoodsView, bindMyFoodsViewEvents } from './views/myFoodsView.js
 import { renderProfileView, bindProfileViewEvents } from './views/profileView.js';
 import { renderDocsView, bindDocsViewEvents } from './views/docsView.js';
 import { renderCommunityView } from './views/communityView.js';
+import { renderFitJourneyView, bindFitJourneyViewEvents } from './views/fitjourneyView.js';
+import { cleanupLiveWorkoutModal } from './components/fitjourney/liveWorkoutModal.js';
 import {
   renderFloatingCommunityButton,
   bindFloatingCommunityButtonEvents,
@@ -61,6 +63,9 @@ function renderApp() {
     case 'community':
       viewHtml = renderCommunityView(state, ui);
       break;
+    case 'fitjourney':
+      viewHtml = renderFitJourneyView(state, ui);
+      break;
     case 'home':
     default:
       viewHtml = renderHomeView(state, ui);
@@ -68,7 +73,7 @@ function renderApp() {
   }
 
   appRoot.innerHTML = `
-    <div class="min-h-screen flex flex-col bg-zinc-50 text-zinc-900 dark:bg-[#090A0C] dark:text-zinc-100 pb-24 md:pb-10 transition-colors duration-150">
+    <div class="min-h-screen flex flex-col bg-zinc-50 text-zinc-900 dark:bg-[#090A0C] dark:text-zinc-100 pb-24 lg:pb-10 transition-colors duration-150">
       ${renderHeaderNav(state)}
 
       <main id="main-content" class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-8">
@@ -96,6 +101,10 @@ function renderApp() {
   bindFloatingCommunityButtonEvents(appRoot);
   bindModalsAndAssistantEvents(appRoot);
 
+  if (state.activeView !== 'fitjourney') {
+    cleanupLiveWorkoutModal({ pauseIfOpen: true, store });
+  }
+
   switch (state.activeView) {
     case 'calculator':
       bindCalculatorViewEvents(appRoot, renderApp);
@@ -116,6 +125,9 @@ function renderApp() {
       bindDocsViewEvents(appRoot, renderApp);
       break;
     case 'community':
+      break;
+    case 'fitjourney':
+      bindFitJourneyViewEvents(appRoot, renderApp);
       break;
     case 'home':
     default:
@@ -147,6 +159,8 @@ if (params.get('autostart') === '1') {
   store.setState({ activeView: 'docs' });
 } else if (pathname === '/community') {
   store.setState({ activeView: 'community' });
+} else if (pathname === '/fitjourney') {
+  store.setState({ activeView: 'fitjourney' });
 } else if (pathname === '/profile') {
   if (store.getState().isDemoMode) {
     store.setState({ activeView: 'profile' });
@@ -157,7 +171,7 @@ if (params.get('autostart') === '1') {
   const requestedView =
     params.get('view') ||
     (pathname === '/myfoods' ? 'myfoods' : pathname === '/profile' ? 'profile' : null);
-  if (requestedView && ['home', 'calculator', 'planner', 'scanner', 'myfoods', 'profile', 'docs', 'community'].includes(requestedView)) {
+  if (requestedView && ['home', 'calculator', 'planner', 'scanner', 'myfoods', 'fitjourney', 'profile', 'docs', 'community'].includes(requestedView)) {
     if (requestedView === 'myfoods' || requestedView === 'profile') {
       store.setView(requestedView);
     } else {
@@ -211,12 +225,15 @@ window.addEventListener('popstate', () => {
     store.setState({ activeView: 'docs' });
   } else if (window.location.pathname === '/community') {
     store.setState({ activeView: 'community' });
+  } else if (window.location.pathname === '/fitjourney') {
+    store.setState({ activeView: 'fitjourney' });
   } else {
     store.setUI({ authModalOpen: false, authPrefillEmail: '', authSuccessMessage: '' });
     if (
       store.getState().activeView === 'docs' ||
       store.getState().activeView === 'profile' ||
-      store.getState().activeView === 'community'
+      store.getState().activeView === 'community' ||
+      store.getState().activeView === 'fitjourney'
     ) {
       store.setState({ activeView: 'home' });
     }
