@@ -86,7 +86,7 @@ function createWelcomeChatMessage() {
   return {
     id: 'chat-welcome',
     role: 'assistant',
-    text: 'Hello! I am **NutriSense AI Copilot** (RAG + System Control). Ask me about Bangladeshi/global food nutrition, control your meal plan, log water or meals, activate illness recovery mode, or export your data as an **A4 PDF**.',
+    text: 'Hello! I am **NutriSense AI Copilot** (Groq Fast RAG + System Control). Ask me in **বাংলা, Banglish, or English** about Bangladeshi/global food calories, how many grams (`mno g`) you should eat for your profile, log water or meals, activate recovery mode, or export an **A4 PDF**.',
     timeLabel: 'Now',
   };
 }
