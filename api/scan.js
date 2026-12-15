@@ -197,15 +197,40 @@ function sanitizeVisionPayload(parsed, model) {
   };
 }
 
-function buildVisionPrompt(userAllergies = []) {
+function formatProfileContextForPrompt(profileContext) {
+  if (!profileContext || typeof profileContext !== 'object') {
+    return 'Standard adult profile (no specific conditions provided)';
+  }
+  const parts = [];
+  if (profileContext.age) parts.push(`Age: ${Number(profileContext.age)} yrs`);
+  if (profileContext.weightKg) parts.push(`Weight: ${Number(profileContext.weightKg)} kg`);
+  if (profileContext.heightCm) parts.push(`Height: ${Number(profileContext.heightCm)} cm`);
+  if (profileContext.goal) parts.push(`Goal: ${String(profileContext.goal).slice(0, 40)}`);
+  if (Array.isArray(profileContext.healthConditions) && profileContext.healthConditions.length > 0) {
+    parts.push(`Conditions: ${profileContext.healthConditions.slice(0, 8).join(', ')}`);
+  }
+  if (profileContext.illnessMode && profileContext.illnessMode !== 'none') {
+    parts.push(`Active Recovery Mode: ${String(profileContext.illnessMode).slice(0, 30)}`);
+  }
+  if (profileContext.mealSlot && profileContext.slotTargetKcal) {
+    parts.push(
+      `Target ${String(profileContext.mealSlot)} budget: ~${Number(profileContext.slotTargetKcal)} kcal (Daily target ${Number(profileContext.dailyTargetKcal) || 2000} kcal, remaining today ${Number(profileContext.remainingDailyKcal) || 0} kcal)`
+    );
+  }
+  return parts.join(' · ') || 'Standard adult profile';
+}
+
+function buildVisionPrompt(userAllergies = [], profileContext = null) {
   const allergyText =
     Array.isArray(userAllergies) && userAllergies.length > 0
       ? userAllergies.join(', ')
       : 'None specified';
+  const profileSummary = formatProfileContextForPrompt(profileContext);
 
   return `You are NutriSense Vision AI, a clinical-grade nutritionist specializing in Bangladeshi, South Asian, and global cuisines. Take your time and prioritize accuracy over speed.
 
 USER ALLERGIES TO WATCH FOR: ${allergyText}
+USER PROFILE FOR PERSONALIZED NOTE ONLY: ${profileSummary}
 
 STEP-BY-STEP ANALYSIS PROTOCOL:
 1. FULL PLATE INVENTORY: Carefully inspect every region of the photo (main plate, small bowls, side dishes, salads, sauces, chutneys, bhorta, lemon wedges, drinks). List EVERY distinct edible food item or beverage separately. Never merge distinct dishes into one generic label. If no food/drink exists, set "isFood": false and "items": [].
@@ -213,13 +238,15 @@ STEP-BY-STEP ANALYSIS PROTOCOL:
    - For Bangladeshi/South Asian dishes, examine grain type, spice/oil color, cut of meat/fish, and garnishes carefully (e.g., distinguish Kacchi Biryani vs Beef Tehari vs Morog Polao; Ilish vs Rui/Katla; Masoor Dal vs Mug Dal; Bhuna Khichuri vs Plain Rice; Aloo/Begun/Shutki Bhorta).
    - Include both English and Bengali script for Bangladeshi/South Asian items (e.g., "Steamed White Rice (সাদা ভাত)", "Rui Fish Curry (রুই মাছের ঝোল)", "Bhuna Khichuri (ভুনা খিচুড়ি)", "Aloo Bhorta (আলু ভর্তা)"). Use clear English names for global dishes.
    - Be honest with "confidence" (40-99): if two dishes look very similar visually (e.g. beef vs mutton curry), report 65-80 instead of exaggerating.
-3. REALISTIC PORTION & COOKED WEIGHT:
-   - Estimate cooked weight in grams ("estimatedWeightG") using visual scale cues (plate diameter ~25cm, cutlery, bowl depth, visible piece count).
+3. REALISTIC PORTION & COOKED WEIGHT (WHAT IS ACTUALLY IN THE PHOTO):
+   - Always report the REAL visual amount on the plate in "estimatedWeightG" and "portion" using visual scale cues (plate diameter ~25cm, cutlery, bowl depth, visible piece count). Do NOT distort what is visually on the plate based on the user's profile.
    - Account for realistic cooking oil, ghee, butter, or thick gravy visible in the dish.
 4. MATHEMATICAL MACRO CONSISTENCY:
-   - Calculate realistic proteinG, carbsG, fatG, fiberG, sodiumMg, and ironMg for the exact estimatedWeightG.
+   - Calculate realistic proteinG, carbsG, fatG, fiberG, sodiumMg, and ironMg for the exact visual estimatedWeightG.
    - Verify that "calories" closely matches (proteinG * 4) + (carbsG * 4) + (fatG * 9) within +-10%.
-5. ALLERGENS & BOUNDING BOXES:
+5. PERSONALIZED NUTRITION NOTE:
+   - In "nutritionNote", write 1-2 concise, practical clinical sentences tailored to USER PROFILE FOR PERSONALIZED NOTE ONLY (their age, weight, goal, health conditions, active illness mode, and meal budget).
+6. ALLERGENS & BOUNDING BOXES:
    - For "allergens", use ONLY values from: ["Dairy", "Gluten", "Peanuts", "Tree Nuts", "Shellfish", "Soy", "Eggs", "Fish"].
    - Provide tight "box_2d" coordinates as [ymin, xmin, ymax, xmax] normalized on a 0-1000 integer scale around each specific food item.
 
@@ -387,6 +414,8 @@ export default async function handler(req, res) {
     let imageBase64 = String(body.imageBase64 || '').trim();
     let mimeType = String(body.mimeType || 'image/jpeg').trim();
     const userAllergies = Array.isArray(body.userAllergies) ? body.userAllergies : [];
+    const profileContext =
+      body.profileContext && typeof body.profileContext === 'object' ? body.profileContext : null;
 
     if (imageBase64.startsWith('data:')) {
       const match = /^data:([^;]+);base64,(.+)$/i.exec(imageBase64);
@@ -404,7 +433,7 @@ export default async function handler(req, res) {
       return res.status(413).json({ error: 'Image is too large. Please upload a smaller photo.' });
     }
 
-    const prompt = buildVisionPrompt(userAllergies);
+    const prompt = buildVisionPrompt(userAllergies, profileContext);
     const preferredModel = cleanEnv(process.env.GEMINI_VISION_MODEL) || 'gemini-3.5-flash-lite';
     const candidates = Array.from(
       new Set([
