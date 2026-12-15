@@ -9,9 +9,14 @@ import {
   NUTRI_NOTES,
   RECOVERY_MEALS,
 } from '../data/catalog.js';
-import { YOLO_NUTRITION_DB } from '../data/yoloFoodCatalog.js';
+import { YOLO_NUTRITION_DB, resolveNutritionFromKey } from '../data/yoloFoodCatalog.js';
 import { RAG_FOOD_ITEMS, buildMenusForFoodItem } from '../data/ragFoodRecipeKb.js';
 import { findAllergyConflicts, getTodayISO, summarizeDailyLogs } from '../utils/nutrition.js';
+import {
+  MEAL_SLOT_ORDER,
+  computeMealSlotBudget,
+  recommendMealPortions,
+} from '../utils/portionAdvisor.js';
 
 const STOP_WORDS = new Set([
   'the', 'is', 'am', 'are', 'was', 'were', 'be', 'been', 'to', 'of', 'and', 'in', 'that', 'have',
@@ -99,6 +104,74 @@ const SYNONYM_MAP = {
   halwa: ['gajorer_halwa', 'boot_er_halwa', 'suji_halwa'],
   fuchka: ['fuchka', 'chotpoti'],
   achar: ['achar_pickles', 'pickle', 'sodium'],
+  // Expanded Banglish & Bangla spelling variants + health/slot terms
+  vaat: ['rice', 'plain_rice', 'steamed'],
+  bhat: ['rice', 'plain_rice', 'steamed'],
+  mas: ['fish', 'rohu', 'rui', 'ilish', 'curry'],
+  machh: ['fish', 'rohu', 'rui', 'ilish', 'curry'],
+  mangsho: ['meat', 'chicken', 'beef', 'mutton', 'curry'],
+  mangso: ['meat', 'chicken', 'beef', 'mutton', 'curry'],
+  'মাংস': ['meat', 'chicken', 'beef', 'mutton'],
+  khasi: ['mutton', 'kacchi_biryani'],
+  'খাসি': ['mutton', 'kacchi_biryani'],
+  biriyani: ['kacchi_biryani', 'chicken_biryani', 'biryani'],
+  'বিরিয়ানি': ['kacchi_biryani', 'chicken_biryani', 'biryani'],
+  'বিরিয়ানি': ['kacchi_biryani', 'chicken_biryani', 'biryani'],
+  porota: ['roti_paratha', 'paratha', 'porotha'],
+  parata: ['roti_paratha', 'paratha'],
+  'পরোটা': ['roti_paratha', 'paratha'],
+  roti: ['roti_paratha', 'roti'],
+  vorta: ['alu_bhorta_platter', 'bhorta', 'mashed'],
+  vaji: ['bhaji', 'vegetable', 'fried'],
+  sobji: ['vegetable', 'vegetables', 'fiber', 'bhaji'],
+  sak: ['shak_bhaji', 'spinach', 'iron', 'greens'],
+  alu: ['potato', 'alu_bhorta_platter', 'aloo'],
+  aloo: ['potato', 'alu_bhorta_platter'],
+  'আলু': ['potato', 'alu_bhorta_platter'],
+  daal: ['masoor_dal', 'lentil', 'moong'],
+  sutki: ['shutki', 'sodium', 'fish'],
+  shutki: ['shutki', 'sodium', 'fish'],
+  'শুঁটকি': ['shutki', 'sodium', 'fish'],
+  singri: ['chingri_malaikari', 'shrimp', 'prawn', 'shellfish'],
+  chingri: ['chingri_malaikari', 'shrimp', 'prawn', 'shellfish'],
+  'চিংড়ি': ['chingri_malaikari', 'shrimp', 'prawn', 'shellfish'],
+  'চিংড়ি': ['chingri_malaikari', 'shrimp', 'prawn', 'shellfish'],
+  misti: ['sweet', 'sugar', 'dessert'],
+  mishti: ['sweet', 'sugar', 'dessert'],
+  'মিষ্টি': ['sweet', 'sugar', 'dessert'],
+  sugar: ['diabetes', 'blood', 'sugar', 'carbs', 'fiber'],
+  suger: ['diabetes', 'blood', 'sugar', 'carbs', 'fiber'],
+  diabetis: ['diabetes', 'blood', 'sugar', 'carbs', 'fiber'],
+  'ডায়াবেটিস': ['diabetes', 'blood', 'sugar', 'carbs', 'fiber'],
+  'ডায়াবেটিস': ['diabetes', 'blood', 'sugar', 'carbs', 'fiber'],
+  'সুগার': ['diabetes', 'blood', 'sugar', 'carbs', 'fiber'],
+  peshar: ['hypertension', 'sodium', 'salt', 'bp'],
+  presar: ['hypertension', 'sodium', 'salt', 'bp'],
+  preasure: ['hypertension', 'sodium', 'salt', 'bp'],
+  bp: ['hypertension', 'sodium', 'salt', 'bp'],
+  'প্রেশার': ['hypertension', 'sodium', 'salt', 'bp'],
+  kolesterol: ['cholesterol', 'fat', 'lean'],
+  chorbi: ['fat', 'loss', 'cholesterol', 'calories'],
+  'চর্বি': ['fat', 'loss', 'cholesterol'],
+  rokto: ['anemia', 'iron', 'spinach'],
+  'রক্তশূন্যতা': ['anemia', 'iron', 'spinach'],
+  sokal: ['breakfast'],
+  shokal: ['breakfast'],
+  'সকাল': ['breakfast'],
+  'দুপুর': ['lunch'],
+  bikal: ['snack'],
+  'বিকাল': ['snack'],
+  raat: ['dinner'],
+  'রাত': ['dinner'],
+  calori: ['calories', 'kcal'],
+  kalori: ['calories', 'kcal'],
+  gram: ['portion', 'grams', 'serving'],
+  poriman: ['portion', 'grams', 'serving'],
+  'পরিমাণ': ['portion', 'grams', 'serving'],
+  komano: ['fat', 'loss', 'calories'],
+  komate: ['fat', 'loss', 'calories'],
+  barano: ['muscle', 'gain', 'protein'],
+  barate: ['muscle', 'gain', 'protein'],
 };
 
 const DAY_TOKEN_MAP = {
@@ -117,6 +190,44 @@ const BM25_B = 0.7;
 
 let staticIndexCache = null;
 
+function stripBanglishSuffix(word) {
+  if (!word || word.length < 5 || !/^[a-z]+$/.test(word)) return word;
+  const suffixes = ['gulo', 'gula', 'khana', 'tar', 'tir', 'der', 'er', 'ta', 'ti', 'te', 'ke'];
+  for (let i = 0; i < suffixes.length; i += 1) {
+    const suf = suffixes[i];
+    if (word.endsWith(suf) && word.length - suf.length >= 3) {
+      return word.slice(0, -suf.length);
+    }
+  }
+  if (word.endsWith('r') && /[aeiou]r$/.test(word) && word.length >= 5) {
+    return word.slice(0, -1);
+  }
+  return word;
+}
+
+function phoneticBanglishKey(word) {
+  if (!word || word.length < 3 || !/^[a-z]+$/.test(word)) return '';
+  const normalized = word
+    .replace(/bh/g, 'b')
+    .replace(/v/g, 'b')
+    .replace(/chh/g, 's')
+    .replace(/ch/g, 's')
+    .replace(/sh/g, 's')
+    .replace(/ph/g, 'f')
+    .replace(/kh/g, 'k')
+    .replace(/gh/g, 'g')
+    .replace(/th/g, 't')
+    .replace(/dh/g, 'd')
+    .replace(/aa/g, 'a')
+    .replace(/ee/g, 'i')
+    .replace(/oo/g, 'u')
+    .replace(/iy/g, 'i')
+    .replace(/ou/g, 'o')
+    .replace(/ow/g, 'o')
+    .replace(/(.)\1+/g, '$1');
+  return normalized.length >= 3 ? `ph_${normalized}` : '';
+}
+
 function tokenize(text) {
   const rawTokens = String(text || '')
     .toLowerCase()
@@ -126,17 +237,14 @@ function tokenize(text) {
     .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
 
   const expanded = [];
-  for (let i = 0; i < rawTokens.length; i += 1) {
-    const tok = rawTokens[i];
-    expanded.push(tok);
+  const pushWithSynonyms = (candidate) => {
+    if (!candidate || candidate.length < 2 || STOP_WORDS.has(candidate)) return;
+    expanded.push(candidate);
 
-    if (tok.includes('_')) {
-      tok.split('_').forEach((part) => {
-        if (part.length >= 2 && !STOP_WORDS.has(part)) expanded.push(part);
-      });
-    }
+    const ph = phoneticBanglishKey(candidate);
+    if (ph) expanded.push(ph);
 
-    const syns = SYNONYM_MAP[tok];
+    const syns = SYNONYM_MAP[candidate];
     if (syns) {
       for (let j = 0; j < syns.length; j += 1) {
         const s = syns[j];
@@ -147,6 +255,24 @@ function tokenize(text) {
           });
         }
       }
+    }
+  };
+
+  for (let i = 0; i < rawTokens.length; i += 1) {
+    const tok = rawTokens[i];
+    pushWithSynonyms(tok);
+
+    const stripped = stripBanglishSuffix(tok);
+    if (stripped && stripped !== tok) {
+      pushWithSynonyms(stripped);
+    }
+
+    if (tok.includes('_')) {
+      tok.split('_').forEach((part) => {
+        if (part.length >= 2 && !STOP_WORDS.has(part)) {
+          pushWithSynonyms(part);
+        }
+      });
     }
   }
   return expanded;
@@ -309,6 +435,26 @@ function detectMentionedDay(rawQueryLower, fallbackDay) {
   return DAYS_OF_WEEK.includes(fallbackDay) ? fallbackDay : 'Mon';
 }
 
+function detectQueryMealSlot(rawQueryLower) {
+  if (/\b(breakfast|sokal|shokal|sokale|shokale|nasta)\b|সকাল|নাস্তা/i.test(rawQueryLower)) {
+    return 'Breakfast';
+  }
+  if (/\b(snack|snacks|bikal|bikale|sondha|shondha)\b|বিকাল|বিকেল|সন্ধ্যা/i.test(rawQueryLower)) {
+    return 'Snack';
+  }
+  if (/\b(dinner|raat|rat|raate|rate|supper)\b|রাত|ডিনার/i.test(rawQueryLower)) {
+    return 'Dinner';
+  }
+  if (/\b(lunch|dupur|dupure)\b|দুপুর|লাঞ্চ/i.test(rawQueryLower)) {
+    return 'Lunch';
+  }
+  const hr = new Date().getHours();
+  if (hr < 11) return 'Breakfast';
+  if (hr < 15) return 'Lunch';
+  if (hr < 18) return 'Snack';
+  return 'Dinner';
+}
+
 function buildLiveUserDocuments(state, rawQueryLower) {
   const rawDocs = [];
   const profile = state?.profile || {};
@@ -327,6 +473,11 @@ function buildLiveUserDocuments(state, rawQueryLower) {
   const conditions = (profile.healthConditions || []).join(', ') || 'None';
   const allergies = (profile.allergies || []).join(', ') || 'None';
 
+  const slotSummaryLine = MEAL_SLOT_ORDER.map((slot) => {
+    const b = computeMealSlotBudget(state, slot, today);
+    return `${slot}(${b.sharePercent}%):~${b.effectiveKcal}kcal`;
+  }).join(', ');
+
   // ID uses live:profile so ragChatbotService budget guard always preserves it
   rawDocs.push({
     id: 'live:profile',
@@ -337,7 +488,7 @@ function buildLiveUserDocuments(state, rawQueryLower) {
       `User:${profile.name || 'Member'} | Goal:${bio.goal || 'recomp'} | ${bio.age || '-'}y ${bio.gender || '-'}, ${bio.heightCm || '-'}cm, ${bio.weightKg || '-'}kg, ${bio.activityLevel || '-'}`,
       `Conditions:${conditions} | Allergies:${allergies} | IllnessMode:${profile.illnessMode || 'none'}`,
       `Targets:${targetKcal}kcal (BMR:${targets.bmr || '-'}, TDEE:${targets.tdee || '-'}, BMI:${targets.bmi || '-'} ${targets.bmiCategory || ''}), P:${targetProtein}g C:${targets.carbsG || '-'}g F:${targets.fatG || '-'}g Fib:${targets.fiberG || '-'}g NaMax:${targets.sodiumMg || '-'}mg`,
-      `Today(${today}): ${todaySummary.calories}kcal, P:${todaySummary.proteinG}g C:${todaySummary.carbsG}g F:${todaySummary.fatG}g (${todaySummary.count} logs) | Left:${remainingCalories}kcal, P:${remainingProtein}g | Water:${hydration.glasses}/${hydration.goalGlasses}`,
+      `Today(${today}): ${todaySummary.calories}kcal eaten, Left:${remainingCalories}kcal, P_left:${remainingProtein}g | Water:${hydration.glasses}/${hydration.goalGlasses} | RemainingSlotBudgets:[${slotSummaryLine}]`,
     ].join(' | '),
   });
 
@@ -536,6 +687,105 @@ export function retrieveRagContext(query, state, topK = 5) {
   }
 
   const retrievedChunks = userProfileChunk ? [userProfileChunk, ...rankedOthers] : rankedOthers;
+
+  // Inject personalized Smart Portion Advisor (mno g) calculation for matched dishes in the query
+  const isComparisonQuery =
+    /\b(vs|versus|compare|naki|konta|which\s+is\s+better)\b|নাকি|অথবা|তুলনা|কোনটা/i.test(
+      rawQueryLower
+    );
+
+  const foodCandidates = rankedOthers.filter((c) => c.foodKey && c.score >= 1.8);
+  const inferBroadRole = (doc) => {
+    const t = `${doc.titleLower} ${doc.foodKey || ''}`;
+    if (/biryani|tehari|polao|khichuri/.test(t)) return 'one_pot';
+    if (/rice|bhaat|bhat|ruti|roti|paratha|porotha|naan|bread|oats/.test(t)) return 'grain';
+    if (/fish|rui|rohu|katla|ilish|hilsha|salmon|chingri|prawn|shutki/.test(t)) return 'fish';
+    if (/chicken|murgi|beef|mutton|kalo_bhuna|meat/.test(t)) return 'meat';
+    if (/egg|dim|omelette|doi|yogurt|milk|paneer/.test(t)) return 'egg_dairy';
+    if (/shak|spinach|bhaji|korola|dharosh|dal|lentil|bhorta|salad|veg/.test(t)) return 'veg_dal';
+    return `other_${doc.foodKey}`;
+  };
+
+  const selectedFoodDocs = [];
+  const usedRoles = new Set();
+  for (let i = 0; i < foodCandidates.length && selectedFoodDocs.length < 3; i += 1) {
+    const cand = foodCandidates[i];
+    if (isComparisonQuery) {
+      selectedFoodDocs.push(cand);
+    } else {
+      const role = inferBroadRole(cand);
+      if (usedRoles.has(role)) continue;
+      usedRoles.add(role);
+      selectedFoodDocs.push(cand);
+    }
+  }
+
+  if (selectedFoodDocs.length > 0) {
+    const inferredSlot = detectQueryMealSlot(rawQueryLower);
+    const slotBudgetPreview = computeMealSlotBudget(state, inferredSlot);
+    let perItemAdviceText = '';
+    let headlineNote = '';
+
+    if (isComparisonQuery || selectedFoodDocs.length === 1) {
+      // Evaluate each candidate dish standalone against the meal slot budget
+      const standaloneSummaries = selectedFoodDocs.map((doc, i) => {
+        const singleItem = { ...resolveNutritionFromKey(doc.foodKey, 96), uid: `rag-single-${i}` };
+        const singleEval = recommendMealPortions({
+          items: [singleItem],
+          mealSlot: inferredSlot,
+          state,
+        });
+        headlineNote = singleEval.headlineNote;
+        const it = singleEval.items[0];
+        if (!it) return '';
+        const recText =
+          it.recommendedWeightG === 0
+            ? `0g (AVOID — ${it.primaryReason})`
+            : `If chosen for ${inferredSlot}: Recommended ~${it.recommendedWeightG}g (${it.recommendedNutrition.calories}kcal, P:${it.recommendedNutrition.proteinG}g C:${it.recommendedNutrition.carbsG}g F:${it.recommendedNutrition.fatG}g) vs standard ~${it.baseWeightG}g [${it.primaryReason}]`;
+        const swapText = it.swap
+          ? ` | HealthySwap: ${it.swap.name} (~${it.swap.recommendedWeightG}g, ${it.swap.calories}kcal)`
+          : '';
+        return `${it.name}: ${recText}${swapText}`;
+      });
+      perItemAdviceText = standaloneSummaries.filter(Boolean).join(' ; ');
+    } else {
+      // Multi-dish combined plate (e.g. "bhat ar rui mach") -> balance together across the slot budget
+      const resolvedItems = selectedFoodDocs.map((doc, i) => ({
+        ...resolveNutritionFromKey(doc.foodKey, 96),
+        uid: `rag-plate-${i}`,
+      }));
+      const portionAdvice = recommendMealPortions({
+        items: resolvedItems,
+        mealSlot: inferredSlot,
+        state,
+      });
+      headlineNote = portionAdvice.headlineNote;
+      perItemAdviceText = portionAdvice.items
+        .map((it) => {
+          const recText =
+            it.recommendedWeightG === 0
+              ? `0g (AVOID — ${it.primaryReason})`
+              : `Combined Plate Recommended ~${it.recommendedWeightG}g (${it.recommendedNutrition.calories}kcal, P:${it.recommendedNutrition.proteinG}g C:${it.recommendedNutrition.carbsG}g F:${it.recommendedNutrition.fatG}g) vs standard ~${it.baseWeightG}g [${it.primaryReason}]`;
+          const swapText = it.swap
+            ? ` | HealthySwap: ${it.swap.name} (~${it.swap.recommendedWeightG}g, ${it.swap.calories}kcal)`
+            : '';
+          return `${it.name}: ${recText}${swapText}`;
+        })
+        .join(' ; ');
+    }
+
+    if (perItemAdviceText) {
+      retrievedChunks.splice(1, 0, {
+        id: 'live:portion_advice',
+        category: 'Smart Portion Advisor',
+        title: `Personalized Portion (${inferredSlot} ~${slotBudgetPreview.effectiveKcal}kcal)`,
+        allergens: [],
+        allergyConflicts: [],
+        score: 9.5,
+        content: `${headlineNote} | ${perItemAdviceText}`,
+      });
+    }
+  }
 
   const contextText = retrievedChunks
     .map((chunk, idx) => {
