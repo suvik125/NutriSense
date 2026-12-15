@@ -176,15 +176,21 @@ function attachBoxColors(payload) {
   };
 }
 
-function buildDevVisionPrompt(userAllergies = []) {
+function buildDevVisionPrompt(userAllergies = [], profileContext = null) {
   const allergyText =
     Array.isArray(userAllergies) && userAllergies.length > 0
       ? userAllergies.join(', ')
       : 'None specified';
 
+  const profileLine =
+    profileContext && typeof profileContext === 'object'
+      ? `Age ${profileContext.age || 29}y · ${profileContext.weightKg || 70}kg · Goal: ${profileContext.goal || 'Balanced'} · Conditions: ${(profileContext.healthConditions || []).join(', ') || 'None'} · Meal budget: ~${profileContext.slotTargetKcal || 500} kcal`
+      : 'Standard adult profile';
+
   return `You are NutriSense Vision AI, a clinical-grade nutritionist specializing in Bangladeshi, South Asian, and global cuisines. Take your time and prioritize accuracy over speed.
 
 USER ALLERGIES TO WATCH FOR: ${allergyText}
+USER PROFILE FOR PERSONALIZED NOTE ONLY: ${profileLine}
 
 STEP-BY-STEP ANALYSIS PROTOCOL:
 1. FULL PLATE INVENTORY: Carefully inspect every region of the photo (main plate, small bowls, side dishes, salads, sauces, chutneys, bhorta, lemon wedges, drinks). List EVERY distinct edible food item or beverage separately. Never merge distinct dishes into one generic label. If no food/drink exists, set "isFood": false and "items": [].
@@ -276,7 +282,7 @@ async function discoverDevActiveModels(devApiKey) {
   }
 }
 
-async function callDevGeminiVisionDirect(base64, mimeType, userAllergies = []) {
+async function callDevGeminiVisionDirect(base64, mimeType, userAllergies = [], profileContext = null) {
   const devApiKey = cleanEnv(import.meta.env?.VITE_GEMINI_API_KEY);
   if (!devApiKey) return null;
 
@@ -284,7 +290,7 @@ async function callDevGeminiVisionDirect(base64, mimeType, userAllergies = []) {
   const initialModels = Array.from(
     new Set([preferredModel, 'gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-flash-latest'])
   );
-  const prompt = buildDevVisionPrompt(userAllergies);
+  const prompt = buildDevVisionPrompt(userAllergies, profileContext);
 
   let lastError = 'Vision analysis timed out after 2 minutes. Please try again.';
   const tried = new Set();
@@ -398,7 +404,10 @@ async function callDevGeminiVisionDirect(base64, mimeType, userAllergies = []) {
 /**
  * Analyzes a food photo with Gemini Vision via /api/scan (with local DEV fallback).
  */
-export async function analyzeFoodWithGeminiVision(imageSrc, { userAllergies = [] } = {}) {
+export async function analyzeFoodWithGeminiVision(
+  imageSrc,
+  { userAllergies = [], profileContext = null } = {}
+) {
   const compressed = await compressImageForVision(imageSrc);
 
   // 1. Primary path: Vercel Serverless Proxy (/api/scan)
@@ -411,6 +420,7 @@ export async function analyzeFoodWithGeminiVision(imageSrc, { userAllergies = []
         imageBase64: compressed.base64,
         mimeType: compressed.mimeType,
         userAllergies,
+        profileContext,
       }),
     });
 
@@ -441,7 +451,8 @@ export async function analyzeFoodWithGeminiVision(imageSrc, { userAllergies = []
     const devResult = await callDevGeminiVisionDirect(
       compressed.base64,
       compressed.mimeType,
-      userAllergies
+      userAllergies,
+      profileContext
     );
     if (devResult) {
       return {
