@@ -591,6 +591,12 @@ class NutriStore {
         mealSlot: 'Lunch',
         allergyDrawerOpen: false,
       },
+      myFoodsAdvisor: {
+        mealSlot: 'Lunch',
+        searchQuery: '',
+        category: 'all',
+        selectedItems: [],
+      },
     };
   }
 
