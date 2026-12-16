@@ -1,4 +1,5 @@
 // Pure mapping helpers between Supabase snake_case rows and NutriSense camelCase state
+import { getRealTimeDay } from './dateTime.js';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const SLOTS = ['breakfast', 'lunch', 'snack', 'dinner'];
@@ -24,7 +25,7 @@ export function mapUserProfileToRow(userId, state) {
     avatar_url: typeof state.profile.avatarUrl === 'string' ? state.profile.avatarUrl : '',
     theme: state.theme === 'light' ? 'light' : 'dark',
     illness_mode: state.profile.illnessMode || 'none',
-    selected_planner_day: state.selectedPlannerDay || 'Wed',
+    selected_planner_day: state.selectedPlannerDay || getRealTimeDay().short,
     chart_range_days: state.chartRangeDays === 30 ? 30 : 7,
   };
 }

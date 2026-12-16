@@ -1,6 +1,7 @@
 // Pure validation and normalization helpers for User Personal & Health Profiles
 
 import { ftInToCm, lbToKg } from './nutrition.js';
+import { getRealTimeDay } from './dateTime.js';
 
 const VALID_GENDERS = new Set(['male', 'female', 'other']);
 const VALID_HEIGHT_UNITS = new Set(['cm', 'ft']);
@@ -46,10 +47,7 @@ export function validatePersonalProfile(input = {}) {
 
   const selectedPlannerDay = VALID_DAYS.has(input.selectedPlannerDay)
     ? input.selectedPlannerDay
-    : null;
-  if (!selectedPlannerDay) {
-    errors.selectedPlannerDay = 'Please choose a valid default planner day.';
-  }
+    : getRealTimeDay().short;
 
   const illnessMode = VALID_ILLNESS_MODES.has(input.illnessMode) ? input.illnessMode : null;
   if (!illnessMode) {
@@ -64,7 +62,7 @@ export function validatePersonalProfile(input = {}) {
     sanitized: {
       name,
       theme: theme || 'dark',
-      selectedPlannerDay: selectedPlannerDay || 'Mon',
+      selectedPlannerDay,
       illnessMode: illnessMode || 'none',
     },
   };

@@ -1,4 +1,5 @@
 // Pure nutrition, biometric, allergy-matching, and log-aggregation logic (ES6+)
+import { getLocalDateKey, getRealTimeTodayShort } from './dateTime.js';
 
 export const ACTIVITY_MULTIPLIERS = {
   sedentary: 1.2,
@@ -181,12 +182,8 @@ export function formatNumber(n) {
   return new Intl.NumberFormat('en-US').format(Math.round(Number(n) || 0));
 }
 
-export function getTodayISO() {
-  const d = new Date();
-  const yr = d.getFullYear();
-  const mo = String(d.getMonth() + 1).padStart(2, '0');
-  const dy = String(d.getDate()).padStart(2, '0');
-  return `${yr}-${mo}-${dy}`;
+export function getTodayISO(date = new Date()) {
+  return getLocalDateKey(date);
 }
 
 export function getOffsetDateISO(daysAgo) {
@@ -199,7 +196,5 @@ export function getOffsetDateISO(daysAgo) {
 }
 
 export function getCurrentDayShortName(date = new Date()) {
-  const shortDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const idx = date instanceof Date && !Number.isNaN(date.getTime()) ? date.getDay() : new Date().getDay();
-  return shortDays[idx] || 'Mon';
+  return getRealTimeTodayShort(date);
 }

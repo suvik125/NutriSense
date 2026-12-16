@@ -21,7 +21,8 @@ import {
   renderAnatomyPreviewSvg,
   renderInteractiveAnatomyPanel,
 } from './anatomyMap.js';
-import { getCurrentDayShortName, getTodayISO, summarizeDailyLogs } from '../../utils/nutrition.js';
+import { getTodayISO, summarizeDailyLogs } from '../../utils/nutrition.js';
+import { getLocalDateKey, getRealTimeTodayShort } from '../../utils/dateTime.js';
 import { renderUserAvatar } from '../../utils/avatar.js';
 
 function renderMiniSparkline(values = []) {
@@ -105,8 +106,8 @@ function renderProgressChartSvg(series = []) {
 export function renderOverviewSection({ state, fj, metrics, heatmap, timeframe }) {
   const bio = state.profile.biometrics;
   const assets = getFitJourneyAssets(bio.gender);
-  const todayISO = getTodayISO();
-  const todayShort = getCurrentDayShortName();
+  const todayISO = getLocalDateKey();
+  const todayShort = getRealTimeTodayShort();
   const todayPlan =
     fj.activeProgram?.days?.find((d) => d.dayName === todayShort) ||
     fj.activeProgram?.days?.[0] ||
@@ -637,9 +638,10 @@ export function renderOverviewSection({ state, fj, metrics, heatmap, timeframe }
 export function renderPlanSection({ state, fj, selectedDay }) {
   const assets = getFitJourneyAssets(state.profile.biometrics.gender);
   const program = fj.activeProgram;
-  const activeDayName = selectedDay || getCurrentDayShortName();
+  const todayShort = getRealTimeTodayShort();
+  const activeDayName = selectedDay || todayShort;
   const dayPlan = program?.days?.find((d) => d.dayName === activeDayName) || program?.days?.[0];
-  const todayISO = getTodayISO();
+  const todayISO = getLocalDateKey();
   const checkedMap = fj.dailyChecklists?.[todayISO] || {};
   const pendingProposal = (fj.planProposals || []).find((p) => p.status === 'pending');
 
@@ -693,18 +695,30 @@ export function renderPlanSection({ state, fj, selectedDay }) {
         ${(program?.days || [])
           .map((d) => {
             const isSel = d.dayName === dayPlan?.dayName;
+            const isToday = d.dayName === todayShort;
             return `
               <button
                 type="button"
                 data-fj-plan-day="${d.dayName}"
-                class="py-2.5 px-2 rounded-xl text-center border transition-colors ${
+                ${isToday ? 'aria-current="date"' : ''}
+                title="${isToday ? `${d.dayName} (Today)` : d.dayName}"
+                class="relative py-2.5 px-2 rounded-xl text-center border transition-colors ${
                   isSel
                     ? 'bg-[#B9F43A] text-[#080D0A] border-[#B9F43A] font-bold'
-                    : 'fj-card text-[var(--fj-muted)] hover:text-[var(--fj-text)]'
+                    : isToday
+                      ? 'fj-card text-[var(--fj-text)] border-[#658C0A]/70 dark:border-[#B9F43A]/75 ring-1 ring-[#B9F43A]/30'
+                      : 'fj-card text-[var(--fj-muted)] hover:text-[var(--fj-text)]'
                 }"
               >
                 <span class="block text-xs font-bold">${d.dayName}</span>
                 <span class="block text-[10px] opacity-80 truncate">${d.isRestDay ? 'Rest' : `${d.estimatedMinutes}m`}</span>
+                ${
+                  isToday
+                    ? `<span data-today-dot aria-hidden="true" class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                        isSel ? 'bg-[#080D0A]/75' : 'bg-[#658C0A] dark:bg-[#B9F43A]'
+                      }"></span>`
+                    : ''
+                }
               </button>
             `;
           })

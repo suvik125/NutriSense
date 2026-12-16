@@ -2,6 +2,7 @@ import { icon, renderFoodImage } from '../components/icons.js';
 import { store } from '../state/store.js';
 import { DAYS_OF_WEEK, ILLNESS_OPTIONS } from '../data/catalog.js';
 import { findAllergyConflicts, formatNumber } from '../utils/nutrition.js';
+import { getRealTimeTodayShort } from '../utils/dateTime.js';
 import { showToast } from '../components/toast.js';
 import {
   FOOD_KB_CATEGORIES,
@@ -31,8 +32,16 @@ const MEAL_SLOTS = [
   { key: 'dinner', label: 'Dinner' },
 ];
 
+function getActivePlannerDay(state = store.getState()) {
+  const realTodayShort = getRealTimeTodayShort();
+  return DAYS_OF_WEEK.includes(state?.selectedPlannerDay)
+    ? state.selectedPlannerDay
+    : realTodayShort;
+}
+
 export function renderPlannerView(state, ui = store.getUI()) {
-  const activeDay = state.selectedPlannerDay || 'Wed';
+  const realTodayShort = getRealTimeTodayShort();
+  const activeDay = getActivePlannerDay(state);
   const plannerRag = ui?.plannerRag || {
     query: '',
     category: 'all',
@@ -71,21 +80,6 @@ export function renderPlannerView(state, ui = store.getUI()) {
     { calories: 0, proteinG: 0, carbsG: 0, fatG: 0 }
   );
 
-  const dayTabs = DAYS_OF_WEEK.map((day) => {
-    const active = day === activeDay;
-    return `
-      <button
-        type="button"
-        data-planner-day="${day}"
-        class="px-4 py-2.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-          active
-            ? 'bg-[#B8F527] text-zinc-950 shadow-sm'
-            : 'bg-zinc-100 dark:bg-[#1A1C22] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-[#252830]'
-        }"
-      >${day}</button>
-    `;
-  }).join('');
-
   const wellnessButtons = ILLNESS_OPTIONS.map((opt) => {
     const active = opt.id === illnessMode;
     return `
@@ -101,6 +95,37 @@ export function renderPlannerView(state, ui = store.getUI()) {
             : 'bg-zinc-50 dark:bg-[#1B1D23] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#2B2E36] hover:border-zinc-400'
         }"
       >${opt.id === 'none' ? 'Feeling Great' : opt.label}</button>
+    `;
+  }).join('');
+
+  const dayTabs = DAYS_OF_WEEK.map((d) => {
+    const active = d === activeDay;
+    const isToday = d === realTodayShort;
+    return `
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${active}"
+        ${isToday ? 'aria-current="date"' : ''}
+        data-planner-day="${d}"
+        title="${isToday ? `${d} (Today)` : d}"
+        class="relative px-4 py-2 rounded-full text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+          active
+            ? 'bg-[#B8F527] text-zinc-950 font-bold shadow-sm'
+            : isToday
+              ? 'bg-white dark:bg-[#131518] text-zinc-950 dark:text-white border border-[#658C0A]/75 dark:border-[#B8F527]/80 ring-1 ring-[#658C0A]/25 dark:ring-[#B8F527]/30 hover:border-[#B8F527]'
+              : 'bg-white dark:bg-[#131518] text-zinc-600 dark:text-zinc-400 border border-zinc-200 dark:border-[#24272F] hover:border-zinc-400'
+        }"
+      >
+        <span>${d}</span>
+        ${
+          isToday
+            ? `<span data-today-dot aria-hidden="true" class="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full ${
+                active ? 'bg-zinc-950/75' : 'bg-[#658C0A] dark:bg-[#B8F527]'
+              }"></span>`
+            : ''
+        }
+      </button>
     `;
   }).join('');
 
@@ -302,12 +327,17 @@ export function renderPlannerView(state, ui = store.getUI()) {
         </div>
       </section>
 
-      <!-- Day Selector & Day Summary -->
+      <!-- 7-Day Real-Time Synced Pill Bar & Day Summary -->
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div class="flex items-center gap-2 overflow-x-auto pb-1" role="tablist" aria-label="Days of the week">
+        <div
+          data-planner-day-bar
+          class="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0"
+          role="tablist"
+          aria-label="Select day of week"
+        >
           ${dayTabs}
         </div>
-        <div class="text-xs font-mono-num text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
+        <div data-planner-day-total class="text-xs font-mono-num text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
           ${activeDay} Total: <strong class="text-zinc-950 dark:text-[#B8F527]">${formatNumber(dayTotals.calories)} kcal</strong>
           · ${dayTotals.proteinG}g P · ${dayTotals.carbsG}g C · ${dayTotals.fatG}g F
         </div>
@@ -466,7 +496,8 @@ export function renderPlannerView(state, ui = store.getUI()) {
 export function bindPlannerViewEvents(root) {
   root.querySelectorAll('[data-planner-day]').forEach((btn) =>
     btn.addEventListener('click', () => {
-      store.setSelectedPlannerDay(btn.getAttribute('data-planner-day'));
+      const day = btn.getAttribute('data-planner-day');
+      if (day) store.setSelectedPlannerDay(day);
     })
   );
 
@@ -489,7 +520,7 @@ export function bindPlannerViewEvents(root) {
   });
 
   root.querySelector('[data-action="regenerate-day"]')?.addEventListener('click', () => {
-    const day = store.getState().selectedPlannerDay;
+    const day = getActivePlannerDay();
     store.regenerateDay(day);
     showToast(`Regenerated ${day} meals`);
   });
@@ -516,7 +547,7 @@ export function bindPlannerViewEvents(root) {
   root.querySelectorAll('[data-swap-meal]').forEach((btn) =>
     btn.addEventListener('click', () => {
       const slot = btn.getAttribute('data-swap-meal');
-      const day = store.getState().selectedPlannerDay;
+      const day = getActivePlannerDay();
       const next = store.swapMeal(day, slot);
       showToast(`Swapped ${slot} to ${next.name}`);
     })
@@ -525,7 +556,7 @@ export function bindPlannerViewEvents(root) {
   root.querySelectorAll('[data-log-planned]').forEach((btn) =>
     btn.addEventListener('click', async () => {
       const slot = btn.getAttribute('data-log-planned');
-      const day = store.getState().selectedPlannerDay;
+      const day = getActivePlannerDay();
       const meal = store.getState().mealPlan.days?.[day]?.[slot];
       if (!meal) return;
       const slotTitle = slot.charAt(0).toUpperCase() + slot.slice(1);
@@ -552,7 +583,7 @@ export function bindPlannerViewEvents(root) {
   root.querySelectorAll('[data-planned-recipe]').forEach((btn) =>
     btn.addEventListener('click', () => {
       const slot = btn.getAttribute('data-planned-recipe');
-      const day = store.getState().selectedPlannerDay;
+      const day = getActivePlannerDay();
       const meal = store.getState().mealPlan.days?.[day]?.[slot];
       if (!meal) return;
       const slotTitle = slot.charAt(0).toUpperCase() + slot.slice(1);
@@ -666,7 +697,7 @@ export function bindPlannerViewEvents(root) {
       });
     },
     onAssignToPlanner: (menu) => {
-      const day = store.getState().selectedPlannerDay || 'Mon';
+      const day = getActivePlannerDay();
       const slotLabel = store.getUI().plannerRag?.mealSlot || menu.mealType || 'Lunch';
       store.assignCustomMealToPlan(day, slotLabel.toLowerCase(), menu);
       showToast(`Assigned ${menu.name} to ${day} ${slotLabel}`);

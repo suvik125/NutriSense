@@ -1,7 +1,7 @@
 import { icon } from '../components/icons.js';
 import { renderProfileFormFieldsHTML } from '../components/profileForm.js';
 import { showToast } from '../components/toast.js';
-import { DAYS_OF_WEEK, ILLNESS_OPTIONS } from '../data/catalog.js';
+import { ILLNESS_OPTIONS } from '../data/catalog.js';
 import { store } from '../state/store.js';
 import {
   GOAL_ADJUSTMENTS,
@@ -22,6 +22,7 @@ import {
   renderUserAvatar,
   validateAvatarFile,
 } from '../utils/avatar.js';
+import { getRealTimeTodayFull, getRealTimeTodayShort } from '../utils/dateTime.js';
 
 const JOB_LABELS = {
   desk: 'Desk / Sedentary Work',
@@ -83,7 +84,7 @@ function resetPersonalDraftFromState(state) {
   personalDraft = {
     name: state.profile.name || '',
     theme: state.theme === 'light' ? 'light' : 'dark',
-    selectedPlannerDay: state.selectedPlannerDay || 'Mon',
+    selectedPlannerDay: getRealTimeTodayShort(),
     illnessMode: state.profile.illnessMode || 'none',
   };
   personalError = '';
@@ -458,7 +459,11 @@ function renderPersonalSection(state, colSpanClass) {
           </div>
           <div class="py-3 flex items-center justify-between gap-4">
             <dt class="text-xs font-medium text-zinc-500 dark:text-zinc-400">Default Planner Day</dt>
-            <dd class="font-medium text-zinc-900 dark:text-zinc-100">${escapeHtml(state.selectedPlannerDay || 'Mon')}</dd>
+            <dd data-profile-realtime-day class="font-medium text-zinc-900 dark:text-zinc-100 text-right">
+              <span class="text-[#658C0A] dark:text-[#B8F527] font-semibold">Auto (Real-Time)</span>
+              <span aria-hidden="true"> · </span>
+              <span>${escapeHtml(getRealTimeTodayFull())}</span>
+            </dd>
           </div>
           <div class="py-3 flex items-center justify-between gap-4">
             <dt class="text-xs font-medium text-zinc-500 dark:text-zinc-400">Wellness Mode</dt>
@@ -571,17 +576,17 @@ function renderPersonalSection(state, colSpanClass) {
           </div>
 
           <div>
-            <label for="profile-planner-day" class="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">Default Planner Day</label>
-            <select
-              id="profile-planner-day"
-              name="selectedPlannerDay"
-              class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
+            <span class="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">Default Planner Day</span>
+            <div
+              data-profile-edit-realtime-day
+              class="w-full px-3.5 py-2.5 rounded-xl bg-zinc-100 dark:bg-[#17191E] border border-zinc-200 dark:border-[#262932] text-sm font-medium text-zinc-800 dark:text-zinc-200 flex items-center justify-between gap-2"
             >
-              ${DAYS_OF_WEEK.map(
-                (day) =>
-                  `<option value="${day}" ${personalDraft.selectedPlannerDay === day ? 'selected' : ''}>${day}</option>`
-              ).join('')}
-            </select>
+              <span>Auto · ${escapeHtml(getRealTimeTodayFull())}</span>
+              <span class="text-[11px] font-semibold text-[#658C0A] dark:text-[#B8F527]">Live</span>
+            </div>
+            <p class="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
+              Planner Day syncs automatically with your real-time local day.
+            </p>
           </div>
         </div>
 
@@ -1032,10 +1037,6 @@ export function bindProfileViewEvents(root, rerender) {
       rerender();
     })
   );
-
-  root.querySelector('#profile-planner-day')?.addEventListener('change', (e) => {
-    personalDraft.selectedPlannerDay = e.target.value;
-  });
 
   root.querySelector('#profile-illness-mode')?.addEventListener('change', (e) => {
     personalDraft.illnessMode = e.target.value;

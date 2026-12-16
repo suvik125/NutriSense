@@ -16,7 +16,8 @@ import {
   validateFitnessProfile,
 } from '../utils/fitjourneyEngine.js';
 import { EXERCISE_LIBRARY } from '../data/fitjourneyExercises.js';
-import { getCurrentDayShortName, getTodayISO } from '../utils/nutrition.js';
+import { getLocalDateKey, getRealTimeTodayShort } from '../utils/dateTime.js';
+import { getTodayISO } from '../utils/nutrition.js';
 import { hydrateFitJourneyExerciseMedia } from '../services/fitjourneyMedia.js';
 import { fetchExerciseLibraryMedia } from '../services/fitjourneyDb.js';
 import { renderOnboardingWizard } from '../components/fitjourney/onboardingWizard.js';
@@ -52,7 +53,8 @@ const fjViewUI = {
   activeTab: 'overview',
   drawerOpen: false,
   timeframe: '1W',
-  selectedPlanDay: getCurrentDayShortName(),
+  selectedPlanDay: getRealTimeTodayShort(),
+  selectedPlanDate: getLocalDateKey(),
   selectedMuscle: 'quads',
   exerciseModalId: null,
   modalPositionMode: 'start',
@@ -114,7 +116,11 @@ export function renderFitJourneyView(state) {
   const fj = state.fitjourney;
   const bio = state.profile.biometrics;
   const assets = getFitJourneyAssets(bio.gender);
-  const todayISO = getTodayISO();
+  const todayISO = getLocalDateKey();
+  if (fjViewUI.selectedPlanDate !== todayISO) {
+    fjViewUI.selectedPlanDay = getRealTimeTodayShort();
+    fjViewUI.selectedPlanDate = todayISO;
+  }
 
   const metrics = computeFitJourneyMetrics({
     workoutLogs: fj.workoutLogs || [],
@@ -589,7 +595,9 @@ export function bindFitJourneyViewEvents(root, rerender) {
   // Plan day switcher
   root.querySelectorAll('[data-fj-plan-day]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      fjViewUI.selectedPlanDay = btn.getAttribute('data-fj-plan-day') || 'Mon';
+      fjViewUI.selectedPlanDay =
+        btn.getAttribute('data-fj-plan-day') || getRealTimeTodayShort();
+      fjViewUI.selectedPlanDate = getLocalDateKey();
       rerender();
     });
   });

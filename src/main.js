@@ -21,6 +21,7 @@ import {
   bindFloatingCommunityButtonEvents,
 } from './components/communityButton.js';
 import { supabase } from './supabaseClient.js';
+import { getMsUntilNextLocalMidnight } from './utils/dateTime.js';
 
 const appRoot = document.getElementById('app');
 
@@ -275,7 +276,38 @@ renderApp();
 initSupabaseSessionGuard();
 
 if (typeof window !== 'undefined') {
+  store.syncRealTimeDay();
   store.checkScheduledReminders();
+
+  let midnightTimerId = null;
+  const scheduleNextLocalMidnightRollover = () => {
+    if (midnightTimerId !== null) {
+      window.clearTimeout(midnightTimerId);
+    }
+    const delayMs = getMsUntilNextLocalMidnight(new Date(), 1000);
+    midnightTimerId = window.setTimeout(() => {
+      store.syncRealTimeDay();
+      scheduleNextLocalMidnightRollover();
+    }, delayMs);
+  };
+  scheduleNextLocalMidnightRollover();
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      store.syncRealTimeDay();
+      scheduleNextLocalMidnightRollover();
+    }
+  });
+
+  window.addEventListener('focus', () => {
+    store.syncRealTimeDay();
+  });
+
+  // Lightweight 60-second drift check for real-time local day rollover
+  window.setInterval(() => {
+    store.syncRealTimeDay();
+  }, 60000);
+
   window.setInterval(() => {
     store.checkScheduledReminders();
   }, 30000);

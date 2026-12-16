@@ -8,6 +8,7 @@ import {
   PRODUCT_INSIGHTS,
 } from '../data/catalog.js';
 import { formatNumber, getTodayISO, summarizeDailyLogs } from '../utils/nutrition.js';
+import { getRealTimeTodayShort } from '../utils/dateTime.js';
 import { showToast } from '../components/toast.js';
 
 export function renderHomeView(state) {
@@ -21,21 +22,10 @@ export function renderHomeView(state) {
   const pVal = state.isAuthenticated ? todaySummary.proteinG : Math.round(targets.proteinG * 0.72);
   const cVal = state.isAuthenticated ? todaySummary.carbsG : Math.round(targets.carbsG * 0.78);
   const fVal = state.isAuthenticated ? todaySummary.fatG : Math.round(targets.fatG * 0.68);
-
-  const dayButtons = DAYS_OF_WEEK.map((d) => {
-    const active = state.selectedPlannerDay === d;
-    return `
-        <button
-          type="button"
-          data-hero-day="${d}"
-          class="flex-1 min-w-[38px] sm:min-w-0 px-1.5 sm:px-2.5 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold text-center transition-colors whitespace-nowrap shrink-0 ${
-            active
-              ? 'bg-[#B8F527] text-zinc-950'
-              : 'bg-zinc-200 dark:bg-[#22252C] text-zinc-700 dark:text-zinc-300 hover:bg-zinc-300 dark:hover:bg-[#2C3039]'
-          }"
-        >${d}</button>
-      `;
-  }).join('');
+  const realTodayShort = getRealTimeTodayShort();
+  const activeDay = DAYS_OF_WEEK.includes(state.selectedPlannerDay)
+    ? state.selectedPlannerDay
+    : realTodayShort;
 
   return `
     <div class="space-y-10 sm:space-y-12">
@@ -108,7 +98,7 @@ export function renderHomeView(state) {
                 </div>
                 <button
                   type="button"
-                  data-nav="planner"
+                  data-action="view-todays-menu"
                   class="self-start text-xs font-bold underline underline-offset-4 hover:opacity-80"
                 >
                   View Today's Menu
@@ -119,9 +109,42 @@ export function renderHomeView(state) {
               </div>
             </div>
 
-            <!-- Day Pills -->
-            <div class="flex items-center justify-between gap-1 sm:gap-1.5 overflow-x-auto pb-1" role="group" aria-label="Days of the week">
-              ${dayButtons}
+            <!-- 7-Day Real-Time Synced Pill Bar (Mon–Sun, Day labels only) -->
+            <div
+              data-home-day-bar
+              class="grid grid-cols-7 gap-1.5"
+              role="group"
+              aria-label="Weekly schedule day selector"
+            >
+              ${DAYS_OF_WEEK.map((d) => {
+                const isActive = d === activeDay;
+                const isToday = d === realTodayShort;
+                return `
+                  <button
+                    type="button"
+                    data-hero-day="${d}"
+                    aria-pressed="${isActive}"
+                    ${isToday ? 'aria-current="date"' : ''}
+                    title="${isToday ? `${d} (Today)` : d}"
+                    class="relative py-2 rounded-xl text-xs font-semibold transition-all text-center ${
+                      isActive
+                        ? 'bg-[#B8F527] text-zinc-950 font-bold shadow-sm'
+                        : isToday
+                          ? 'bg-zinc-100 dark:bg-[#1B1E24] text-zinc-950 dark:text-white ring-1 ring-[#658C0A]/70 dark:ring-[#B8F527]/75 hover:bg-zinc-200/80 dark:hover:bg-[#232730]'
+                          : 'bg-zinc-100 dark:bg-[#1B1E24] text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
+                    }"
+                  >
+                    <span>${d}</span>
+                    ${
+                      isToday
+                        ? `<span data-today-dot aria-hidden="true" class="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full ${
+                            isActive ? 'bg-zinc-950/75' : 'bg-[#658C0A] dark:bg-[#B8F527]'
+                          }"></span>`
+                        : ''
+                    }
+                  </button>
+                `;
+              }).join('')}
             </div>
 
             <!-- Glowing Progress Ring -->
@@ -398,10 +421,15 @@ function renderShortcutCard(iconName, title, desc, ctaLabel, viewId) {
 }
 
 export function bindHomeViewEvents(root) {
-  root.querySelectorAll('[data-hero-day]').forEach((btn) => {
+  root.querySelectorAll('[data-hero-day]').forEach((btn) =>
     btn.addEventListener('click', () => {
-      store.setState({ selectedPlannerDay: btn.getAttribute('data-hero-day') });
-    });
+      const day = btn.getAttribute('data-hero-day');
+      if (day) store.setSelectedPlannerDay(day);
+    })
+  );
+
+  root.querySelector('[data-action="view-todays-menu"]')?.addEventListener('click', () => {
+    store.jumpToTodayPlanner();
   });
 
   root.querySelector('[data-action="prev-note"]')?.addEventListener('click', () => {

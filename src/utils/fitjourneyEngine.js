@@ -4,6 +4,7 @@
  */
 
 import { EXERCISE_LIBRARY, MUSCLE_GROUPS, getExerciseById } from '../data/fitjourneyExercises.js';
+import { getLocalDateKey } from './dateTime.js';
 
 export const FIT_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -475,7 +476,7 @@ export function computeFitJourneyMetrics({
   plan = null,
   bodyMeasurements = [],
   timeframe = '1W',
-  referenceDateISO = new Date().toISOString().slice(0, 10),
+  referenceDateISO = getLocalDateKey(),
 } = {}) {
   const refDate = new Date(`${referenceDateISO}T12:00:00Z`);
   const dayOfWeekIndex = (refDate.getUTCDay() + 6) % 7; // Mon=0 ... Sun=6
@@ -673,7 +674,7 @@ export function computeFitJourneyMetrics({
 export function computeMuscleHeatmap(
   workoutLogs = [],
   exercises = EXERCISE_LIBRARY,
-  referenceDateISO = new Date().toISOString().slice(0, 10)
+  referenceDateISO = getLocalDateKey()
 ) {
   const refTime = new Date(`${referenceDateISO}T12:00:00Z`).getTime();
   const fourteenDaysMs = 14 * 24 * 60 * 60 * 1000;
@@ -777,7 +778,7 @@ export function generateAdaptivePlanProposal({
   workoutLogs = [],
   recoveryLogs = [],
   nutritionProfile = {},
-  referenceDateISO = new Date().toISOString().slice(0, 10),
+  referenceDateISO = getLocalDateKey(),
 }) {
   if (!currentPlan) return null;
 

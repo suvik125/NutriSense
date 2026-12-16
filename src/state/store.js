@@ -6,6 +6,12 @@ import {
   getTodayISO,
 } from '../utils/nutrition.js';
 import {
+  getLocalDateKey,
+  getRealTimeTodayShort,
+  hasLocalDateChanged,
+  resolvePlannerDayForDate,
+} from '../utils/dateTime.js';
+import {
   DAYS_OF_WEEK,
   FOOD_IMAGES,
   ILLNESS_OPTIONS,
@@ -80,6 +86,7 @@ const NOTIF_PREFS_STORAGE_KEY = 'nutrisense_notification_prefs_v1';
 const HYDRATION_STORAGE_KEY = 'nutrisense_hydration_v1';
 const MEAL_REMINDER_SENT_KEY = 'nutrisense_meal_reminders_sent_v1';
 const AVATAR_CACHE_STORAGE_KEY = 'nutrisense_avatar_cache_v1';
+const PLANNER_DAY_STORAGE_KEY = 'nutrisense_planner_day_v1';
 const PRIVATE_VIEWS = new Set(['myfoods', 'profile']);
 
 function createWelcomeChatMessage() {
@@ -131,6 +138,24 @@ function writeCachedAvatarUrl(ownerKey, avatarUrl) {
     delete map[ownerKey];
   }
   writeStoredJSON(AVATAR_CACHE_STORAGE_KEY, map);
+}
+
+function readStoredPlannerDaySession(ownerKey) {
+  const { exists, value } = readStoredJSON(PLANNER_DAY_STORAGE_KEY);
+  if (!exists || !value || typeof value !== 'object') return null;
+  if (ownerKey && value.ownerKey !== ownerKey) return null;
+  return {
+    day: typeof value.day === 'string' ? value.day : '',
+    dateKey: typeof value.dateKey === 'string' ? value.dateKey : '',
+  };
+}
+
+function writeStoredPlannerDaySession(ownerKey, day, dateKey) {
+  writeStoredJSON(PLANNER_DAY_STORAGE_KEY, {
+    ownerKey: ownerKey || 'public',
+    day,
+    dateKey,
+  });
 }
 
 function buildDefaultHydration(today = getTodayISO()) {
@@ -391,7 +416,8 @@ export function createInitialState(preservedTheme = readStoredTheme()) {
     isAuthenticated: false,
     isDemoMode: false,
     activeView: 'home',
-    selectedPlannerDay: getCurrentDayShortName(),
+    selectedPlannerDay: getRealTimeTodayShort(),
+    selectedPlannerDate: today,
     selectedDashboardDay: today,
     chartRangeDays: 7,
     nutriNoteIndex: 0,
@@ -487,14 +513,42 @@ function loadDemoOrPublicState() {
   try {
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     const raw = localStorage.getItem(DEMO_STORAGE_KEY);
-    if (!raw) return fallback;
+    if (!raw) {
+      const publicSession = readStoredPlannerDaySession('public');
+      const resolvedPublic = resolvePlannerDayForDate(
+        publicSession?.day,
+        publicSession?.dateKey
+      );
+      return {
+        ...fallback,
+        selectedPlannerDay: resolvedPublic.selectedPlannerDay,
+        selectedPlannerDate: resolvedPublic.selectedPlannerDate,
+      };
+    }
     const parsed = JSON.parse(raw);
-    if (!parsed.isDemoMode) return fallback;
+    if (!parsed.isDemoMode) {
+      const publicSession = readStoredPlannerDaySession('public');
+      const resolvedPublic = resolvePlannerDayForDate(
+        publicSession?.day,
+        publicSession?.dateKey
+      );
+      return {
+        ...fallback,
+        selectedPlannerDay: resolvedPublic.selectedPlannerDay,
+        selectedPlannerDate: resolvedPublic.selectedPlannerDate,
+      };
+    }
+    const resolvedDemo = resolvePlannerDayForDate(
+      parsed.selectedPlannerDay,
+      parsed.selectedPlannerDate
+    );
     return mergeNotificationStateFromLocalStorage({
       ...fallback,
       ...parsed,
       authUserId: null,
-      selectedPlannerDay: parsed.selectedPlannerDay || fallback.selectedPlannerDay,
+      selectedPlannerDay: resolvedDemo.selectedPlannerDay,
+      selectedPlannerDate: resolvedDemo.selectedPlannerDate,
+      selectedDashboardDay: getLocalDateKey(),
       activeView:
         PRIVATE_VIEWS.has(parsed.activeView) && !parsed.isDemoMode
           ? 'home'
@@ -541,6 +595,7 @@ class NutriStore {
     this._hydrationPromise = null;
     this._dismissedProfileSetupUsers = new Set();
     this._signOutPromise = null;
+    this._lastKnownLocalDate = getLocalDateKey();
     this.ui = {
       authModalOpen: false,
       authModalTab: 'login',
@@ -686,7 +741,7 @@ class NutriStore {
       try {
         const defaults = createInitialState(this.state.theme);
         const workspace = await fetchUserWorkspace(user, defaults);
-        const { hasSavedHealthProfile, ...workspaceState } = workspace;
+        const { hasSavedHealthProfile, storedPlannerDay, ...workspaceState } = workspace;
         const localBrowserPrefs = readLocalBrowserPrefs();
         const storedHydration = readStoredHydration(getTodayISO());
         const fjWorkspace = await fetchFitJourneyWorkspace(user.id).catch(() => ({
@@ -704,6 +759,19 @@ class NutriStore {
           writeCachedAvatarUrl(user.id, remoteAvatarUrl);
         }
 
+        const todayKey = getLocalDateKey();
+        const realTodayShort = getRealTimeTodayShort();
+        const userSession = readStoredPlannerDaySession(user.id);
+        const resolvedPlanner = resolvePlannerDayForDate(
+          userSession?.day,
+          userSession?.dateKey
+        );
+        this._lastKnownLocalDate = todayKey;
+        writeStoredPlannerDaySession(
+          user.id,
+          resolvedPlanner.selectedPlannerDay,
+          resolvedPlanner.selectedPlannerDate
+        );
         this.setState({
           ...workspaceState,
           profile: {
@@ -717,11 +785,17 @@ class NutriStore {
             ...localBrowserPrefs,
           },
           hydration: storedHydration,
-          selectedPlannerDay: workspaceState.selectedPlannerDay || getCurrentDayShortName(),
+          selectedPlannerDay: resolvedPlanner.selectedPlannerDay,
+          selectedPlannerDate: resolvedPlanner.selectedPlannerDate,
+          selectedDashboardDay: todayKey,
           authUserId: user.id,
           isAuthenticated: true,
           isDemoMode: false,
         });
+        // Keep public.user_profiles.selected_planner_day aligned with today's real-time local weekday
+        if (storedPlannerDay !== realTodayShort) {
+          updateUserProfileFields(user.id, { selected_planner_day: realTodayShort }).catch(() => {});
+        }
         this.setUI({
           isLoadingDashboard: false,
           syncError: '',
@@ -806,13 +880,79 @@ class NutriStore {
     }
   }
 
+  _getPlannerSessionOwnerKey() {
+    if (this.isSupabaseUser() && this.state.authUserId) return this.state.authUserId;
+    if (this.state.isDemoMode) return 'demo';
+    return 'public';
+  }
+
   setSelectedPlannerDay(day) {
-    this.setState({ selectedPlannerDay: day });
-    if (this.isSupabaseUser()) {
-      this.runDbSync(() =>
-        updateUserProfileFields(this.state.authUserId, { selected_planner_day: day })
-      );
+    const todayKey = getLocalDateKey();
+    const realTodayShort = getRealTimeTodayShort();
+    const nextDay = DAYS_OF_WEEK.includes(day) ? day : realTodayShort;
+    this._lastKnownLocalDate = todayKey;
+    writeStoredPlannerDaySession(this._getPlannerSessionOwnerKey(), nextDay, todayKey);
+    if (
+      this.state.selectedPlannerDay !== nextDay ||
+      this.state.selectedPlannerDate !== todayKey
+    ) {
+      this.setState({
+        selectedPlannerDay: nextDay,
+        selectedPlannerDate: todayKey,
+      });
     }
+  }
+
+  jumpToTodayPlanner() {
+    const todayKey = getLocalDateKey();
+    const realTodayShort = getRealTimeTodayShort();
+    this._lastKnownLocalDate = todayKey;
+    writeStoredPlannerDaySession(this._getPlannerSessionOwnerKey(), realTodayShort, todayKey);
+    if (
+      this.state.selectedPlannerDay !== realTodayShort ||
+      this.state.selectedPlannerDate !== todayKey
+    ) {
+      this.setState({
+        selectedPlannerDay: realTodayShort,
+        selectedPlannerDate: todayKey,
+      });
+    }
+    this.setView('planner');
+  }
+
+  syncRealTimeDay(now = new Date()) {
+    const { changed: clockDateChanged, todayKey, nextDay } = hasLocalDateChanged(
+      this._lastKnownLocalDate,
+      now
+    );
+    const plannerDateStale =
+      !this.state.selectedPlannerDate || this.state.selectedPlannerDate !== todayKey;
+    const dashboardDayChanged =
+      Boolean(this.state.selectedDashboardDay) && this.state.selectedDashboardDay !== todayKey;
+    const hydrationDateChanged =
+      Boolean(this.state.hydration?.dateISO) && this.state.hydration.dateISO !== todayKey;
+
+    if (!clockDateChanged && !plannerDateStale && !dashboardDayChanged && !hydrationDateChanged) {
+      return false;
+    }
+
+    this._lastKnownLocalDate = todayKey;
+    writeStoredPlannerDaySession(this._getPlannerSessionOwnerKey(), nextDay.short, todayKey);
+
+    this.setState((prev) => ({
+      selectedPlannerDay: nextDay.short,
+      selectedPlannerDate: todayKey,
+      selectedDashboardDay: todayKey,
+      hydration: hydrationDateChanged ? buildDefaultHydration(todayKey) : prev.hydration,
+    }));
+
+    if (this.isSupabaseUser()) {
+      updateUserProfileFields(this.state.authUserId, {
+        selected_planner_day: nextDay.short,
+      }).catch(() => {});
+    }
+
+    return true;
   }
 
   setChartRangeDays(days) {
@@ -912,11 +1052,16 @@ class NutriStore {
         .join('') || 'AM';
 
     const cachedDemoAvatar = readCachedAvatarUrl('demo');
+    const todayKey = getLocalDateKey();
+    const realTodayShort = getRealTimeTodayShort();
+    this._lastKnownLocalDate = todayKey;
+    writeStoredPlannerDaySession('demo', realTodayShort, todayKey);
     this.setState((prev) => ({
       authUserId: null,
       isAuthenticated: true,
       isDemoMode: true,
-      selectedPlannerDay: getCurrentDayShortName(),
+      selectedPlannerDay: realTodayShort,
+      selectedPlannerDate: todayKey,
       profile: {
         ...prev.profile,
         name: cleanName,
@@ -1008,6 +1153,7 @@ class NutriStore {
       try {
         localStorage.removeItem(DEMO_STORAGE_KEY);
         localStorage.removeItem(LEGACY_STORAGE_KEY);
+        localStorage.removeItem(PLANNER_DAY_STORAGE_KEY);
       } catch {
         // Ignore storage errors
       }
@@ -1034,7 +1180,12 @@ class NutriStore {
 
     const nextName = String(name ?? prevSnapshot.profile.name).trim();
     const nextTheme = theme === 'light' ? 'light' : 'dark';
-    const nextDay = selectedPlannerDay || prevSnapshot.selectedPlannerDay;
+    const todayKey = getLocalDateKey();
+    const realTodayShort = getRealTimeTodayShort();
+    const resolvedPlanner = resolvePlannerDayForDate(
+      this.state.selectedPlannerDay,
+      this.state.selectedPlannerDate
+    );
     const nextIllness = illnessMode || prevSnapshot.profile.illnessMode || 'none';
     const illnessChanged = nextIllness !== (prevSnapshot.profile.illnessMode || 'none');
 
@@ -1058,7 +1209,8 @@ class NutriStore {
 
     this.setState({
       theme: nextTheme,
-      selectedPlannerDay: nextDay,
+      selectedPlannerDay: resolvedPlanner.selectedPlannerDay,
+      selectedPlannerDate: todayKey,
       profile: {
         ...prevSnapshot.profile,
         name: nextName,
@@ -1075,7 +1227,7 @@ class NutriStore {
           name: nextName,
           avatar_initials: initials,
           theme: nextTheme,
-          selected_planner_day: nextDay,
+          selected_planner_day: realTodayShort,
           illness_mode: nextIllness,
         });
         if (illnessChanged) {

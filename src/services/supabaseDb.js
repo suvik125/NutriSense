@@ -17,6 +17,7 @@ import {
   mapUserProfileToRow,
 } from '../utils/dbMappers.js';
 import { calculateNutritionPlan } from '../utils/nutrition.js';
+import { resolveRealTimePlannerDay } from '../utils/dateTime.js';
 
 function assertNoError(error, context) {
   if (!error) return;
@@ -210,7 +211,8 @@ export async function fetchUserWorkspace(user, defaults) {
   return {
     hasSavedHealthProfile,
     theme: profileRow.theme === 'light' ? 'light' : 'dark',
-    selectedPlannerDay: profileRow.selected_planner_day || 'Wed',
+    selectedPlannerDay: resolveRealTimePlannerDay(profileRow.selected_planner_day),
+    storedPlannerDay: profileRow.selected_planner_day || '',
     chartRangeDays: profileRow.chart_range_days === 30 ? 30 : 7,
     profile: {
       id: userId,
