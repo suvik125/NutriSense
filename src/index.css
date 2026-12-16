@@ -467,4 +467,130 @@
   transform: translateX(0);
 }
 
+/* ============================================================================
+   Victory Day Greeting Modal — Strictly Scoped (.vd-*)
+   ============================================================================ */
+@keyframes vd-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
 
+@keyframes vd-card-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.vd-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(5, 10, 8, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: vd-fade-in 220ms ease-out forwards;
+}
+
+.vd-backdrop.vd-closing {
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+
+.vd-card {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 90vw;
+  max-height: 85vh;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: #070d0a;
+  border: 1px solid rgba(184, 255, 44, 0.35);
+  box-shadow:
+    0 24px 68px rgba(0, 0, 0, 0.8),
+    0 0 34px rgba(184, 255, 44, 0.18),
+    0 0 64px rgba(14, 110, 56, 0.28);
+  animation: vd-card-enter 220ms ease-out forwards;
+}
+
+.vd-backdrop.vd-closing .vd-card {
+  opacity: 0;
+  transform: scale(0.96);
+  transition: opacity 160ms ease-out, transform 160ms ease-out;
+}
+
+.vd-poster-img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 90vw;
+  max-height: 85vh;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.vd-close-btn {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 20;
+  width: 40px;
+  height: 40px;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 18, 15, 0.92);
+  border: 2px solid #B8FF2C;
+  color: #FFFFFF;
+  cursor: pointer;
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.7),
+    0 0 14px rgba(184, 255, 44, 0.45);
+  transition:
+    transform 160ms ease-out,
+    border-color 160ms ease-out,
+    box-shadow 160ms ease-out,
+    background-color 160ms ease-out;
+}
+
+.vd-close-btn:hover,
+.vd-close-btn:focus-visible {
+  transform: scale(1.08);
+  border-color: #E53935;
+  background: rgba(20, 12, 12, 0.95);
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.78),
+    0 0 18px rgba(229, 57, 53, 0.65);
+}
+
+.vd-close-btn:focus-visible {
+  outline: 2px solid #E53935;
+  outline-offset: 2px;
+}
+
+.vd-close-btn:active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vd-backdrop,
+  .vd-card {
+    animation: none !important;
+  }
+}
