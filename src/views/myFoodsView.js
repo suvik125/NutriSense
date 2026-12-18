@@ -21,6 +21,7 @@ import {
   recommendMealPortions,
 } from '../utils/portionAdvisor.js';
 import { renderCalorieRingSVG, renderNutritionHistorySVG } from '../utils/charts.js';
+import { getRealTimeGreeting } from '../utils/dateTime.js';
 import { showToast } from '../components/toast.js';
 
 function esc(value) {
@@ -190,7 +191,7 @@ export function renderMyFoodsView(state, ui) {
         <div>
           <p class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">My Foods · Synced Workspace</p>
           <h1 class="font-display text-3xl sm:text-4xl font-bold text-zinc-950 dark:text-white mt-1">
-            Good morning, ${state.profile.name.split(' ')[0]}
+            <span data-realtime-greeting>${getRealTimeGreeting()}</span>, ${esc((state.profile?.name || 'Member').trim().split(/\s+/)[0] || 'Member')}
           </h1>
           <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
             Goal: ${GOAL_ADJUSTMENTS[state.profile.biometrics.goal]?.label || 'Body Recomp'} · ${formatNumber(targets.targetCalories)} kcal/day target

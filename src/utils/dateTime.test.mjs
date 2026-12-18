@@ -5,6 +5,7 @@ import {
   getLocalDateKey,
   getMsUntilNextLocalMidnight,
   getRealTimeDay,
+  getRealTimeGreeting,
   getRealTimeTodayFull,
   getRealTimeTodayShort,
   hasLocalDateChanged,
@@ -128,4 +129,29 @@ test('validatePersonalProfile succeeds without a manual selectedPlannerDay field
   });
   assert.equal(res.valid, true);
   assert.equal(res.sanitized.selectedPlannerDay, getRealTimeTodayShort());
+});
+
+test('getRealTimeGreeting maps all local 24-hour boundary hours accurately', () => {
+  const cases = [
+    { hour: 0, minute: 0, expected: 'Good night' },
+    { hour: 4, minute: 59, expected: 'Good night' },
+    { hour: 5, minute: 0, expected: 'Good morning' },
+    { hour: 11, minute: 59, expected: 'Good morning' },
+    { hour: 12, minute: 0, expected: 'Good afternoon' },
+    { hour: 15, minute: 5, expected: 'Good afternoon' },
+    { hour: 16, minute: 59, expected: 'Good afternoon' },
+    { hour: 17, minute: 0, expected: 'Good evening' },
+    { hour: 20, minute: 59, expected: 'Good evening' },
+    { hour: 21, minute: 0, expected: 'Good night' },
+    { hour: 23, minute: 59, expected: 'Good night' },
+  ];
+
+  for (const c of cases) {
+    const localDate = new Date(2026, 11, 18, c.hour, c.minute, 0);
+    assert.equal(
+      getRealTimeGreeting(localDate),
+      c.expected,
+      `Expected ${c.expected} at local ${c.hour}:${String(c.minute).padStart(2, '0')}`
+    );
+  }
 });

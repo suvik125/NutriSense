@@ -8,7 +8,7 @@ import {
   PRODUCT_INSIGHTS,
 } from '../data/catalog.js';
 import { formatNumber, getTodayISO, summarizeDailyLogs } from '../utils/nutrition.js';
-import { getRealTimeTodayShort } from '../utils/dateTime.js';
+import { getRealTimeGreeting, getRealTimeTodayShort } from '../utils/dateTime.js';
 import { showToast } from '../components/toast.js';
 
 export function renderHomeView(state) {
@@ -74,7 +74,7 @@ export function renderHomeView(state) {
           <div class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-6 space-y-5 shadow-xl">
             <div class="flex items-center justify-between gap-2">
               <div>
-                <p class="text-xs text-zinc-500 dark:text-zinc-400">Good Morning</p>
+                <p data-realtime-greeting class="text-xs text-zinc-500 dark:text-zinc-400">${getRealTimeGreeting()}</p>
                 <h2 class="font-display text-lg font-bold text-zinc-950 dark:text-white">
                   ${state.isAuthenticated ? state.profile.name : 'Athlete Preview'}
                 </h2>

@@ -21,7 +21,7 @@ import {
   bindFloatingCommunityButtonEvents,
 } from './components/communityButton.js';
 import { supabase } from './supabaseClient.js';
-import { getMsUntilNextLocalMidnight } from './utils/dateTime.js';
+import { getMsUntilNextLocalMidnight, getRealTimeGreeting } from './utils/dateTime.js';
 import {
   closeVictoryDayPopup,
   isVictoryDayPopupOpen,
@@ -291,7 +291,19 @@ renderApp();
 initSupabaseSessionGuard();
 
 if (typeof window !== 'undefined') {
+  let lastRenderedGreeting = getRealTimeGreeting();
+  const syncRealTimeGreeting = () => {
+    const nextGreeting = getRealTimeGreeting();
+    if (nextGreeting === lastRenderedGreeting) return false;
+    lastRenderedGreeting = nextGreeting;
+    document.querySelectorAll('[data-realtime-greeting]').forEach((el) => {
+      el.textContent = nextGreeting;
+    });
+    return true;
+  };
+
   store.syncRealTimeDay();
+  syncRealTimeGreeting();
   store.checkScheduledReminders();
 
   let midnightTimerId = null;
@@ -302,6 +314,7 @@ if (typeof window !== 'undefined') {
     const delayMs = getMsUntilNextLocalMidnight(new Date(), 1000);
     midnightTimerId = window.setTimeout(() => {
       store.syncRealTimeDay();
+      syncRealTimeGreeting();
       scheduleNextLocalMidnightRollover();
     }, delayMs);
   };
@@ -310,17 +323,20 @@ if (typeof window !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       store.syncRealTimeDay();
+      syncRealTimeGreeting();
       scheduleNextLocalMidnightRollover();
     }
   });
 
   window.addEventListener('focus', () => {
     store.syncRealTimeDay();
+    syncRealTimeGreeting();
   });
 
-  // Lightweight 60-second drift check for real-time local day rollover
+  // Lightweight 60-second drift check for real-time local day & greeting rollover
   window.setInterval(() => {
     store.syncRealTimeDay();
+    syncRealTimeGreeting();
   }, 60000);
 
   window.setInterval(() => {
