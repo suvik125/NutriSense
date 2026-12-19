@@ -22,11 +22,6 @@ import {
 } from './components/communityButton.js';
 import { supabase } from './supabaseClient.js';
 import { getMsUntilNextLocalMidnight, getRealTimeGreeting } from './utils/dateTime.js';
-import {
-  closeVictoryDayPopup,
-  isVictoryDayPopupOpen,
-  syncVictoryDayPopup,
-} from './components/victoryDayModal.js';
 
 const appRoot = document.getElementById('app');
 
@@ -140,12 +135,6 @@ function renderApp() {
       bindHomeViewEvents(appRoot);
       break;
   }
-
-  syncVictoryDayPopup({
-    activeView: state.activeView,
-    pathname: window.location.pathname,
-    authModalOpen: Boolean(ui.authModalOpen),
-  });
 }
 
 // Support ?autostart=1, ?view=..., /login, and /myfoods paths
@@ -255,10 +244,6 @@ window.addEventListener('popstate', () => {
 // Keyboard accessibility: Escape closes open dialogs
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (isVictoryDayPopupOpen()) {
-      closeVictoryDayPopup({ markSeen: true });
-      return;
-    }
     const ui = store.getUI();
     if (ui.recipeModal?.open) {
       closeRecipeItemsModal();
