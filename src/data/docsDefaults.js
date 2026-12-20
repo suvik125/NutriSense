@@ -240,6 +240,12 @@ export const DEFAULT_DOCS_CONTENT = {
       summary: 'Context-aware Gemini Flash assistant injecting user targets and illness state with deterministic local rule fallback.',
     },
     {
+      name: 'Dynamic 15-Tool MCP Server & Token Auth',
+      status: 'Live',
+      scope: 'MCP / External AI',
+      summary: 'Supabase-authenticated Streamable HTTP MCP server (/api/mcp) with 1-paste personal tokens, anti-spam rate limits, LLM Vision plate portion advisor, 7-day analytics, meal planning, priority recipes, and FitJourney sync.',
+    },
+    {
       name: 'Bangladeshi Barcode & Wearable Sync',
       status: 'Planned',
       scope: 'Roadmap',
