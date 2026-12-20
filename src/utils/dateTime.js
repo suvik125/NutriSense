@@ -160,3 +160,74 @@ export function getRealTimeGreeting(date = new Date()) {
   return 'Good night';
 }
 
+export const DEFAULT_APP_TIMEZONE = 'Asia/Dhaka';
+
+function sanitizeTimeZone(timeZone = DEFAULT_APP_TIMEZONE) {
+  const candidate = String(timeZone || DEFAULT_APP_TIMEZONE).trim() || DEFAULT_APP_TIMEZONE;
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone: candidate });
+    return candidate;
+  } catch {
+    return DEFAULT_APP_TIMEZONE;
+  }
+}
+
+/**
+ * Timezone-explicit YYYY-MM-DD formatter for Vercel Serverless (UTC host -> Asia/Dhaka user calendar).
+ */
+export function getDateISOInTimeZone(date = new Date(), timeZone = DEFAULT_APP_TIMEZONE) {
+  const safeDate = toSafeDate(date);
+  const tz = sanitizeTimeZone(timeZone);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(safeDate);
+  const yr = parts.find((p) => p.type === 'year')?.value || '2026';
+  const mo = parts.find((p) => p.type === 'month')?.value || '01';
+  const dy = parts.find((p) => p.type === 'day')?.value || '01';
+  return `${yr}-${mo}-${dy}`;
+}
+
+/**
+ * Returns YYYY-MM-DD offset by `daysAgo` (e.g. 6 for 7-day inclusive window) in the target IANA timezone.
+ */
+export function getOffsetDateISOInTimeZone(
+  daysAgo = 0,
+  timeZone = DEFAULT_APP_TIMEZONE,
+  baseDate = new Date()
+) {
+  const todayISO = getDateISOInTimeZone(baseDate, timeZone);
+  const [y, m, d] = todayISO.split('-').map(Number);
+  const utcAnchor = new Date(Date.UTC(y, m - 1, d - (Number(daysAgo) || 0), 12, 0, 0));
+  return utcAnchor.toISOString().slice(0, 10);
+}
+
+/**
+ * Returns short weekday ('Mon'..'Sun') in the target IANA timezone.
+ */
+export function getWeekdayShortInTimeZone(date = new Date(), timeZone = DEFAULT_APP_TIMEZONE) {
+  const safeDate = toSafeDate(date);
+  const tz = sanitizeTimeZone(timeZone);
+  const raw = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    weekday: 'short',
+  }).format(safeDate);
+  return VALID_SHORT_DAYS.has(raw) ? raw : 'Mon';
+}
+
+/**
+ * Returns formatted local time label (e.g. "01:15 PM") in the target IANA timezone.
+ */
+export function getTimeLabelInTimeZone(date = new Date(), timeZone = DEFAULT_APP_TIMEZONE) {
+  const safeDate = toSafeDate(date);
+  const tz = sanitizeTimeZone(timeZone);
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(safeDate);
+}
+
