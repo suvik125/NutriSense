@@ -1,3 +1,5 @@
+import './data/foodImagesBrowser.js';
+import './data/hydrateBrowserImages.js';
 import { store } from './state/store.js';
 import { renderHeaderNav, bindHeaderNavEvents } from './components/headerNav.js';
 import {
@@ -310,12 +312,14 @@ if (typeof window !== 'undefined') {
       store.syncRealTimeDay();
       syncRealTimeGreeting();
       scheduleNextLocalMidnightRollover();
+      store.refreshWorkspaceSilentlyOnFocus(15000);
     }
   });
 
   window.addEventListener('focus', () => {
     store.syncRealTimeDay();
     syncRealTimeGreeting();
+    store.refreshWorkspaceSilentlyOnFocus(15000);
   });
 
   // Lightweight 60-second drift check for real-time local day & greeting rollover
