@@ -2,7 +2,7 @@
 // Unified RAG Food & Recipe Knowledge Base (90+ Requested Bangladeshi Foods + Existing System Foods)
 // Zero Supabase storage footprint — runs 100% in-memory with instant <5ms retrieval & 5+ menus per item.
 
-import { FOOD_IMAGES } from './catalog.js';
+import { FOOD_IMAGES } from './foodImagesRegistry.js';
 
 export const FOOD_KB_CATEGORIES = [
   { id: 'all', label: 'All Foods (105+)' },
