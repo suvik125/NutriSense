@@ -1,5 +1,6 @@
 // src/data/yoloFoodCatalog.js
-import { FOOD_IMAGES, ANALYZER_PRESETS } from './catalog.js';
+import { FOOD_IMAGES } from './foodImagesRegistry.js';
+import { ANALYZER_PRESETS } from './catalogData.js';
 import { RAG_FOOD_ITEMS } from './ragFoodRecipeKb.js';
 
 // Expanded Bengali, South Asian & Global Food Classes
