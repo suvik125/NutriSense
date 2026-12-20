@@ -141,11 +141,11 @@ export function renderPlannerView(state, ui = store.getUI()) {
           <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent"></div>
           <div class="absolute bottom-3 left-4 right-4 flex items-end justify-between gap-3">
             <div>
-              <p class="text-[11px] font-semibold text-[#B8F527]">${slot.label} · ${meal.prepMins || 15} min</p>
-              <h3 class="font-display text-lg font-bold text-white leading-snug">${meal.name}</h3>
+              <p class="text-[11px] font-semibold text-[#B8F527]">${slot.label} · ${Number(meal.prepMins) || 15} min</p>
+              <h3 class="font-display text-lg font-bold text-white leading-snug">${esc(meal.name)}</h3>
             </div>
             <span class="font-mono-num text-sm font-bold text-white bg-black/55 backdrop-blur-sm px-2.5 py-1 rounded-lg shrink-0">
-              ${meal.calories} kcal
+              ${Number(meal.calories) || 0} kcal
             </span>
           </div>
         </div>
@@ -153,8 +153,8 @@ export function renderPlannerView(state, ui = store.getUI()) {
         <div class="p-5 flex-1 flex flex-col justify-between gap-4">
           <div class="space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
-              <span>${meal.portion}</span>
-              <span>${(meal.tags || []).slice(0, 2).join(' · ')}</span>
+              <span>${esc(meal.portion)}</span>
+              <span>${(meal.tags || []).slice(0, 2).map(esc).join(' · ')}</span>
             </div>
 
             <div class="grid grid-cols-4 gap-2 text-center py-2.5 px-2 rounded-2xl bg-zinc-50 dark:bg-[#1A1C22]">
@@ -180,10 +180,10 @@ export function renderPlannerView(state, ui = store.getUI()) {
               conflicts.length > 0
                 ? `<div class="p-2.5 rounded-xl bg-amber-500/12 border border-amber-500/35 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-2">
                     ${icon('alert', 'w-4 h-4 shrink-0')}
-                    <span>May contain ${conflicts.join(', ')} (listed in your allergies). Try Swap Meal.</span>
+                    <span>May contain ${conflicts.map(esc).join(', ')} (listed in your allergies). Try Swap Meal.</span>
                   </div>`
                 : `<p class="text-[11px] text-zinc-500 dark:text-zinc-400">
-                    Allergens: ${meal.allergens?.length ? meal.allergens.join(', ') : 'None of major 8 listed'}
+                    Allergens: ${meal.allergens?.length ? meal.allergens.map(esc).join(', ') : 'None of major 8 listed'}
                   </p>`
             }
           </div>
@@ -232,7 +232,7 @@ export function renderPlannerView(state, ui = store.getUI()) {
           </h1>
           <p class="text-sm text-zinc-600 dark:text-zinc-400 mt-1.5">
             Balanced around ~${formatNumber(state.nutritionTargets.targetCalories)} kcal/day${
-              userAllergies.length ? ` · Filtering ${userAllergies.join(', ')}` : ''
+              userAllergies.length ? ` · Filtering ${userAllergies.map(esc).join(', ')}` : ''
             }.
           </p>
         </div>
