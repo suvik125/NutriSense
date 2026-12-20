@@ -1,5 +1,6 @@
 // Pure mapping helpers between Supabase snake_case rows and NutriSense camelCase state
 import { getRealTimeDay } from './dateTime.js';
+import { resolveFoodImageFromRegistry } from '../data/foodImagesRegistry.js';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const SLOTS = ['breakfast', 'lunch', 'snack', 'dinner'];
@@ -162,7 +163,7 @@ export function mapMealPlanRowsToState(planRow, itemRows = []) {
       fatG: Number(row.fat_g),
       fiberG: Number(row.fiber_g),
       portion: row.portion,
-      image: row.image_url,
+      image: resolveFoodImageFromRegistry(row.catalog_meal_id, row.name, row.image_url),
       allergens: Array.isArray(row.allergens) ? row.allergens : [],
       prepMins: Number(row.prep_mins),
       tags: Array.isArray(row.tags) ? row.tags : [],
@@ -208,7 +209,7 @@ export function mapFoodLogRowToState(row) {
     fatG: Number(row.fat_g),
     fiberG: Number(row.fiber_g),
     portion: row.portion,
-    image: row.image_url,
+    image: resolveFoodImageFromRegistry('', row.name, row.image_url),
     confidence: Number(row.confidence),
     allergens: Array.isArray(row.allergens) ? row.allergens : [],
     dateISO: row.logged_date,
