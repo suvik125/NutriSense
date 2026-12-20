@@ -23,6 +23,12 @@ import {
   validateAvatarFile,
 } from '../utils/avatar.js';
 import { getRealTimeTodayFull, getRealTimeTodayShort } from '../utils/dateTime.js';
+import {
+  createUserMcpApiKey,
+  deleteUserMcpApiKey,
+  listUserMcpApiKeys,
+  revokeUserMcpApiKey,
+} from '../services/supabaseDb.js';
 
 const JOB_LABELS = {
   desk: 'Desk / Sedentary Work',
@@ -46,8 +52,27 @@ const GOAL_LABELS = {
   gain: 'Lean Gain',
 };
 
-let activeTab = 'all'; // 'all' | 'personal' | 'health'
+let activeTab = 'all'; // 'all' | 'personal' | 'health' | 'mcp'
 let ownerKey = null;
+let pendingTabOverride = null;
+
+// MCP & AI Connect token manager state
+let mcpKeys = [];
+let mcpLoading = false;
+let mcpLoadedForUser = null;
+let mcpGenerating = false;
+let mcpActionKeyId = null;
+let mcpMigrationMissing = false;
+let mcpLabelInput = 'ChatGPT / Claude / Cursor';
+let mcpExpiryDays = '0'; // '0' = Never, '30' = 30d, '90' = 90d
+let mcpFreshSecret = null; // { rawToken, label } shown once right after generation
+let mcpError = '';
+let mcpSuccess = '';
+
+export function openProfileMcpTab() {
+  activeTab = 'mcp';
+  pendingTabOverride = 'mcp';
+}
 
 // Personal section edit state
 let personalEditing = false;
@@ -112,16 +137,30 @@ function ensureProfileDrafts(state) {
   const nextOwner = buildOwnerKey(state);
   if (ownerKey !== nextOwner) {
     ownerKey = nextOwner;
-    activeTab = 'all';
+    activeTab = pendingTabOverride || 'all';
+    pendingTabOverride = null;
     personalEditing = false;
     personalSaving = false;
     personalSuccess = '';
     healthEditing = false;
     healthSaving = false;
     healthSuccess = '';
+    mcpKeys = [];
+    mcpLoading = false;
+    mcpLoadedForUser = null;
+    mcpGenerating = false;
+    mcpActionKeyId = null;
+    mcpMigrationMissing = false;
+    mcpFreshSecret = null;
+    mcpError = '';
+    mcpSuccess = '';
     resetPersonalDraftFromState(state);
     resetHealthDraftFromState(state);
     return;
+  }
+  if (pendingTabOverride) {
+    activeTab = pendingTabOverride;
+    pendingTabOverride = null;
   }
 
   if (!personalDraft) {
@@ -199,6 +238,7 @@ export function renderProfileView(state) {
   const bothEditing = personalEditing && healthEditing;
   const showPersonal = activeTab === 'all' || activeTab === 'personal';
   const showHealth = activeTab === 'all' || activeTab === 'health';
+  const showMcp = activeTab === 'all' || activeTab === 'mcp';
 
   return `
     <div class="space-y-7">
@@ -261,11 +301,12 @@ export function renderProfileView(state) {
           </div>
 
           <!-- Section Filter Tabs -->
-          <div class="inline-flex p-1 rounded-xl bg-zinc-100 dark:bg-[#1B1D23] self-start md:self-auto" role="tablist" aria-label="Profile settings sections">
+          <div class="inline-flex flex-wrap p-1 rounded-xl bg-zinc-100 dark:bg-[#1B1D23] self-start md:self-auto gap-0.5" role="tablist" aria-label="Profile settings sections">
             ${[
               { id: 'all', label: 'All Settings' },
               { id: 'personal', label: 'Personal Info' },
               { id: 'health', label: 'Health Profile' },
+              { id: 'mcp', label: 'MCP & AI Connect' },
             ]
               .map(
                 (tab) => `
@@ -358,10 +399,16 @@ export function renderProfileView(state) {
           : ''
       }
 
-      <div class="grid grid-cols-1 ${activeTab === 'all' ? 'lg:grid-cols-12' : ''} gap-6 items-start">
-        ${showPersonal ? renderPersonalSection(state, activeTab === 'all' ? 'lg:col-span-5' : '') : ''}
-        ${showHealth ? renderHealthSection(state, activeTab === 'all' ? 'lg:col-span-7' : '') : ''}
-      </div>
+      ${
+        showPersonal || showHealth
+          ? `<div class="grid grid-cols-1 ${activeTab === 'all' ? 'lg:grid-cols-12' : ''} gap-6 items-start">
+              ${showPersonal ? renderPersonalSection(state, activeTab === 'all' ? 'lg:col-span-5' : '') : ''}
+              ${showHealth ? renderHealthSection(state, activeTab === 'all' ? 'lg:col-span-7' : '') : ''}
+            </div>`
+          : ''
+      }
+
+      ${showMcp ? renderMcpConnectSection(state) : ''}
     </div>
   `;
 }
@@ -828,6 +875,431 @@ function renderHealthSection(state, colSpanClass) {
   `;
 }
 
+function getMcpBaseEndpoint() {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}/api/mcp`;
+  }
+  return 'https://nutri-sense-gamma.vercel.app/api/mcp';
+}
+
+function buildMagicMcpUrl(rawToken) {
+  return `${getMcpBaseEndpoint()}?token=${encodeURIComponent(rawToken)}`;
+}
+
+function buildMcpJsonConfigSnippet(rawToken) {
+  const endpoint = getMcpBaseEndpoint();
+  return JSON.stringify(
+    {
+      mcpServers: {
+        nutrisense: {
+          url: endpoint,
+          headers: {
+            Authorization: `Bearer ${rawToken}`,
+          },
+        },
+      },
+    },
+    null,
+    2
+  );
+}
+
+async function copyTextToClipboard(text, toastMessage = 'Copied to clipboard') {
+  try {
+    if (navigator?.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      showToast(toastMessage);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    showToast(toastMessage);
+    return true;
+  } catch {
+    showToast('Unable to copy automatically — please select and copy manually.', 'error');
+    return false;
+  }
+}
+
+function formatShortTimestamp(iso) {
+  if (!iso) return 'Never used yet';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Recently';
+  return d.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+async function loadMcpKeysForProfile(state, rerender, { force = false } = {}) {
+  if (state.isDemoMode || !state.authUserId) return;
+  if (mcpLoading) return;
+  if (!force && mcpLoadedForUser === state.authUserId) return;
+
+  mcpLoading = true;
+  mcpError = '';
+  rerender();
+
+  try {
+    const res = await listUserMcpApiKeys(state.authUserId);
+    mcpLoading = false;
+    mcpLoadedForUser = state.authUserId;
+    mcpMigrationMissing = Boolean(res.tableMissing);
+    mcpKeys = Array.isArray(res.keys) ? res.keys : [];
+  } catch (err) {
+    mcpLoading = false;
+    mcpLoadedForUser = state.authUserId;
+    mcpError = err?.message || 'Unable to load MCP access tokens.';
+  }
+  rerender();
+}
+
+function renderMcpConnectSection(state) {
+  const endpoint = getMcpBaseEndpoint();
+
+  if (state.isDemoMode || !state.authUserId) {
+    return `
+      <section id="mcp-connect-section" class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-7 space-y-4">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div class="flex items-start gap-3.5">
+            <div class="w-11 h-11 rounded-xl bg-[#B8F527]/15 text-[#658C0A] dark:text-[#B8F527] flex items-center justify-center shrink-0">
+              ${icon('key', 'w-5 h-5')}
+            </div>
+            <div>
+              <p class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">Section C · External AI Integration</p>
+              <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white mt-0.5">MCP &amp; AI Assistant Connect</h2>
+              <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl">
+                Connect ChatGPT, Gemini, Claude, Cursor, or Windsurf directly to your personal NutriSense &amp; FitJourney account.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            data-action="profile-open-auth"
+            class="px-4 py-2 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-semibold transition-colors"
+          >Sign In with Supabase Account</button>
+        </div>
+        <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-[#1A1C22] border border-zinc-200 dark:border-[#262932] text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+          You are currently browsing in <strong>Demo Workspace (Browser LocalStorage)</strong>. Sign in with a real NutriSense account to generate a secure cloud-synced MCP token that external AI assistants can authenticate with.
+        </div>
+      </section>
+    `;
+  }
+
+  const activeCount = mcpKeys.filter(
+    (k) => !k.is_revoked && (!k.expires_at || new Date(k.expires_at).getTime() > Date.now())
+  ).length;
+
+  return `
+    <section id="mcp-connect-section" class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-7 space-y-6">
+      <!-- Header -->
+      <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+        <div class="flex items-start gap-3.5 min-w-0">
+          <div class="w-11 h-11 rounded-xl bg-[#B8F527]/15 text-[#658C0A] dark:text-[#B8F527] flex items-center justify-center shrink-0 mt-0.5">
+            ${icon('key', 'w-5 h-5')}
+          </div>
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <p class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">Section C · 15 Dynamic MCP Tools</p>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#B8F527]/15 text-[#658C0A] dark:text-[#B8F527]">
+                ${activeCount}/5 Active Tokens
+              </span>
+            </div>
+            <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white mt-0.5">
+              MCP &amp; AI Assistant Connect
+            </h2>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl leading-relaxed">
+              Generate a personal token and paste it into ChatGPT, Claude, Gemini CLI, Cursor, or Antigravity to check food calories, review 7-day/custom history, update meal plans, analyze food photos with Portion Advisor + recipes, and track FitJourney workouts.
+            </p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            data-action="mcp-copy-endpoint"
+            class="px-3.5 py-2 rounded-full border border-zinc-200 dark:border-[#2C3038] bg-zinc-50 dark:bg-[#1A1C22] hover:border-[#B8F527] text-xs font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1.5 transition-colors"
+          >
+            ${icon('link', 'w-3.5 h-3.5')}
+            <span>Copy Endpoint</span>
+          </button>
+          <button
+            type="button"
+            data-action="mcp-refresh-keys"
+            ${mcpLoading ? 'disabled' : ''}
+            title="Refresh token usage"
+            class="w-9 h-9 rounded-full border border-zinc-200 dark:border-[#2C3038] bg-zinc-50 dark:bg-[#1A1C22] hover:border-[#B8F527] text-zinc-700 dark:text-zinc-300 flex items-center justify-center transition-colors disabled:opacity-50"
+          >
+            ${icon('refresh', `w-3.5 h-3.5 ${mcpLoading ? 'animate-spin' : ''}`)}
+          </button>
+        </div>
+      </div>
+
+      ${
+        mcpMigrationMissing
+          ? `<div class="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/40 text-xs text-amber-800 dark:text-amber-300 space-y-2">
+              <div class="font-semibold flex items-center gap-2">
+                ${icon('alert', 'w-4 h-4 shrink-0')}
+                <span>One-Time Database Setup Needed in Supabase</span>
+              </div>
+              <p class="leading-relaxed">
+                Run <code class="px-1.5 py-0.5 rounded bg-amber-500/15 font-mono">supabase/migrations/005_mcp_auth_and_rate_limit.sql</code> inside your <strong>Supabase Dashboard &rarr; SQL Editor</strong>, and set <code class="px-1.5 py-0.5 rounded bg-amber-500/15 font-mono">SUPABASE_SERVICE_ROLE_KEY</code> in Vercel Environment Variables. Then click Refresh above.
+              </p>
+            </div>`
+          : ''
+      }
+
+      ${
+        mcpError
+          ? `<div role="alert" class="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/40 text-xs font-medium text-red-600 dark:text-red-400 flex items-start gap-2">
+              ${icon('alert', 'w-4 h-4 shrink-0 mt-0.5')}
+              <span>${escapeHtml(mcpError)}</span>
+            </div>`
+          : ''
+      }
+
+      ${
+        mcpSuccess && !mcpFreshSecret
+          ? `<div role="status" class="p-3.5 rounded-2xl bg-[#B8F527]/15 border border-[#B8F527]/50 text-xs font-medium text-zinc-900 dark:text-[#B8F527] flex items-start gap-2">
+              ${icon('check', 'w-4 h-4 shrink-0 mt-0.5')}
+              <span>${escapeHtml(mcpSuccess)}</span>
+            </div>`
+          : ''
+      }
+
+      ${
+        mcpFreshSecret
+          ? `<div class="p-5 rounded-2xl bg-[#B8F527]/10 border-2 border-[#B8F527] space-y-4">
+              <div class="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <span class="inline-flex items-center gap-1.5 text-xs font-bold text-[#658C0A] dark:text-[#B8F527]">
+                    ${icon('check', 'w-4 h-4')}
+                    New MCP Token Generated (${escapeHtml(mcpFreshSecret.label)})
+                  </span>
+                  <p class="text-xs text-zinc-700 dark:text-zinc-300 mt-1">
+                    Copy your token or 1-paste Magic URL now. For security, only its SHA-256 hash is stored in Supabase, so this secret will not be shown again.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-action="mcp-dismiss-secret"
+                  class="px-2.5 py-1 rounded-lg text-xs font-semibold text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white"
+                >Done</button>
+              </div>
+
+              <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                <!-- Option 1: Raw Token -->
+                <div class="p-3.5 rounded-xl bg-white dark:bg-[#101216] border border-zinc-200 dark:border-[#282C35] space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                      1. Bearer / API Token (Cursor · CLI · GPT Actions)
+                    </span>
+                    <button
+                      type="button"
+                      data-action="mcp-copy-raw-token"
+                      class="px-3 py-1 rounded-lg bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >${icon('copy', 'w-3.5 h-3.5')}<span>Copy Token</span></button>
+                  </div>
+                  <code class="block w-full px-3 py-2 rounded-lg bg-zinc-100 dark:bg-[#181B21] text-xs font-mono text-zinc-900 dark:text-[#B8F527] break-all select-all">${escapeHtml(mcpFreshSecret.rawToken)}</code>
+                </div>
+
+                <!-- Option 2: 1-Paste Magic MCP URL -->
+                <div class="p-3.5 rounded-xl bg-white dark:bg-[#101216] border border-zinc-200 dark:border-[#282C35] space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                      2. 1-Paste Magic URL (ChatGPT / Claude Web Connectors)
+                    </span>
+                    <button
+                      type="button"
+                      data-action="mcp-copy-magic-url"
+                      class="px-3 py-1 rounded-lg bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 hover:opacity-90 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >${icon('link', 'w-3.5 h-3.5')}<span>Copy Magic URL</span></button>
+                  </div>
+                  <code class="block w-full px-3 py-2 rounded-lg bg-zinc-100 dark:bg-[#181B21] text-xs font-mono text-zinc-800 dark:text-zinc-200 break-all select-all">${escapeHtml(buildMagicMcpUrl(mcpFreshSecret.rawToken))}</code>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p class="text-[11px] text-zinc-600 dark:text-zinc-400">
+                  Need a ready <code class="font-mono">mcpServers</code> JSON block for Cursor, Windsurf, Gemini CLI, or Antigravity?
+                </p>
+                <button
+                  type="button"
+                  data-action="mcp-copy-json-config"
+                  class="px-3.5 py-1.5 rounded-xl border border-zinc-300 dark:border-[#323744] bg-white dark:bg-[#161920] hover:border-[#B8F527] text-xs font-semibold text-zinc-900 dark:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                >${icon('copy', 'w-3.5 h-3.5')}<span>Copy Ready JSON Config</span></button>
+              </div>
+            </div>`
+          : ''
+      }
+
+      <!-- Main 2-Column Workspace: Generator + Active Keys -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <!-- Left: Generate Token Form -->
+        <form id="mcp-generate-form" class="lg:col-span-5 p-4 sm:p-5 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-zinc-200 dark:border-[#262A33] space-y-4">
+          <div>
+            <h3 class="font-display text-base font-bold text-zinc-950 dark:text-white">Generate New MCP Token</h3>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+              Rate-protected (30 req/min · 500 req/day) &amp; revocable anytime.
+            </p>
+          </div>
+
+          <div>
+            <label for="mcp-key-label" class="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+              Assistant / Device Label
+            </label>
+            <input
+              id="mcp-key-label"
+              type="text"
+              maxlength="80"
+              value="${escapeHtml(mcpLabelInput)}"
+              placeholder="e.g. ChatGPT, Claude Desktop, Cursor"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#121418] border border-zinc-200 dark:border-[#2B2E36] text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
+            />
+            <div class="flex flex-wrap gap-1.5 mt-2">
+              ${['ChatGPT', 'Claude', 'Gemini CLI', 'Cursor'].map(
+                (preset) => `
+                  <button
+                    type="button"
+                    data-mcp-label-preset="${preset}"
+                    class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white dark:bg-[#121418] border border-zinc-200 dark:border-[#2A2E37] text-zinc-700 dark:text-zinc-300 hover:border-[#B8F527] transition-colors cursor-pointer"
+                  >${preset}</button>
+                `
+              ).join('')}
+            </div>
+          </div>
+
+          <div>
+            <label for="mcp-key-expiry" class="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
+              Token Expiration
+            </label>
+            <select
+              id="mcp-key-expiry"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#121418] border border-zinc-200 dark:border-[#2B2E36] text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
+            >
+              <option value="0" ${mcpExpiryDays === '0' ? 'selected' : ''}>Never Expires (Recommended)</option>
+              <option value="30" ${mcpExpiryDays === '30' ? 'selected' : ''}>30 Days</option>
+              <option value="90" ${mcpExpiryDays === '90' ? 'selected' : ''}>90 Days</option>
+            </select>
+          </div>
+
+          <button
+            type="submit"
+            ${mcpGenerating || activeCount >= 5 ? 'disabled' : ''}
+            class="w-full py-2.5 px-4 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] disabled:opacity-55 text-zinc-950 text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            ${icon('plus', 'w-4 h-4')}
+            <span>${
+              mcpGenerating
+                ? 'Generating Secure Token...'
+                : activeCount >= 5
+                  ? 'Max 5 Active Tokens Reached'
+                  : 'Generate MCP Token'
+            }</span>
+          </button>
+
+          <div class="pt-2 border-t border-zinc-200 dark:border-[#262A33] text-[11px] text-zinc-500 dark:text-zinc-400 space-y-1">
+            <p><strong class="text-zinc-700 dark:text-zinc-300">Server Endpoint:</strong> <code class="font-mono break-all">${escapeHtml(endpoint)}</code></p>
+            <p><strong class="text-zinc-700 dark:text-zinc-300">Quick Tip:</strong> In ChatGPT / Claude Web MCP settings, choose <em>No Auth</em> and paste your <strong>Magic URL</strong>.</p>
+          </div>
+        </form>
+
+        <!-- Right: Active & Historical Tokens List -->
+        <div class="lg:col-span-7 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="font-display text-base font-bold text-zinc-950 dark:text-white">Your Personal MCP Tokens</h3>
+            <span class="text-xs text-zinc-500 dark:text-zinc-400">SHA-256 Protected</span>
+          </div>
+
+          ${
+            mcpLoading && mcpKeys.length === 0
+              ? `<div class="p-6 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-zinc-200 dark:border-[#262A33] text-center text-xs text-zinc-500 dark:text-zinc-400">
+                  Loading your MCP tokens...
+                </div>`
+              : mcpKeys.length === 0
+                ? `<div class="p-6 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-dashed border-zinc-300 dark:border-[#2D313B] text-center space-y-2">
+                    <p class="text-sm font-semibold text-zinc-800 dark:text-zinc-200">No MCP tokens generated yet</p>
+                    <p class="text-xs text-zinc-500 dark:text-zinc-400 max-w-md mx-auto">
+                      Click <strong>Generate MCP Token</strong> on the left to create your first token and connect any AI assistant in seconds.
+                    </p>
+                  </div>`
+                : `<div class="space-y-2.5">
+                    ${mcpKeys
+                      .map((k) => {
+                        const isExpired =
+                          !k.is_revoked && k.expires_at && new Date(k.expires_at).getTime() <= Date.now();
+                        const statusLabel = k.is_revoked
+                          ? 'Revoked'
+                          : isExpired
+                            ? 'Expired'
+                            : 'Active';
+                        const statusCls = k.is_revoked
+                          ? 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30'
+                          : isExpired
+                            ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
+                            : 'bg-[#B8F527]/15 text-[#658C0A] dark:text-[#B8F527] border-[#B8F527]/40';
+                        const busy = mcpActionKeyId === k.id;
+
+                        return `
+                          <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-zinc-200 dark:border-[#262A33] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div class="space-y-1 min-w-0">
+                              <div class="flex flex-wrap items-center gap-2">
+                                <span class="text-sm font-bold text-zinc-950 dark:text-white truncate">${escapeHtml(k.label)}</span>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusCls}">${statusLabel}</span>
+                              </div>
+                              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+                                <code class="font-mono text-zinc-700 dark:text-zinc-300">${escapeHtml(k.key_prefix)}</code>
+                                <span>·</span>
+                                <span>Last used: ${escapeHtml(formatShortTimestamp(k.last_used_at))}</span>
+                                <span>·</span>
+                                <span>${Number(k.total_requests) || 0} total calls</span>
+                              </div>
+                            </div>
+
+                            <div class="flex items-center gap-2 shrink-0">
+                              ${
+                                !k.is_revoked && !isExpired
+                                  ? `<button
+                                      type="button"
+                                      data-mcp-revoke="${escapeHtml(k.id)}"
+                                      ${busy ? 'disabled' : ''}
+                                      class="px-3 py-1.5 rounded-xl border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                                    >${busy ? 'Working...' : 'Revoke'}</button>`
+                                  : ''
+                              }
+                              <button
+                                type="button"
+                                data-mcp-delete="${escapeHtml(k.id)}"
+                                ${busy ? 'disabled' : ''}
+                                title="Delete token record"
+                                class="p-2 rounded-xl text-zinc-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer disabled:opacity-50"
+                              >${icon('trash', 'w-4 h-4')}</button>
+                            </div>
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                  </div>`
+          }
+        </div>
+      </div>
+    </section>
+  `;
+}
+
 async function handleSavePersonal(rerender) {
   const check = validatePersonalProfile(personalDraft);
   if (!check.valid) {
@@ -1226,4 +1698,162 @@ export function bindProfileViewEvents(root, rerender) {
     if (!okPersonal) return;
     await handleSaveHealth(rerender);
   });
+
+  // =========================================================================
+  // MCP & AI Connect Token Manager Events
+  // =========================================================================
+  const currentState = store.getState();
+  if (
+    currentState.isAuthenticated &&
+    !currentState.isDemoMode &&
+    currentState.authUserId &&
+    mcpLoadedForUser !== currentState.authUserId &&
+    !mcpLoading
+  ) {
+    loadMcpKeysForProfile(currentState, rerender);
+  }
+
+  root.querySelector('[data-action="mcp-copy-endpoint"]')?.addEventListener('click', () => {
+    copyTextToClipboard(getMcpBaseEndpoint(), 'MCP server endpoint copied');
+  });
+
+  root.querySelector('[data-action="mcp-refresh-keys"]')?.addEventListener('click', () => {
+    loadMcpKeysForProfile(store.getState(), rerender, { force: true });
+  });
+
+  root.querySelector('[data-action="mcp-dismiss-secret"]')?.addEventListener('click', () => {
+    mcpFreshSecret = null;
+    rerender();
+  });
+
+  root.querySelector('[data-action="mcp-copy-raw-token"]')?.addEventListener('click', () => {
+    if (mcpFreshSecret?.rawToken) {
+      copyTextToClipboard(mcpFreshSecret.rawToken, 'MCP Bearer Token copied!');
+    }
+  });
+
+  root.querySelector('[data-action="mcp-copy-magic-url"]')?.addEventListener('click', () => {
+    if (mcpFreshSecret?.rawToken) {
+      copyTextToClipboard(
+        buildMagicMcpUrl(mcpFreshSecret.rawToken),
+        '1-Paste Magic MCP URL copied!'
+      );
+    }
+  });
+
+  root.querySelector('[data-action="mcp-copy-json-config"]')?.addEventListener('click', () => {
+    if (mcpFreshSecret?.rawToken) {
+      copyTextToClipboard(
+        buildMcpJsonConfigSnippet(mcpFreshSecret.rawToken),
+        'Ready MCP JSON config copied!'
+      );
+    }
+  });
+
+  root.querySelector('#mcp-key-label')?.addEventListener('input', (e) => {
+    mcpLabelInput = e.target.value;
+    mcpError = '';
+  });
+
+  root.querySelectorAll('[data-mcp-label-preset]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      mcpLabelInput = btn.getAttribute('data-mcp-label-preset') || 'ChatGPT';
+      rerender();
+    })
+  );
+
+  root.querySelector('#mcp-key-expiry')?.addEventListener('change', (e) => {
+    mcpExpiryDays = e.target.value;
+  });
+
+  root.querySelector('#mcp-generate-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (mcpGenerating) return;
+    const st = store.getState();
+    if (!st.authUserId || st.isDemoMode) return;
+
+    mcpGenerating = true;
+    mcpError = '';
+    mcpSuccess = '';
+    rerender();
+
+    try {
+      const daysNum = Number(mcpExpiryDays);
+      const created = await createUserMcpApiKey(st.authUserId, {
+        label: mcpLabelInput || 'Personal AI Assistant',
+        expiresInDays: daysNum > 0 ? daysNum : null,
+      });
+      mcpGenerating = false;
+
+      if (!created.ok) {
+        mcpMigrationMissing = Boolean(created.tableMissing);
+        mcpError = created.error || 'Could not generate MCP token.';
+        rerender();
+        return;
+      }
+
+      mcpMigrationMissing = false;
+      mcpFreshSecret = {
+        rawToken: created.rawToken,
+        label: created.record.label,
+      };
+      mcpKeys = [created.record, ...mcpKeys];
+      showToast('MCP Token generated — copy it below!');
+      rerender();
+    } catch (err) {
+      mcpGenerating = false;
+      mcpError = err?.message || 'Failed to create MCP token.';
+      showToast(mcpError, 'error');
+      rerender();
+    }
+  });
+
+  root.querySelectorAll('[data-mcp-revoke]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      const keyId = btn.getAttribute('data-mcp-revoke');
+      const st = store.getState();
+      if (!keyId || !st.authUserId || mcpActionKeyId) return;
+
+      mcpActionKeyId = keyId;
+      mcpError = '';
+      rerender();
+
+      try {
+        const updated = await revokeUserMcpApiKey(st.authUserId, keyId);
+        mcpKeys = mcpKeys.map((k) => (k.id === keyId ? updated : k));
+        mcpSuccess = `Token "${updated.label}" has been revoked immediately.`;
+        showToast('MCP token revoked');
+      } catch (err) {
+        mcpError = err?.message || 'Unable to revoke MCP token.';
+        showToast(mcpError, 'error');
+      } finally {
+        mcpActionKeyId = null;
+        rerender();
+      }
+    })
+  );
+
+  root.querySelectorAll('[data-mcp-delete]').forEach((btn) =>
+    btn.addEventListener('click', async () => {
+      const keyId = btn.getAttribute('data-mcp-delete');
+      const st = store.getState();
+      if (!keyId || !st.authUserId || mcpActionKeyId) return;
+
+      mcpActionKeyId = keyId;
+      mcpError = '';
+      rerender();
+
+      try {
+        await deleteUserMcpApiKey(st.authUserId, keyId);
+        mcpKeys = mcpKeys.filter((k) => k.id !== keyId);
+        showToast('MCP token deleted');
+      } catch (err) {
+        mcpError = err?.message || 'Unable to delete MCP token.';
+        showToast(mcpError, 'error');
+      } finally {
+        mcpActionKeyId = null;
+        rerender();
+      }
+    })
+  );
 }
