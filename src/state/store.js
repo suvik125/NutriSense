@@ -872,6 +872,77 @@ class NutriStore {
     }
   }
 
+  /**
+   * Silent, throttled background re-sync triggered on browser tab focus so changes made
+   * externally via NutriSense MCP (ChatGPT, Claude, Gemini, Cursor) appear automatically
+   * without consuming Supabase Free Plan's 200-connection Realtime WebSocket quota.
+   */
+  async refreshWorkspaceSilentlyOnFocus(minCooldownMs = 15000) {
+    if (!this.isSupabaseUser() || !this.state.authUserId) return;
+    if (this._hydrationPromise || this._silentFocusSyncPromise) return;
+    if (
+      this.ui.scannerState?.isScanning ||
+      this.ui.scannerState?.awaitingConfirmation ||
+      this.ui.profileSetupModalOpen ||
+      this.ui.isLoggingOut
+    ) {
+      return;
+    }
+
+    const nowMs = Date.now();
+    if (this._lastSilentFocusSyncAt && nowMs - this._lastSilentFocusSyncAt < minCooldownMs) {
+      return;
+    }
+    this._lastSilentFocusSyncAt = nowMs;
+
+    this._silentFocusSyncPromise = (async () => {
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const user = sessionData?.session?.user;
+        if (!user?.id || user.id !== this.state.authUserId) return;
+
+        const defaults = createInitialState(this.state.theme);
+        const [workspace, fjWorkspace] = await Promise.all([
+          fetchUserWorkspace(user, defaults),
+          fetchFitJourneyWorkspace(user.id).catch(() => null),
+        ]);
+
+        const remoteAvatarUrl = isSafeAvatarUrl(workspace.profile?.avatarUrl)
+          ? workspace.profile.avatarUrl
+          : readCachedAvatarUrl(user.id);
+
+        this.setState((prev) => ({
+          ...prev,
+          theme: workspace.theme,
+          profile: {
+            ...workspace.profile,
+            avatarUrl: remoteAvatarUrl,
+          },
+          nutritionTargets: workspace.nutritionTargets,
+          mealPlan: workspace.mealPlan,
+          foodLogs: workspace.foodLogs,
+          notifications: workspace.notifications,
+          ...(fjWorkspace?.migrated && fjWorkspace?.data
+            ? {
+                fitjourney: {
+                  ...prev.fitjourney,
+                  ...fjWorkspace.data,
+                  dailyChecklists: prev.fitjourney?.dailyChecklists || {},
+                  activeLiveSession: prev.fitjourney?.activeLiveSession || null,
+                },
+              }
+            : {}),
+        }));
+      } catch {
+        // Keep current in-memory state silently if offline
+      } finally {
+        this._silentFocusSyncPromise = null;
+      }
+    })();
+
+    return this._silentFocusSyncPromise;
+  }
+
   toggleTheme() {
     const next = this.state.theme === 'dark' ? 'light' : 'dark';
     this.setState({ theme: next });
