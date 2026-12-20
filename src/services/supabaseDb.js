@@ -505,3 +505,134 @@ export async function clearChatMessageRows(userId) {
     .eq('user_id', userId);
   assertNoError(error, 'Failed to clear chat history');
 }
+
+// =============================================================================
+// Personal MCP Access Keys (Browser Web Crypto SHA-256 -> public.mcp_api_keys)
+// =============================================================================
+
+function isMissingMcpTableError(error) {
+  if (!error) return false;
+  const code = String(error.code || '');
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    (msg.includes('mcp_api_keys') &&
+      (msg.includes('does not exist') || msg.includes('could not find the table') || msg.includes('schema cache')))
+  );
+}
+
+async function generateBrowserMcpSecret() {
+  if (typeof crypto === 'undefined' || !crypto.getRandomValues || !crypto.subtle) {
+    throw new Error('Secure Web Crypto API is required to generate MCP tokens.');
+  }
+  const bytes = new Uint8Array(24); // 192 bits entropy -> 48 hex chars
+  crypto.getRandomValues(bytes);
+  const randomHex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const rawToken = `ns_mcp_${randomHex}`;
+  const keyPrefix = `${rawToken.slice(0, 12)}...${rawToken.slice(-4)}`;
+
+  const digestBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rawToken));
+  const tokenHash = Array.from(new Uint8Array(digestBuf), (b) =>
+    b.toString(16).padStart(2, '0')
+  ).join('');
+
+  return { rawToken, keyPrefix, tokenHash };
+}
+
+export async function listUserMcpApiKeys(userId) {
+  if (!userId) return { ok: true, tableMissing: false, keys: [] };
+  const { data, error } = await supabase
+    .from('mcp_api_keys')
+    .select(
+      'id, label, key_prefix, scopes, is_revoked, expires_at, last_used_at, day_count, total_requests, created_at'
+    )
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    if (isMissingMcpTableError(error)) {
+      return { ok: false, tableMissing: true, keys: [], error: error.message };
+    }
+    assertNoError(error, 'Failed to load MCP access tokens');
+  }
+
+  return {
+    ok: true,
+    tableMissing: false,
+    keys: data || [],
+  };
+}
+
+export async function createUserMcpApiKey(
+  userId,
+  { label = 'Personal AI Assistant', expiresInDays = null } = {}
+) {
+  if (!userId) throw new Error('Sign in with your NutriSense account to generate an MCP token.');
+  const cleanLabel = String(label || 'Personal AI Assistant').trim().slice(0, 80) || 'Personal AI Assistant';
+
+  let expiresAt = null;
+  const daysNum = Number(expiresInDays);
+  if (Number.isFinite(daysNum) && daysNum > 0) {
+    expiresAt = new Date(Date.now() + daysNum * 86_400_000).toISOString();
+  }
+
+  const { rawToken, keyPrefix, tokenHash } = await generateBrowserMcpSecret();
+
+  const { data, error } = await supabase
+    .from('mcp_api_keys')
+    .insert({
+      user_id: userId,
+      label: cleanLabel,
+      key_prefix: keyPrefix,
+      token_hash: tokenHash,
+      scopes: ['read', 'write'],
+      expires_at: expiresAt,
+    })
+    .select(
+      'id, label, key_prefix, scopes, is_revoked, expires_at, last_used_at, day_count, total_requests, created_at'
+    )
+    .single();
+
+  if (error) {
+    if (isMissingMcpTableError(error)) {
+      return {
+        ok: false,
+        tableMissing: true,
+        error:
+          'Table public.mcp_api_keys is not created yet. Run supabase/migrations/005_mcp_auth_and_rate_limit.sql in Supabase SQL Editor.',
+      };
+    }
+    throw new Error(error.message || 'Failed to create MCP token.');
+  }
+
+  return {
+    ok: true,
+    tableMissing: false,
+    rawToken,
+    record: data,
+  };
+}
+
+export async function revokeUserMcpApiKey(userId, keyId) {
+  const { data, error } = await supabase
+    .from('mcp_api_keys')
+    .update({ is_revoked: true })
+    .eq('id', keyId)
+    .eq('user_id', userId)
+    .select(
+      'id, label, key_prefix, scopes, is_revoked, expires_at, last_used_at, day_count, total_requests, created_at'
+    )
+    .single();
+  assertNoError(error, 'Failed to revoke MCP token');
+  return data;
+}
+
+export async function deleteUserMcpApiKey(userId, keyId) {
+  const { error } = await supabase
+    .from('mcp_api_keys')
+    .delete()
+    .eq('id', keyId)
+    .eq('user_id', userId);
+  assertNoError(error, 'Failed to delete MCP token');
+}
