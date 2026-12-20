@@ -244,7 +244,7 @@ export function renderMyFoodsView(state, ui) {
               <p class="text-sm font-semibold">${ui.syncError ? 'Supabase Sync Error' : 'Simulated Sync Interruption'}</p>
               <p class="text-xs opacity-90">${
                 ui.syncError
-                  ? String(ui.syncError).replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                  ? esc(ui.syncError)
                   : 'Unable to reach cloud sync endpoint. Local browser data remains safely cached.'
               }</p>
             </div>
@@ -353,7 +353,7 @@ export function renderMyFoodsView(state, ui) {
               <div>
                 <p class="text-[11px] text-zinc-500 dark:text-zinc-400">BMI Reference</p>
                 <p class="font-mono-num text-lg font-bold text-zinc-950 dark:text-white">${Number(targets.bmi).toFixed(1)}</p>
-                <p class="text-[11px] text-zinc-500 dark:text-zinc-400">${targets.bmiCategory}</p>
+                <p class="text-[11px] text-zinc-500 dark:text-zinc-400">${esc(targets.bmiCategory)}</p>
               </div>
               <div>
                 <p class="text-[11px] text-zinc-500 dark:text-zinc-400">Sodium Ceiling</p>
@@ -722,7 +722,7 @@ export function renderMyFoodsView(state, ui) {
               <input
                 id="food-search-input"
                 type="search"
-                value="${ui.foodFilter?.query || ''}"
+                value="${esc(ui.foodFilter?.query || '')}"
                 placeholder="Search logged meals..."
                 aria-label="Search logged meals"
                 class="w-full pl-9 pr-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-[#B8F527]"
@@ -785,20 +785,20 @@ export function renderMyFoodsView(state, ui) {
                         </div>
                         <div class="flex-1 min-w-0">
                           <div class="flex items-center justify-between gap-2">
-                            <p class="text-sm font-semibold text-zinc-950 dark:text-white truncate">${entry.name}</p>
-                            <span class="font-mono-num text-xs font-bold text-zinc-900 dark:text-[#B8F527] shrink-0">${entry.calories} kcal</span>
+                            <p class="text-sm font-semibold text-zinc-950 dark:text-white truncate">${esc(entry.name)}</p>
+                            <span class="font-mono-num text-xs font-bold text-zinc-900 dark:text-[#B8F527] shrink-0">${Number(entry.calories) || 0} kcal</span>
                           </div>
                           <p class="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
-                            ${entry.mealType} · ${entry.timeLabel} · ${entry.source}
+                            ${esc(entry.mealType)} · ${esc(entry.timeLabel)} · ${esc(entry.source)}
                           </p>
                           <p class="text-[11px] font-mono-num text-zinc-600 dark:text-zinc-300 mt-1">
-                            P ${entry.proteinG}g · C ${entry.carbsG}g · F ${entry.fatG}g
+                            P ${Number(entry.proteinG) || 0}g · C ${Number(entry.carbsG) || 0}g · F ${Number(entry.fatG) || 0}g
                           </p>
                         </div>
                         <button
                           type="button"
-                          data-delete-log="${entry.id}"
-                          aria-label="Delete ${entry.name}"
+                          data-delete-log="${esc(entry.id)}"
+                          aria-label="Delete ${esc(entry.name)}"
                           class="w-9 h-9 rounded-full flex items-center justify-center text-zinc-400 hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0"
                         >${icon('trash', 'w-4 h-4')}</button>
                       </div>
@@ -826,7 +826,7 @@ export function renderMyFoodsView(state, ui) {
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label for="prof-name" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Display Name</label>
-                <input id="prof-name" name="name" type="text" value="${state.profile.name}" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs text-zinc-900 dark:text-white" />
+                <input id="prof-name" name="name" type="text" value="${esc(state.profile.name)}" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs text-zinc-900 dark:text-white" />
               </div>
               <div>
                 <label for="prof-age" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Age (yrs)</label>
