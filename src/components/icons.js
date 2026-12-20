@@ -29,6 +29,10 @@ const ICONS = {
   send: `<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>`,
   logout: `<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>`,
   dumbbell: `<path d="m6.5 6.5 11 11"/><path d="m21 21-1-1"/><path d="m3 3 1 1"/><path d="m18 22 4-4"/><path d="m2 6 4-4"/><path d="m3 10 7-7"/><path d="m14 21 7-7"/>`,
+  key: `<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>`,
+  copy: `<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>`,
+  link: `<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>`,
+  chef: `<path d="M6 13.87A4 4 0 0 1 7.41 6a5.11 5.11 0 0 1 1.05-1.54 5 5 0 0 1 7.08 0A5.11 5.11 0 0 1 16.59 6 4 4 0 0 1 18 13.87V21H6Z"/><line x1="6" y1="17" x2="18" y2="17"/>`,
 };
 
 export function icon(name, cls = 'w-5 h-5') {
@@ -36,9 +40,43 @@ export function icon(name, cls = 'w-5 h-5') {
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 }
 
+function escapeHtmlAttr(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isSafeFoodImageSrc(src) {
+  if (typeof src !== 'string') return false;
+  const trimmed = src.trim();
+  if (!trimmed) return false;
+  if (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('./') ||
+    trimmed.startsWith('../') ||
+    trimmed.startsWith('assets/')
+  ) {
+    return true;
+  }
+  if (/^https:\/\//i.test(trimmed) || /^http:\/\/localhost(?::\d+)?\//i.test(trimmed)) {
+    return true;
+  }
+  if (/^blob:/i.test(trimmed)) {
+    return true;
+  }
+  if (/^data:image\/(?:png|jpe?g|webp|gif|avif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
 export function renderFoodImage(src, alt, className = 'w-full h-full object-cover') {
-  const safeAlt = String(alt || 'Meal dish').replace(/"/g, '&quot;');
-  if (!src) {
+  const safeAlt = escapeHtmlAttr(alt || 'Meal dish');
+  const safeClass = escapeHtmlAttr(className);
+  if (!isSafeFoodImageSrc(src)) {
     return `
       <div class="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-zinc-200 to-zinc-300 dark:from-[#1E2126] dark:to-[#131518] text-zinc-500 dark:text-zinc-400 p-3 text-center">
         ${icon('utensils', 'w-7 h-7 opacity-60')}
@@ -46,14 +84,15 @@ export function renderFoodImage(src, alt, className = 'w-full h-full object-cove
       </div>
     `;
   }
+  const safeSrc = escapeHtmlAttr(src.trim());
   return `
     <div class="relative w-full h-full bg-zinc-200 dark:bg-[#1E2126] overflow-hidden">
       <img
-        src="${src}"
+        src="${safeSrc}"
         alt="${safeAlt}"
         referrerpolicy="no-referrer"
         loading="lazy"
-        class="${className}"
+        class="${safeClass}"
         onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
       />
       <div style="display:none;" class="absolute inset-0 flex-col items-center justify-center bg-gradient-to-br from-zinc-200 to-zinc-300 dark:from-[#1E2126] dark:to-[#131518] text-zinc-500 dark:text-zinc-400 p-3 text-center">
