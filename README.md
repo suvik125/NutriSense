@@ -160,8 +160,24 @@ To keep API keys completely hidden from client bundles, configure **server-only*
 | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | Your Google AI Studio API Key (`AIza...`) | Production, Preview, Development (Secret) |
 | `GEMINI_MODEL` | `gemini-2.5-flash` | Production, Preview, Development |
+| `GROQ_API_KEY` | Your Groq Cloud API Key (`gsk_...`) | Production, Preview, Development (Secret) |
+| `SUPABASE_URL` | Your Supabase Project URL (`https://...supabase.co`) | Production, Preview, Development |
+| `SUPABASE_SERVICE_ROLE_KEY` | Your Supabase `service_role` / Secret Key (Required for `/api/mcp`) | Production, Preview, Development (Secret) |
 
-> **Security Note:** Do **not** prefix production Gemini keys with `VITE_` in Vercel. Always redeploy (with Build Cache disabled) after modifying environment variables.
+> **Security Note:** Do **not** prefix production Gemini, Groq, or `SUPABASE_SERVICE_ROLE_KEY` secrets with `VITE_` in Vercel. Always redeploy (with Build Cache disabled) after modifying environment variables.
+
+---
+
+## 🔌 Dynamic MCP Server (`/api/mcp` — Connect ChatGPT, Claude, Gemini & Cursor)
+
+NutriSense exposes a stateless **Streamable HTTP (JSON-RPC 2.0) MCP Server** at `/api/mcp` backed by **Supabase SHA-256 Personal Access Tokens** and **2-Tier Zero-Bloat Anti-Spam Rate Limiting** (`005_mcp_auth_and_rate_limit.sql`).
+
+1. Run `supabase/migrations/005_mcp_auth_and_rate_limit.sql` once in **Supabase Dashboard → SQL Editor**.
+2. Sign in to NutriSense, open **Profile → MCP & AI Connect** (or click **MCP Token** in the navbar), and click **Generate MCP Token**.
+3. Connect any AI client in one paste:
+   * **ChatGPT / Claude Web Connectors:** Select *No Auth* and paste your **1-Paste Magic URL** (`https://your-app.vercel.app/api/mcp?token=ns_mcp_...`).
+   * **Cursor / Windsurf / Gemini CLI / Antigravity:** Paste the **Ready JSON Config** (`Authorization: Bearer ns_mcp_...`).
+4. **15 Dynamic User-Scoped Tools:** Covers live profile & daily calorie targets, 140+ Bangladeshi/global food lookup, 7-day & custom period calorie history, meal logging/deletion, weekly meal plan management, **External-LLM Vision Plate Analyzer** (Clinical Portion Advisor + healthy swaps + 5-pillar recipes + Shwapno grocery links), and **FitJourney** workout, exercise library, body measurement & recovery tracking.
 
 ---
 
