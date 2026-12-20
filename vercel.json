@@ -2,6 +2,9 @@
   "functions": {
     "api/scan.js": {
       "maxDuration": 60
+    },
+    "api/mcp.js": {
+      "maxDuration": 30
     }
   },
   "rewrites": [
