@@ -1,237 +1,337 @@
 // api/mcp.js
-// NutriSense Model Context Protocol (MCP) Server (Streamable HTTP / JSON-RPC 2.0)
+// NutriSense Dynamic Model Context Protocol (MCP) Server — Stateless Streamable HTTP (JSON-RPC 2.0)
+// Optimized for Vercel Hobby + Supabase Free Plan:
+// • 1-Paste Auth via Personal MCP Token (Authorization: Bearer ns_mcp_... OR ?token=ns_mcp_... Magic URL) + Supabase JWT
+// • 2-Tier Anti-Spam Shield (Warm-Memory IP Guard + Atomic Zero-Bloat Supabase Counter)
+// • 15 Dynamic Tools across Nutrition, Period Analytics, Meal Planning, LLM Vision Plate Scanner, Recipes & FitJourney
 
-const FOOD_DB = [
-  { key: 'bhuna_khichuri', name: 'Bhuna Khichuri (1 plate)', calories: 420, proteinG: 12, carbsG: 62, fatG: 14, allergens: [] },
-  { key: 'kacchi_biryani', name: 'Kacchi Biryani (1 plate)', calories: 680, proteinG: 28, carbsG: 74, fatG: 30, allergens: ['dairy', 'nuts'] },
-  { key: 'rui_fish_curry', name: 'Rui Fish Curry (1 bowl)', calories: 290, proteinG: 26, carbsG: 8, fatG: 17, allergens: ['fish'] },
-  { key: 'dal_bhat', name: 'Plain Rice & Masoor Dal', calories: 340, proteinG: 11, carbsG: 66, fatG: 3, allergens: [] },
-  { key: 'chicken_soup', name: 'Clear Chicken & Ginger Soup', calories: 180, proteinG: 19, carbsG: 10, fatG: 6, allergens: [] },
-];
+import {
+  authenticateMcpRequest,
+  checkIpMemoryShield,
+  redactMcpSecrets,
+} from './_lib/mcpAuth.js';
+import {
+  MCP_PROMPTS,
+  MCP_RESOURCES,
+  MCP_TOOLS,
+  executeAuthenticatedMcpTool,
+  getMcpPromptPayload,
+  isWriteToolCall,
+  readMcpResource,
+} from './_lib/mcpTools.js';
 
-const RECOVERY_GUIDES = {
-  fever: 'High hydration (electrolytes, coconut water), soft easily digestible carbs (Suji, soft Khichuri), lean protein (chicken soup). Avoid heavy oils.',
-  cold: 'Warm ginger-tulsi broth, vitamin-C rich fruits, garlic-infused dal, warm fluids to clear congestion.',
-  stomach: 'BRAT-inspired gentle foods: soft rice, ripe banana, plain yogurt/curd, boiled potato. Avoid spicy/fried dishes.',
-  sore_throat: 'Warm soothing liquids, mashed vegetables, soft oats/khichuri, honey-lemon warm water.',
-  fatigue: 'Iron and B-vitamin rich meals: spinach, lentils (dal), eggs, nuts, complex carbs for sustained energy.',
+const SERVER_INFO = {
+  name: 'nutrisense-mcp-server',
+  version: '2.0.0',
 };
 
-const MCP_TOOLS = [
-  {
-    name: 'lookup_food_nutrition',
-    description: 'Search South Asian & global dishes in NutriSense DB for calories, macros, and allergens.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Dish name (e.g. Kacchi Biryani, Rui Fish Curry, Khichuri)' },
-      },
-      required: ['query'],
+const SUPPORTED_PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
+const MAX_JSON_BODY_BYTES = 64 * 1024; // 64 KB strict cap (prevents oversized payload spam)
+
+function negotiateProtocolVersion(requested) {
+  const reqVer = String(requested || '').trim();
+  if (SUPPORTED_PROTOCOL_VERSIONS.includes(reqVer)) return reqVer;
+  return '2024-11-05';
+}
+
+function makeRpcResult(id, result) {
+  return { jsonrpc: '2.0', id, result };
+}
+
+function makeRpcError(id, code, message, data) {
+  return {
+    jsonrpc: '2.0',
+    id: id ?? null,
+    error: {
+      code,
+      message: redactMcpSecrets(message),
+      ...(data ? { data } : {}),
     },
-  },
-  {
-    name: 'check_allergy_conflicts',
-    description: 'Check if a dish conflicts with a user allergy list.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        foodName: { type: 'string' },
-        userAllergies: { type: 'array', items: { type: 'string' } },
-      },
-      required: ['foodName', 'userAllergies'],
-    },
-  },
-  {
-    name: 'calculate_nutrition_targets',
-    description: 'Calculate BMR, TDEE, and BMI using the Mifflin-St Jeor equation.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        weightKg: { type: 'number' },
-        heightCm: { type: 'number' },
-        age: { type: 'number' },
-        gender: { type: 'string', enum: ['male', 'female'] },
-        activityMultiplier: { type: 'number', default: 1.375 },
-      },
-      required: ['weightKg', 'heightCm', 'age', 'gender'],
-    },
-  },
-  {
-    name: 'get_recovery_meal_plan',
-    description: 'Get illness-adapted dietary protocol for fever, cold, stomach upset, sore throat, or fatigue.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        condition: { type: 'string', enum: ['fever', 'cold', 'stomach', 'sore_throat', 'fatigue'] },
-      },
-      required: ['condition'],
-    },
-  },
-];
+  };
+}
 
-const MCP_RESOURCES = [
-  {
-    uri: 'nutrisense://catalog/bangladeshi-foods',
-    name: 'Bangladeshi & Global Food Nutrition Catalog',
-    mimeType: 'application/json',
-    description: 'Structured calorie, macro, and allergen records used by NutriSense RAG & YOLO scanner.',
-  },
-  {
-    uri: 'nutrisense://rules/illness-recovery',
-    name: 'Clinical-Informed Illness Recovery Diet Rules',
-    mimeType: 'application/json',
-    description: 'Dietary adaptation rules for 5 common illness recovery states.',
-  },
-];
-
-function executeTool(name, args = {}) {
-  switch (name) {
-    case 'lookup_food_nutrition': {
-      const q = String(args.query || '').toLowerCase();
-      const matches = FOOD_DB.filter((f) => f.name.toLowerCase().includes(q) || f.key.includes(q));
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify(
-              matches.length
-                ? matches
-                : { message: 'No exact match found', available: FOOD_DB.map((f) => f.name) }
-            ),
-          },
-        ],
-      };
-    }
-
-    case 'check_allergy_conflicts': {
-      const q = String(args.foodName || '').toLowerCase();
-      const userAllergies = (args.userAllergies || []).map((a) => String(a).toLowerCase());
-      const food = FOOD_DB.find((f) => f.name.toLowerCase().includes(q) || f.key.includes(q));
-      const conflicts = food ? food.allergens.filter((a) => userAllergies.includes(a)) : [];
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              food: food?.name || args.foodName,
-              safe: conflicts.length === 0,
-              conflicts,
-            }),
-          },
-        ],
-      };
-    }
-
-    case 'calculate_nutrition_targets': {
-      const { weightKg, heightCm, age, gender, activityMultiplier = 1.375 } = args;
-      const bmr =
-        gender === 'female'
-          ? 10 * weightKg + 6.25 * heightCm - 5 * age - 161
-          : 10 * weightKg + 6.25 * heightCm - 5 * age + 5;
-      const tdee = Math.round(bmr * activityMultiplier);
-      const bmi = Number((weightKg / ((heightCm / 100) ** 2)).toFixed(1));
-      return {
-        content: [{ type: 'text', text: JSON.stringify({ bmr: Math.round(bmr), tdee, bmi }) }],
-      };
-    }
-
-    case 'get_recovery_meal_plan': {
-      const cond = String(args.condition || 'fever').toLowerCase();
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              condition: cond,
-              guidance: RECOVERY_GUIDES[cond] || RECOVERY_GUIDES.fever,
-              disclaimer: 'Informational nutrition guidance only — not medical advice.',
-            }),
-          },
-        ],
-      };
-    }
-
-    default:
-      throw new Error(`Unknown MCP tool: ${name}`);
+async function handleSingleRpcMessage(req, rpc) {
+  if (!rpc || typeof rpc !== 'object' || Array.isArray(rpc)) {
+    return { status: 400, payload: makeRpcError(null, -32600, 'Invalid JSON-RPC 2.0 request object.') };
   }
+
+  const hasId = Object.prototype.hasOwnProperty.call(rpc, 'id') && rpc.id !== undefined;
+  const id = hasId && (typeof rpc.id === 'string' || typeof rpc.id === 'number' || rpc.id === null) ? rpc.id : null;
+  const method = typeof rpc.method === 'string' ? rpc.method : '';
+  if (!method || method === '__proto__' || method === 'constructor' || method === 'prototype') {
+    return { status: 400, payload: makeRpcError(id, -32600, 'Invalid JSON-RPC method.') };
+  }
+  const params = rpc.params && typeof rpc.params === 'object' && !Array.isArray(rpc.params) ? rpc.params : {};
+
+  // Pure JSON-RPC notifications (e.g. notifications/initialized, notifications/cancelled) have no id
+  if (!hasId || method.startsWith('notifications/')) {
+    return { status: 202, payload: null };
+  }
+
+  if (method === 'ping') {
+    return { status: 200, payload: makeRpcResult(id, {}) };
+  }
+
+  // Discovery methods protected by Tier-1 IP rate limit so MCP clients can handshake smoothly
+  if (
+    method === 'initialize' ||
+    method === 'tools/list' ||
+    method === 'resources/list' ||
+    method === 'resources/read' ||
+    method === 'prompts/list' ||
+    method === 'prompts/get'
+  ) {
+    const shield = checkIpMemoryShield(req, { isDiscovery: true });
+    if (!shield.allowed) {
+      return {
+        status: 429,
+        retryAfterSec: shield.retryAfterSec,
+        payload: makeRpcError(id, -32029, shield.message, { code: shield.code }),
+      };
+    }
+
+    if (method === 'initialize') {
+      return {
+        status: 200,
+        payload: makeRpcResult(id, {
+          protocolVersion: negotiateProtocolVersion(params.protocolVersion),
+          capabilities: {
+            tools: { listChanged: false },
+            resources: { subscribe: false, listChanged: false },
+            prompts: { listChanged: false },
+          },
+          serverInfo: SERVER_INFO,
+          instructions:
+            'NutriSense Personal Nutrition & FitJourney MCP Server. Use get_user_nutrition_context first when personalizing advice. When the user shares a food photo, identify each dish and estimated weight in grams using your own multimodal vision, then call analyze_detected_food_plate for clinical portion sizing, allergy checks, healthy swaps, and Bangladeshi recipes.',
+        }),
+      };
+    }
+
+    if (method === 'tools/list') {
+      return { status: 200, payload: makeRpcResult(id, { tools: MCP_TOOLS }) };
+    }
+
+    if (method === 'resources/list') {
+      return { status: 200, payload: makeRpcResult(id, { resources: MCP_RESOURCES }) };
+    }
+
+    if (method === 'resources/read') {
+      const resourceData = readMcpResource(params.uri);
+      if (!resourceData) {
+        return {
+          status: 200,
+          payload: makeRpcError(id, -32602, `Unknown resource URI: ${params.uri}`),
+        };
+      }
+      return {
+        status: 200,
+        payload: makeRpcResult(id, {
+          contents: [
+            {
+              uri: params.uri,
+              mimeType: 'application/json',
+              text: JSON.stringify(resourceData, null, 2),
+            },
+          ],
+        }),
+      };
+    }
+
+    if (method === 'prompts/list') {
+      return { status: 200, payload: makeRpcResult(id, { prompts: MCP_PROMPTS }) };
+    }
+
+    if (method === 'prompts/get') {
+      const promptPayload = getMcpPromptPayload(params.name, params.arguments);
+      if (!promptPayload) {
+        return {
+          status: 200,
+          payload: makeRpcError(id, -32602, `Unknown prompt: ${params.name}`),
+        };
+      }
+      return { status: 200, payload: makeRpcResult(id, promptPayload) };
+    }
+  }
+
+  // Authenticated User-Scoped Tool Execution
+  if (method === 'tools/call') {
+    const toolName = String(params.name || '').trim();
+    const toolArgs = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+
+    const knownTool = MCP_TOOLS.find((t) => t.name === toolName);
+    if (!knownTool) {
+      return {
+        status: 200,
+        payload: makeRpcError(id, -32602, `Unknown NutriSense MCP tool: "${toolName}"`),
+      };
+    }
+
+    const isWrite = isWriteToolCall(toolName, toolArgs);
+    const auth = await authenticateMcpRequest(req, { isWrite });
+    if (!auth.ok) {
+      // Return MCP tool-level isError response on 403/503 or HTTP 401/429 when unauthenticated/throttled
+      if (auth.status === 401 || auth.status === 429) {
+        return {
+          status: auth.status,
+          retryAfterSec: auth.retryAfterSec,
+          isAuthChallenge: auth.status === 401,
+          payload: makeRpcError(id, auth.status === 429 ? -32029 : -32001, auth.message, {
+            code: auth.code,
+          }),
+        };
+      }
+      return {
+        status: 200,
+        payload: makeRpcResult(id, {
+          isError: true,
+          content: [{ type: 'text', text: JSON.stringify({ error: auth.code, message: auth.message }) }],
+        }),
+      };
+    }
+
+    try {
+      const toolOutput = await executeAuthenticatedMcpTool(toolName, toolArgs, auth);
+      return {
+        status: 200,
+        payload: makeRpcResult(id, toolOutput),
+      };
+    } catch (toolErr) {
+      return {
+        status: 200,
+        payload: makeRpcResult(id, {
+          isError: true,
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                error: 'TOOL_EXECUTION_ERROR',
+                tool: toolName,
+                message: redactMcpSecrets(toolErr?.message || 'Tool execution failed'),
+              }),
+            },
+          ],
+        }),
+      };
+    }
+  }
+
+  return {
+    status: 200,
+    payload: makeRpcError(id, -32601, `Method not found: ${method}`),
+  };
 }
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Content-Type, Accept, Authorization, X-MCP-Token, X-NutriSense-Token, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version'
+  );
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+  res.setHeader('Permissions-Policy', 'interest-cohort=()');
 
   if (req.method === 'OPTIONS') {
-    return res.status(200).end();
+    return res.status(204).end();
+  }
+
+  // Stateless Streamable HTTP session termination no-op
+  if (req.method === 'DELETE') {
+    return res.status(204).end();
   }
 
   if (req.method === 'GET') {
+    const accept = String(req.headers?.accept || '');
+    // Per MCP Streamable HTTP spec (2025-03-26): stateless servers without server-push SSE return 405 on GET event-stream
+    if (accept.includes('text/event-stream') && !accept.includes('application/json')) {
+      return res
+        .status(405)
+        .setHeader('Allow', 'POST, OPTIONS')
+        .json({ error: 'Stateless Streamable HTTP endpoint — send JSON-RPC 2.0 requests via POST.' });
+    }
+
+    const shield = checkIpMemoryShield(req, { isDiscovery: true });
+    if (!shield.allowed) {
+      res.setHeader('Retry-After', String(shield.retryAfterSec));
+      return res.status(429).json({ error: shield.message });
+    }
+
     return res.status(200).json({
-      server: 'nutrisense-mcp-server',
-      version: '1.0.0',
-      transport: 'Streamable HTTP (JSON-RPC 2.0)',
+      server: SERVER_INFO.name,
+      version: SERVER_INFO.version,
+      status: 'online',
+      transport: 'Streamable HTTP (Stateless JSON-RPC 2.0)',
+      supportedProtocolVersions: SUPPORTED_PROTOCOL_VERSIONS,
+      authMethods: [
+        'Authorization: Bearer ns_mcp_<token>',
+        'Magic URL: /api/mcp?token=ns_mcp_<token>',
+        'Supabase Auth JWT: Authorization: Bearer <jwt>',
+      ],
       toolsCount: MCP_TOOLS.length,
       resourcesCount: MCP_RESOURCES.length,
+      promptsCount: MCP_PROMPTS.length,
+      tools: MCP_TOOLS.map((t) => t.name),
     });
   }
 
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' });
+    return res.status(405).json({ error: 'Method not allowed. Use POST for JSON-RPC 2.0.' });
   }
 
   try {
-    const rpc = typeof req.body === 'string' ? JSON.parse(req.body) : req.body || {};
-    const { id = null, method, params = {} } = rpc;
-
-    if (method === 'initialize') {
-      return res.status(200).json({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          protocolVersion: '2024-11-05',
-          capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: 'nutrisense-mcp-server', version: '1.0.0' },
-        },
-      });
+    const rawLength = Number(req.headers?.['content-length'] || 0);
+    if (rawLength > MAX_JSON_BODY_BYTES) {
+      return res
+        .status(413)
+        .json(makeRpcError(null, -32600, 'Payload too large (max 64 KB JSON-RPC body).'));
     }
 
-    if (method === 'notifications/initialized') {
-      return res.status(200).json({ jsonrpc: '2.0', result: {} });
-    }
-
-    if (method === 'tools/list') {
-      return res.status(200).json({ jsonrpc: '2.0', id, result: { tools: MCP_TOOLS } });
-    }
-
-    if (method === 'tools/call') {
-      const result = executeTool(params.name, params.arguments);
-      return res.status(200).json({ jsonrpc: '2.0', id, result });
-    }
-
-    if (method === 'resources/list') {
-      return res.status(200).json({ jsonrpc: '2.0', id, result: { resources: MCP_RESOURCES } });
-    }
-
-    if (method === 'resources/read') {
-      if (params.uri === 'nutrisense://catalog/bangladeshi-foods') {
-        return res.status(200).json({
-          jsonrpc: '2.0',
-          id,
-          result: { contents: [{ uri: params.uri, mimeType: 'application/json', text: JSON.stringify(FOOD_DB) }] },
-        });
+    let parsedBody = req.body;
+    if (typeof req.body === 'string') {
+      if (Buffer.byteLength(req.body, 'utf8') > MAX_JSON_BODY_BYTES) {
+        return res
+          .status(413)
+          .json(makeRpcError(null, -32600, 'Payload too large (max 64 KB JSON-RPC body).'));
       }
-      if (params.uri === 'nutrisense://rules/illness-recovery') {
-        return res.status(200).json({
-          jsonrpc: '2.0',
-          id,
-          result: { contents: [{ uri: params.uri, mimeType: 'application/json', text: JSON.stringify(RECOVERY_GUIDES) }] },
-        });
-      }
-      return res.status(404).json({ jsonrpc: '2.0', id, error: { code: -32602, message: 'Resource not found' } });
+      parsedBody = JSON.parse(req.body);
     }
 
-    return res.status(400).json({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } });
+    // Support JSON-RPC 2.0 batch array as well as single request object
+    if (Array.isArray(parsedBody)) {
+      if (parsedBody.length === 0 || parsedBody.length > 10) {
+        return res
+          .status(400)
+          .json(makeRpcError(null, -32600, 'Batch requests must contain between 1 and 10 messages.'));
+      }
+      const responses = [];
+      for (const item of parsedBody) {
+        const out = await handleSingleRpcMessage(req, item);
+        if (out.payload) responses.push(out.payload);
+      }
+      if (responses.length === 0) {
+        return res.status(202).end();
+      }
+      return res.status(200).json(responses);
+    }
+
+    const outcome = await handleSingleRpcMessage(req, parsedBody);
+    if (outcome.retryAfterSec) {
+      res.setHeader('Retry-After', String(outcome.retryAfterSec));
+    }
+    if (outcome.isAuthChallenge) {
+      res.setHeader('WWW-Authenticate', 'Bearer realm="nutrisense-mcp"');
+    }
+    if (outcome.status === 202 || !outcome.payload) {
+      return res.status(202).end();
+    }
+    return res.status(outcome.status).json(outcome.payload);
   } catch (err) {
-    return res.status(500).json({ jsonrpc: '2.0', id: null, error: { code: -32603, message: err.message } });
+    return res
+      .status(400)
+      .json(makeRpcError(null, -32700, `Parse or execution error: ${err?.message || 'Invalid JSON'}`));
   }
 }
