@@ -4,7 +4,7 @@
 // balances single or multi-item meals by user biometrics, goals, health conditions,
 // active illness mode, and allergies, and suggests safe healthy swaps when needed.
 
-import { ILLNESS_OPTIONS } from '../data/catalog.js';
+import { ILLNESS_OPTIONS } from '../data/catalogData.js';
 import { RAG_FOOD_ITEMS } from '../data/ragFoodRecipeKb.js';
 import {
   GOAL_ADJUSTMENTS,
@@ -645,6 +645,7 @@ export function recommendMealPortions({
       return {
         uid: d.uid,
         name: d.sourceItem.name,
+        blocked: true,
         baseWeightG: d.baseWeightG,
         currentWeightG: d.currentWeightG,
         recommendedWeightG: 0,
@@ -752,6 +753,7 @@ export function recommendMealPortions({
     return {
       uid: d.uid,
       name: d.sourceItem.name,
+      blocked: false,
       baseWeightG: d.baseWeightG,
       currentWeightG: d.currentWeightG,
       recommendedWeightG: recGrams,
