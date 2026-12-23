@@ -26,7 +26,10 @@ import {
   matchDetectedFoodToRagKb,
   searchRagFoodItems,
 } from '../data/ragFoodRecipeKb.js';
-import { resolveMealForRecipeModal } from '../services/foodPriorityEngine.js';
+import {
+  getPrioritizedMenusForFood,
+  resolveMealForRecipeModal,
+} from '../services/foodPriorityEngine.js';
 import { openRecipeItemsModal } from '../components/recipeItemsModal.js';
 import {
   bindSmartFoodMenuEvents,
@@ -46,52 +49,237 @@ function esc(value) {
     .replace(/"/g, '&quot;');
 }
 
-let portionModalBodyLocked = false;
-let portionModalGlobalListenersBound = false;
+let scannerModalBodyLocked = false;
+let scannerModalGlobalListenersBound = false;
 
-function syncPortionModalBodyLock(shouldLock) {
+function syncScannerModalBodyLock(shouldLock) {
   if (typeof document === 'undefined' || !document.body) return;
-  if (shouldLock && !portionModalBodyLocked) {
+  if (shouldLock && !scannerModalBodyLocked) {
     document.body.style.overflow = 'hidden';
-    portionModalBodyLocked = true;
-  } else if (!shouldLock && portionModalBodyLocked) {
+    scannerModalBodyLocked = true;
+  } else if (!shouldLock && scannerModalBodyLocked) {
     document.body.style.overflow = '';
-    portionModalBodyLocked = false;
+    scannerModalBodyLocked = false;
   }
+}
+
+function isAnyScannerModalOpen(state = store.getState(), ui = store.getUI()) {
+  if (state?.activeView !== 'scanner') return false;
+  const s = ui?.scannerState;
+  if (!s) return false;
+  const portionOpen = Boolean(s.portionModalOpen) && !s.isScanning && !s.awaitingConfirmation;
+  const menusOpen = Boolean(s.personalizedMenusModalOpen);
+  return portionOpen || menusOpen;
 }
 
 function setPortionModalOpen(isOpen) {
   const current = store.getUI().scannerState;
   const nextOpen = Boolean(isOpen);
-  syncPortionModalBodyLock(nextOpen);
-  store.setUI({
-    scannerState: {
-      ...current,
-      portionModalOpen: nextOpen,
+  const nextState = {
+    ...current,
+    portionModalOpen: nextOpen,
+    ...(nextOpen ? { personalizedMenusModalOpen: false } : {}),
+  };
+  syncScannerModalBodyLock(nextOpen || Boolean(nextState.personalizedMenusModalOpen));
+  store.setUI({ scannerState: nextState });
+}
+
+function setPersonalizedMenusModalOpen(isOpen) {
+  const current = store.getUI().scannerState;
+  const nextOpen = Boolean(isOpen);
+  const nextState = {
+    ...current,
+    personalizedMenusModalOpen: nextOpen,
+    ...(nextOpen ? { portionModalOpen: false } : {}),
+  };
+  syncScannerModalBodyLock(nextOpen || Boolean(nextState.portionModalOpen));
+  store.setUI({ scannerState: nextState });
+}
+
+function ensureScannerModalGlobalListeners() {
+  if (scannerModalGlobalListenersBound || typeof window === 'undefined') return;
+  scannerModalGlobalListenersBound = true;
+
+  // Capture phase ensures nested Recipe & Items modal closes first on Escape
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'Escape') return;
+      if (store.getState().activeView !== 'scanner') return;
+      const ui = store.getUI();
+      if (ui.recipeModal?.open) return;
+
+      if (ui.scannerState?.personalizedMenusModalOpen) {
+        e.preventDefault();
+        setPersonalizedMenusModalOpen(false);
+        return;
+      }
+      if (ui.scannerState?.portionModalOpen) {
+        e.preventDefault();
+        setPortionModalOpen(false);
+      }
     },
+    true
+  );
+
+  store.subscribe((nextState, nextUi) => {
+    syncScannerModalBodyLock(isAnyScannerModalOpen(nextState, nextUi));
   });
 }
 
-function ensurePortionModalGlobalListeners() {
-  if (portionModalGlobalListenersBound || typeof window === 'undefined') return;
-  portionModalGlobalListenersBound = true;
+function renderPersonalizedMenusModal({
+  state,
+  scanner,
+  baseResult,
+  activeRagFood,
+  ragFoodLabel,
+  plateCandidates,
+  safeFocusIdx,
+  ragQuickResults,
+}) {
+  return `
+    <div
+      id="personalized-menus-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="personalized-menus-modal-title"
+      style="backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);"
+      class="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2.5 sm:p-5 overflow-hidden"
+    >
+      <div
+        data-personalized-menus-panel
+        class="relative w-full max-w-6xl max-h-[90vh] rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#B8FF2C]/40 shadow-[0_24px_80px_rgba(0,0,0,0.68)] flex flex-col overflow-hidden"
+      >
+        <!-- Sticky Modal Header -->
+        <div class="shrink-0 px-4 sm:px-7 py-4 sm:py-5 border-b border-zinc-200 dark:border-[#24272F] bg-white/95 dark:bg-[#131518]/95 backdrop-blur-md space-y-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-2.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-action="close-personalized-menus-modal"
+                aria-label="Back to Scanner"
+                class="min-h-[40px] px-3.5 py-2 rounded-full bg-zinc-900 dark:bg-[#1C2127] hover:bg-zinc-800 dark:hover:bg-[#242A33] border border-zinc-700 dark:border-[#B8FF2C]/55 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                ${icon('chevronLeft', 'w-4 h-4 text-[#B8FF2C]')}
+                <span>Back to Scanner</span>
+              </button>
+              <span class="px-2.5 py-1 rounded-full bg-[#B8F527]/15 border border-[#B8F527]/40 text-[11px] font-bold text-[#587B07] dark:text-[#B8F527]">
+                Smart RAG Recipe Priority · 5+ Menus per Food
+              </span>
+              <span class="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-rose-500/12 border border-rose-500/35 text-[11px] font-semibold text-rose-600 dark:text-rose-300">
+                Shwapno Grocery Redirect Ready
+              </span>
+            </div>
 
-  window.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    if (store.getState().activeView !== 'scanner') return;
-    if (!store.getUI().scannerState?.portionModalOpen) return;
-    e.preventDefault();
-    setPortionModalOpen(false);
-  });
+            <button
+              type="button"
+              data-action="close-personalized-menus-modal"
+              aria-label="Close personalized menus"
+              title="Close (Esc)"
+              class="w-10 h-10 rounded-full bg-zinc-100 dark:bg-[#1C2028] hover:bg-zinc-200 dark:hover:bg-[#262B36] border border-zinc-300 dark:border-[#B8FF2C]/55 text-zinc-900 dark:text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8FF2C]"
+            >
+              ${icon('x', 'w-5 h-5')}
+            </button>
+          </div>
 
-  store.subscribe((nextState, nextUi) => {
-    const activeOpen =
-      nextState.activeView === 'scanner' &&
-      Boolean(nextUi.scannerState?.portionModalOpen) &&
-      !nextUi.scannerState?.isScanning &&
-      !nextUi.scannerState?.awaitingConfirmation;
-    syncPortionModalBodyLock(activeOpen);
-  });
+          <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+            <div class="space-y-1 min-w-0">
+              <h2
+                id="personalized-menus-modal-title"
+                class="font-display text-xl sm:text-3xl font-bold text-zinc-950 dark:text-white leading-tight"
+              >
+                Personalized Menus for <span class="text-[#587B07] dark:text-[#B8F527]">${esc(ragFoodLabel)}</span>
+              </h2>
+              <p class="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 max-w-3xl">
+                Ranked dynamically around your <strong>Allergy Triggers, Pressure (BP), Diabetic, Asthma, and GYM</strong> preferences. Pick any recipe to log directly, view cooking steps &amp; Shwapno items, or load macros into the Scanner calculator.
+              </p>
+            </div>
+
+            <!-- Quick Search / Switch Any of 105+ Foods in Scanner -->
+            <div class="w-full lg:w-80 shrink-0">
+              <label for="scanner-rag-search" class="block text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mb-1">
+                Search any of 105+ Bangladeshi foods:
+              </label>
+              <div class="relative">
+                <span class="absolute left-3.5 top-2.5 text-zinc-400 pointer-events-none">${icon('search', 'w-4 h-4')}</span>
+                <input
+                  id="scanner-rag-search"
+                  type="text"
+                  autocomplete="off"
+                  value="${esc(scanner.ragQuery || '')}"
+                  placeholder="e.g. egg, korola, kochur loti, hilsha, kalo bhuna..."
+                  class="w-full pl-9 pr-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-[#1A1D24] border border-zinc-200 dark:border-[#2C313D] text-xs font-medium text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Smooth Scrollable Content Body -->
+        <div class="flex-1 min-h-0 overflow-y-auto px-4 sm:px-7 py-5 space-y-5">
+          ${
+            plateCandidates.length > 1
+              ? `
+            <!-- Multi-Item Scanned Plate Switcher -->
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Detected on your plate:</span>
+              ${plateCandidates
+                .map((it, idx) => {
+                  const isSelected = !scanner.ragSelectedFoodId && safeFocusIdx === idx;
+                  return `
+                    <button
+                      type="button"
+                      data-scan-focus-item="${idx}"
+                      class="px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#B8F527] text-zinc-950 border-[#B8F527]'
+                          : 'bg-zinc-50 dark:bg-[#1B1E26] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#2B303C] hover:border-[#B8F527]'
+                      }"
+                    >${esc(it.name)}</button>
+                  `;
+                })
+                .join('')}
+            </div>
+          `
+              : ''
+          }
+
+          <!-- Quick Food Chips (105+ KB Quick Switcher) -->
+          <div class="flex items-center gap-2 overflow-x-auto pb-1">
+            ${ragQuickResults
+              .map((food) => {
+                const active = activeRagFood?.id === food.id;
+                return `
+                  <button
+                    type="button"
+                    data-scan-rag-food="${esc(food.id)}"
+                    class="px-3.5 py-2 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-zinc-950 text-[#B8F527] border-[#B8F527] dark:bg-[#B8F527] dark:text-zinc-950'
+                        : 'bg-zinc-50 dark:bg-[#191C23] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#292E3A] hover:border-[#B8F527]'
+                    }"
+                  >${esc(food.shortEn || food.name)}</button>
+                `;
+              })
+              .join('')}
+          </div>
+
+          <!-- 5-Pillar Smart Priority Filter Bar -->
+          ${renderPriorityFilterBar(state.profile, {
+            prefix: 'scan-rag',
+            allergyDrawerOpen: Boolean(scanner.allergyDrawerOpen),
+          })}
+
+          <!-- 5+ Priority-Ranked Menu Cards -->
+          ${renderPrioritizedMenuCards(activeRagFood, state.profile, {
+            prefix: 'scan-rag',
+            selectedMealSlot: scanner.selectedMealType || baseResult.mealType || 'Lunch',
+            contextMode: 'scanner',
+          })}
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function renderPortionRecommendationModal({ step2Advisor, activeMealSlot }) {
@@ -486,6 +674,16 @@ export function renderScannerView(state, ui) {
         .map((id) => RAG_FOOD_ITEMS.find((f) => f.id === id))
         .filter(Boolean);
 
+  const rankedRagMenus = activeRagFood
+    ? getPrioritizedMenusForFood(activeRagFood, state.profile)
+    : [];
+  const ragMenuCount = rankedRagMenus.length;
+  const topPriorityPick =
+    rankedRagMenus.find((m) => !m.hasAllergyConflict) || rankedRagMenus[0] || null;
+  const ragFoodLabel =
+    activeRagFood?.shortEn || activeRagFood?.name || baseResult.name || 'Detected Food';
+  const isPersonalizedMenusModalOpen = Boolean(scanner.personalizedMenusModalOpen);
+
   return `
     <div class="space-y-8">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -509,9 +707,9 @@ export function renderScannerView(state, ui) {
         <span class="text-xs text-zinc-500 dark:text-zinc-400">Multimodal AI Vision · Verify allergens</span>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <!-- Left Viewfinder, Camera & Upload Controls -->
-        <div class="lg:col-span-6 rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-6 flex flex-col">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <!-- Left Viewfinder, Camera, Upload Controls & Personalized Menus Launcher -->
+        <div class="lg:col-span-6 rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-6 flex flex-col h-full">
           <!-- Enlarged Viewfinder Drop Zone -->
           <div
             id="scanner-dropzone"
@@ -624,10 +822,73 @@ export function renderScannerView(state, ui) {
               }).join('')}
             </div>
           </div>
+          <!-- Dynamic Rectangular Personalized Menus Launcher Card (fills remaining left-column space) -->
+          <button
+            type="button"
+            id="scanner-personalized-menus-launcher"
+            data-action="open-personalized-menus-modal"
+            aria-haspopup="dialog"
+            class="mt-6 flex-1 min-h-[220px] w-full rounded-2xl p-5 sm:p-6 text-left flex flex-col justify-between gap-4 border border-[#658C0A]/30 dark:border-[#B8FF2C]/35 hover:border-[#658C0A]/75 dark:hover:border-[#B8FF2C]/80 bg-gradient-to-br from-[#F7FCEB] via-white to-[#EEF9D6] dark:from-[#121A13] dark:via-[#111518] dark:to-[#172215] hover:-translate-y-0.5 hover:shadow-[0_14px_34px_rgba(184,255,44,0.14)] transition-all duration-200 cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8FF2C]"
+          >
+            <div class="space-y-3.5 w-full">
+              <!-- Top Badge Row -->
+              <div class="flex items-start justify-between gap-2.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="px-2.5 py-1 rounded-full bg-[#B8FF2C]/18 border border-[#658C0A]/30 dark:border-[#B8FF2C]/40 text-[11px] font-bold text-[#4D6B06] dark:text-[#B8FF2C] inline-flex items-center gap-1.5">
+                    ${icon('sparkles', 'w-3.5 h-3.5')}
+                    <span>Smart Recipe Priority</span>
+                  </span>
+                  <span class="px-2.5 py-1 rounded-full bg-zinc-900/5 dark:bg-white/8 border border-zinc-300/70 dark:border-white/15 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200">
+                    ${ragMenuCount > 0 ? `${ragMenuCount}+` : '5+'} Health-Matched Menus
+                  </span>
+                </div>
+                <span
+                  aria-hidden="true"
+                  class="w-8 h-8 rounded-full bg-zinc-900/5 dark:bg-[#B8FF2C]/12 border border-zinc-300/70 dark:border-[#B8FF2C]/35 text-[#4D6B06] dark:text-[#B8FF2C] group-hover:bg-[#B8FF2C] group-hover:text-zinc-950 flex items-center justify-center shrink-0 transition-colors"
+                >
+                  ${icon('expand', 'w-3.5 h-3.5')}
+                </span>
+              </div>
+
+              <!-- Dynamic Food-Synced Heading & Summary -->
+              <div class="space-y-1.5">
+                <h2 class="font-display text-xl sm:text-2xl font-bold text-zinc-950 dark:text-white leading-snug">
+                  Personalized Menus for <span class="text-[#567708] dark:text-[#B8FF2C]">${esc(ragFoodLabel)}</span>
+                </h2>
+                <p class="text-[13px] sm:text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed">
+                  Health-ranked recipes tailored to your Allergy, BP, Diabetic, Asthma &amp; GYM profile — with cooking steps &amp; grocery items.
+                </p>
+              </div>
+
+              <!-- Compact #1 Top Priority Pick Preview -->
+              ${
+                topPriorityPick
+                  ? `
+                <div class="px-3.5 py-2.5 rounded-xl bg-white/85 dark:bg-[#181F1A] border border-zinc-200/80 dark:border-[#B8FF2C]/22 flex items-center gap-2.5 min-w-0">
+                  <span class="px-1.5 py-0.5 rounded-md bg-[#B8FF2C] text-zinc-950 text-[10px] font-mono-num font-extrabold shrink-0">
+                    #1
+                  </span>
+                  <p class="text-xs sm:text-[13px] text-zinc-800 dark:text-zinc-200 truncate">
+                    <span class="font-semibold text-[#567708] dark:text-[#B8FF2C]">Top Pick:</span>
+                    <span class="font-semibold text-zinc-950 dark:text-white">${esc(topPriorityPick.name)}</span>
+                    <span class="font-mono-num text-zinc-500 dark:text-zinc-400"> · ${topPriorityPick.calories} kcal · ${topPriorityPick.proteinG}g P</span>
+                  </p>
+                </div>
+              `
+                  : ''
+              }
+            </div>
+
+            <!-- Clear Bottom CTA Bar -->
+            <div class="w-full min-h-[44px] py-3 px-5 rounded-full bg-[#B8F527] group-hover:bg-[#C6FF47] text-zinc-950 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-[0_6px_20px_rgba(184,255,44,0.22)] transition-colors">
+              ${icon('chef', 'w-4 h-4')}
+              <span>View All Recipes &amp; Details →</span>
+            </div>
+          </button>
         </div>
 
         <!-- Right Column: Scanning Skeleton / Step 1 Multi-Item Confirmation / Step 2 Confirmed Breakdown -->
-        <div class="lg:col-span-6 rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] overflow-hidden">
+        <div class="lg:col-span-6 rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] overflow-hidden flex flex-col">
           ${
             scanner.isScanning
               ? `
@@ -1267,108 +1528,22 @@ export function renderScannerView(state, ui) {
           }
         </div>
       </div>
-
-      <!-- PERSONALIZED RAG 5+ MENU SUGGESTIONS & SHWAPNO GROCERY SECTION -->
-      <section id="scanner-rag-menus-section" class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-7 space-y-5">
-        <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div class="space-y-1.5">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="px-2.5 py-1 rounded-full bg-[#B8F527]/15 border border-[#B8F527]/40 text-[11px] font-bold text-[#587B07] dark:text-[#B8F527]">
-                Smart RAG Recipe Priority · 5+ Menus per Food
-              </span>
-              <span class="px-2.5 py-1 rounded-full bg-rose-500/12 border border-rose-500/35 text-[11px] font-semibold text-rose-600 dark:text-rose-300">
-                Shwapno Grocery Redirect Ready
-              </span>
-            </div>
-            <h2 class="font-display text-2xl sm:text-3xl font-bold text-zinc-950 dark:text-white">
-              Personalized Menus for <span class="text-[#587B07] dark:text-[#B8F527]">${esc(activeRagFood?.shortEn || activeRagFood?.name || 'Detected Food')}</span>
-            </h2>
-            <p class="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 max-w-3xl">
-              Ranked dynamically around your <strong>Allergy Triggers, Pressure (BP), Diabetic, Asthma, and GYM</strong> preferences. Pick any recipe to log directly or view cooking steps &amp; purchase ingredients on Shwapno.
-            </p>
-          </div>
-
-          <!-- Quick Search / Switch Any of 105+ Foods in Scanner -->
-          <div class="w-full lg:w-80">
-            <label for="scanner-rag-search" class="block text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 mb-1">
-              Or search any of 105+ Bangladeshi foods:
-            </label>
-            <div class="relative">
-              <span class="absolute left-3.5 top-2.5 text-zinc-400 pointer-events-none">${icon('search', 'w-4 h-4')}</span>
-              <input
-                id="scanner-rag-search"
-                type="text"
-                autocomplete="off"
-                value="${esc(scanner.ragQuery || '')}"
-                placeholder="e.g. egg, korola, kochur loti, hilsha, kalo bhuna..."
-                class="w-full pl-9 pr-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-[#1A1D24] border border-zinc-200 dark:border-[#2C313D] text-xs font-medium text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
-              />
-            </div>
-          </div>
-        </div>
-
-        ${
-          plateCandidates.length > 1
-            ? `
-          <!-- Multi-Item Scanned Plate Switcher -->
-          <div class="flex flex-wrap items-center gap-2 pt-1">
-            <span class="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Detected on your plate:</span>
-            ${plateCandidates
-              .map((it, idx) => {
-                const isSelected = !scanner.ragSelectedFoodId && safeFocusIdx === idx;
-                return `
-                  <button
-                    type="button"
-                    data-scan-focus-item="${idx}"
-                    class="px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
-                      isSelected
-                        ? 'bg-[#B8F527] text-zinc-950 border-[#B8F527]'
-                        : 'bg-zinc-50 dark:bg-[#1B1E26] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#2B303C] hover:border-[#B8F527]'
-                    }"
-                  >${esc(it.name)}</button>
-                `;
-              })
-              .join('')}
-          </div>
-        `
-            : ''
-        }
-
-        <!-- Quick Food Chips (90+ KB Quick Switcher) -->
-        <div class="flex items-center gap-2 overflow-x-auto pb-1">
-          ${ragQuickResults
-            .map((food) => {
-              const active = activeRagFood?.id === food.id;
-              return `
-                <button
-                  type="button"
-                  data-scan-rag-food="${esc(food.id)}"
-                  class="px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition-colors ${
-                    active
-                      ? 'bg-zinc-950 text-[#B8F527] border-[#B8F527] dark:bg-[#B8F527] dark:text-zinc-950'
-                      : 'bg-zinc-50 dark:bg-[#191C23] text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-[#292E3A] hover:border-[#B8F527]'
-                  }"
-                >${esc(food.shortEn || food.name)}</button>
-              `;
-            })
-            .join('')}
-        </div>
-
-        <!-- 5-Pillar Smart Priority Filter Bar -->
-        ${renderPriorityFilterBar(state.profile, {
-          prefix: 'scan-rag',
-          allergyDrawerOpen: Boolean(scanner.allergyDrawerOpen),
-        })}
-
-        <!-- 5+ Priority-Ranked Menu Cards -->
-        ${renderPrioritizedMenuCards(activeRagFood, state.profile, {
-          prefix: 'scan-rag',
-          selectedMealSlot: scanner.selectedMealType || baseResult.mealType || 'Lunch',
-          contextMode: 'scanner',
-        })}
-      </section>
     </div>
     ${isPortionModalOpen ? renderPortionRecommendationModal({ step2Advisor, activeMealSlot }) : ''}
+    ${
+      isPersonalizedMenusModalOpen
+        ? renderPersonalizedMenusModal({
+            state,
+            scanner,
+            baseResult,
+            activeRagFood,
+            ragFoodLabel,
+            plateCandidates,
+            safeFocusIdx,
+            ragQuickResults,
+          })
+        : ''
+    }
   `;
 }
 
@@ -1457,17 +1632,31 @@ async function triggerGeminiVisionScan(customDataUrl = null, fileName = '') {
 }
 
 export function bindScannerViewEvents(root) {
-  ensurePortionModalGlobalListeners();
+  ensureScannerModalGlobalListeners();
 
   // Sync body scroll lock cleanly with current modal open state
-  const initialScannerUi = store.getUI().scannerState;
-  syncPortionModalBodyLock(
-    Boolean(
-      initialScannerUi?.portionModalOpen &&
-        !initialScannerUi?.isScanning &&
-        !initialScannerUi?.awaitingConfirmation
-    )
+  syncScannerModalBodyLock(isAnyScannerModalOpen());
+
+  // Open Personalized Menus Full-View Modal from Left-Column Launcher Card
+  root
+    .querySelector('[data-action="open-personalized-menus-modal"]')
+    ?.addEventListener('click', () => {
+      setPersonalizedMenusModalOpen(true);
+    });
+
+  // Close Personalized Menus Modal (Close X / Back to Scanner button or blurred backdrop click)
+  root.querySelectorAll('[data-action="close-personalized-menus-modal"]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      setPersonalizedMenusModalOpen(false);
+    })
   );
+
+  const menusModal = root.querySelector('#personalized-menus-modal');
+  menusModal?.addEventListener('click', (e) => {
+    if (e.target === menusModal) {
+      setPersonalizedMenusModalOpen(false);
+    }
+  });
 
   // Double-click on Personalized Portion Recommendation card opens enlarged modal
   const advisorCard = root.querySelector('[data-portion-advisor-card]');
@@ -1920,7 +2109,7 @@ export function bindScannerViewEvents(root) {
           : null;
 
         const combined = summarizeSelectedItems(updatedConfirmed, base.name);
-        syncPortionModalBodyLock(false);
+        syncScannerModalBodyLock(false);
         store.setUI({
           scannerState: {
             ...current,
@@ -1953,7 +2142,7 @@ export function bindScannerViewEvents(root) {
         return;
       }
 
-      syncPortionModalBodyLock(false);
+      syncScannerModalBodyLock(false);
       store.setUI({
         scannerState: {
           ...current,
@@ -1980,7 +2169,7 @@ export function bindScannerViewEvents(root) {
       const recMult = Math.round((swapGrams / Math.max(1, baseG)) * 100) / 100;
       const mealSlot = normalizeMealSlot(current.selectedMealType || swapProfile.mealType || 'Lunch');
 
-      syncPortionModalBodyLock(false);
+      syncScannerModalBodyLock(false);
       store.setUI({
         scannerState: {
           ...current,
@@ -2227,9 +2416,12 @@ export function bindScannerViewEvents(root) {
     },
     onUseInScanner: (menu) => {
       const latest = store.getUI().scannerState;
+      syncScannerModalBodyLock(false);
       store.setUI({
         scannerState: {
           ...latest,
+          personalizedMenusModalOpen: false,
+          portionModalOpen: false,
           awaitingConfirmation: false,
           isConfirmed: true,
           portionMultiplier: 1,
