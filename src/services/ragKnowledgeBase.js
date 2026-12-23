@@ -688,7 +688,7 @@ export function retrieveRagContext(query, state, topK = 5) {
 
   const retrievedChunks = userProfileChunk ? [userProfileChunk, ...rankedOthers] : rankedOthers;
 
-  // Inject personalized Smart Portion Advisor (mno g) calculation for matched dishes in the query
+  // Inject personalized Smart Portion Advisor (in grams) calculation for matched dishes in the query
   const isComparisonQuery =
     /\b(vs|versus|compare|naki|konta|which\s+is\s+better)\b|নাকি|অথবা|তুলনা|কোনটা/i.test(
       rawQueryLower
