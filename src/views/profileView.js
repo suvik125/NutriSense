@@ -31,6 +31,7 @@ import {
 } from '../services/supabaseDb.js';
 import {
   SMART_AI_CALLOUT_DISMISSED_KEY,
+  computeSmartAiCalloutLayout,
   countActiveMcpKeys,
   getSmartAiConnectPromptState,
 } from '../utils/smartAiConnectState.js';
@@ -92,6 +93,83 @@ function dismissSmartAiCalloutForSession() {
     }
   } catch {
     // Ignore storage restriction
+  }
+}
+
+let smartAiCalloutResizeBound = false;
+
+function positionSmartAiCallout() {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const anchor = document.querySelector('[data-profile-header-card]');
+  const button = document.querySelector('[data-profile-tab="mcp"]');
+  const callout = document.querySelector('[data-smart-ai-callout]');
+  const arrow = callout?.querySelector('[data-smart-ai-callout-arrow]');
+  if (!anchor || !button || !callout || !arrow) return;
+
+  const viewportWidth = window.innerWidth || document.documentElement?.clientWidth || 1280;
+  // Clear prior inline offsets before measuring in mobile inline mode
+  if (viewportWidth < 768) {
+    callout.style.left = '';
+    callout.style.right = '';
+    callout.style.top = '';
+  }
+
+  const buttonRect = button.getBoundingClientRect();
+  const calloutRect = callout.getBoundingClientRect();
+  const anchorRect = anchor.getBoundingClientRect();
+
+  const layout = computeSmartAiCalloutLayout({
+    viewportWidth,
+    buttonRect,
+    calloutRect,
+    anchorRect,
+    breakpointPx: 768,
+    viewportMarginPx: 16,
+    arrowInsetPx: 16,
+    verticalGapPx: 12,
+  });
+
+  if (layout.mode === 'inline') {
+    callout.style.left = '';
+    callout.style.right = '';
+    callout.style.top = '';
+    arrow.style.left = `${layout.arrowLeftPx}px`;
+  } else {
+    callout.style.left = `${layout.leftPx}px`;
+    callout.style.right = 'auto';
+    callout.style.top = `${layout.topPx}px`;
+    arrow.style.left = `${layout.arrowLeftPx}px`;
+  }
+}
+
+let smartAiCalloutResizeObserver = null;
+
+function handleSmartAiCalloutResize() {
+  positionSmartAiCallout();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => positionSmartAiCallout());
+  }
+}
+
+function ensureSmartAiCalloutResizeListener() {
+  if (typeof window === 'undefined') return;
+  if (!smartAiCalloutResizeBound) {
+    smartAiCalloutResizeBound = true;
+    window.addEventListener('resize', handleSmartAiCalloutResize, { passive: true });
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    smartAiCalloutResizeObserver?.disconnect();
+    const header = document.querySelector('[data-profile-header-card]');
+    const tablist = header?.querySelector('[role="tablist"]');
+    const mcpBtn = header?.querySelector('[data-profile-tab="mcp"]');
+    if (header && (tablist || mcpBtn)) {
+      smartAiCalloutResizeObserver = new ResizeObserver(() => {
+        positionSmartAiCallout();
+      });
+      smartAiCalloutResizeObserver.observe(header);
+      if (tablist) smartAiCalloutResizeObserver.observe(tablist);
+      if (mcpBtn) smartAiCalloutResizeObserver.observe(mcpBtn);
+    }
   }
 }
 
@@ -278,7 +356,7 @@ export function renderProfileView(state) {
   return `
     <div class="${isSmartAiOnly ? 'space-y-3' : 'space-y-7'}">
       <!-- Page Header & Identity Banner -->
-      <section class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] ${
+      <section data-profile-header-card class="relative overflow-visible rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] ${
         isSmartAiOnly ? 'p-3.5 sm:px-6 sm:py-3.5' : 'p-5 sm:p-7 space-y-6'
       }">
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -377,53 +455,47 @@ export function renderProfileView(state) {
                     aria-selected="${isActive}"
                     data-profile-tab="${tab.id}"
                     ${tab.isSmartAiTab ? `data-smart-ai-state="${smartAiPrompt.isUnconnected ? 'unconnected' : 'connected'}"` : ''}
-                    class="px-3.5 py-2 min-h-[44px] sm:min-h-[38px] rounded-lg text-xs sm:text-[13px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${tabCls}"
+                    class="px-3.5 py-2 min-h-[44px] sm:min-h-[38px] rounded-lg text-xs sm:text-[13px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${tabCls}"
                   >${tab.isSmartAiTab ? icon('sparkles', 'w-3.5 h-3.5 shrink-0') : ''}<span>${tab.label}</span>${statusDotHtml}</button>
                 `;
 
-                if (!tab.isSmartAiTab) {
-                  return btnHtml;
-                }
-
-                return `
-                  <div class="relative inline-flex">
-                    ${btnHtml}
-                    ${
-                      smartAiPrompt.showCallout
-                        ? `<!-- Upward-pointing callout anchored strictly below Smart AI Connect -->
-                          <span
-                            aria-hidden="true"
-                            data-smart-ai-callout-arrow
-                            class="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[calc(100%+7px)] z-30 w-3 h-3 rotate-45 bg-white dark:bg-[#1B1E26] border-t border-l border-red-400/75 dark:border-red-400/60"
-                          ></span>
-                          <div
-                            role="status"
-                            data-smart-ai-callout
-                            class="absolute right-0 top-[calc(100%+12px)] z-20 w-[min(276px,calc(100vw-2.75rem))] sm:w-[320px] rounded-2xl bg-white dark:bg-[#1B1E26] border border-red-400/75 dark:border-red-400/60 shadow-[0_12px_28px_rgba(15,23,42,0.14),0_0_14px_rgba(239,68,68,0.14)] dark:shadow-[0_16px_36px_rgba(0,0,0,0.68),0_0_18px_rgba(239,68,68,0.2)] flex items-stretch gap-1"
-                          >
-                            <button
-                              type="button"
-                              data-action="smart-ai-callout-open"
-                              class="flex-1 text-left px-3.5 py-2.5 text-[13px] sm:text-sm font-medium leading-snug text-zinc-900 dark:text-zinc-100 hover:text-red-700 dark:hover:text-white transition-colors cursor-pointer rounded-l-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
-                            >
-                              Connect your AI assistant! Tap here to link ChatGPT or Claude in 30s.
-                            </button>
-                            <button
-                              type="button"
-                              data-action="smart-ai-callout-dismiss"
-                              aria-label="Dismiss Smart AI Connect reminder"
-                              title="Dismiss for this session"
-                              class="self-start mt-1.5 mr-1.5 w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
-                            >${icon('x', 'w-3.5 h-3.5')}</button>
-                          </div>`
-                        : ''
-                    }
-                  </div>
-                `;
+                return btnHtml;
               })
               .join('')}
           </div>
         </div>
+
+        ${
+          smartAiPrompt.showCallout
+            ? `<!-- Responsive Smart AI Connect Callout: full-width in-flow on mobile (<768px), viewport-clamped floating on >=768px -->
+        <div
+          role="status"
+          data-smart-ai-callout
+          class="relative z-30 !mt-3 md:!mt-0 w-full max-w-full box-border md:absolute md:right-6 md:w-max md:max-w-[min(320px,calc(100vw-32px))] rounded-2xl bg-white dark:bg-[#1B1E26] border border-red-400/75 dark:border-red-400/60 shadow-[0_12px_28px_rgba(15,23,42,0.14),0_0_14px_rgba(239,68,68,0.14)] dark:shadow-[0_16px_36px_rgba(0,0,0,0.68),0_0_18px_rgba(239,68,68,0.2)] flex items-start gap-1.5"
+        >
+          <span
+            aria-hidden="true"
+            data-smart-ai-callout-arrow
+            style="left: 50%;"
+            class="pointer-events-none absolute -top-[7px] -translate-x-1/2 w-3 h-3 rotate-45 bg-white dark:bg-[#1B1E26] border-t border-l border-red-400/75 dark:border-red-400/60"
+          ></span>
+          <button
+            type="button"
+            data-action="smart-ai-callout-open"
+            class="flex-1 min-w-0 text-left px-3.5 py-3 text-[13px] sm:text-sm font-medium leading-snug whitespace-normal break-words text-zinc-900 dark:text-zinc-100 hover:text-red-700 dark:hover:text-white transition-colors cursor-pointer rounded-l-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+          >
+            Connect your AI assistant! Tap here to link ChatGPT or Claude in 30s.
+          </button>
+          <button
+            type="button"
+            data-action="smart-ai-callout-dismiss"
+            aria-label="Dismiss Smart AI Connect reminder"
+            title="Dismiss for this session"
+            class="self-start mt-2 mr-2 w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+          >${icon('x', 'w-3.5 h-3.5')}</button>
+        </div>`
+            : ''
+        }
 
         ${
           !isSmartAiOnly
@@ -1095,7 +1167,7 @@ function renderMcpConnectSection(state) {
             </div>
           </div>
 
-          <div class="flex items-center gap-2 shrink-0">
+          <div class="flex flex-wrap items-center gap-2">
             <button
               type="button"
               data-action="mcp-copy-endpoint"
@@ -1574,6 +1646,15 @@ export function bindProfileViewEvents(root, rerender) {
     dismissSmartAiCalloutForSession();
     rerender();
   });
+
+  ensureSmartAiCalloutResizeListener();
+  positionSmartAiCallout();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => positionSmartAiCallout());
+  }
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    document.fonts.ready.then(() => positionSmartAiCallout()).catch(() => {});
+  }
 
   // Profile avatar upload & remove controls
   const avatarFileInput = root.querySelector('#profile-avatar-file-input');

@@ -52,3 +52,77 @@ export function getSmartAiConnectPromptState({
     showCallout,
   };
 }
+
+/**
+ * Computes responsive layout coordinates for the Smart AI Connect callout bubble
+ * and its upward-pointing arrow so it NEVER clips off the viewport on any device.
+ *
+ * - Mobile (< breakpointPx, default 768px): full-width in-flow ('inline') block
+ *   inside the Profile header card; only the upward arrow's horizontal offset is
+ *   computed to point at the center of the Smart AI Connect button.
+ * - Tablet & Desktop (>= breakpointPx): 'floating' overlay positioned directly
+ *   below the button, clamped strictly to keep >= viewportMarginPx (16px) from
+ *   both left and right viewport edges, with the arrow pointing straight at the
+ *   button's center.
+ */
+export function computeSmartAiCalloutLayout({
+  viewportWidth = 1280,
+  buttonRect,
+  calloutRect,
+  anchorRect,
+  breakpointPx = 768,
+  viewportMarginPx = 16,
+  arrowInsetPx = 16,
+  verticalGapPx = 12,
+} = {}) {
+  const safeViewportW = Math.max(0, Number(viewportWidth) || 0);
+  const btnLeft = Number(buttonRect?.left) || 0;
+  const btnWidth = Math.max(0, Number(buttonRect?.width) || 0);
+  const btnBottom = Number(buttonRect?.bottom) || 0;
+  const btnCenterX = btnLeft + btnWidth / 2;
+
+  const calloutLeft = Number(calloutRect?.left) || 0;
+  const calloutWidth = Math.max(0, Number(calloutRect?.width) || 0);
+
+  const clampArrow = (rawX, width) => {
+    if (width <= arrowInsetPx * 2) {
+      return Math.round((width / 2) * 10) / 10;
+    }
+    const clamped = Math.min(width - arrowInsetPx, Math.max(arrowInsetPx, rawX));
+    return Math.round(clamped * 10) / 10;
+  };
+
+  // Mobile (< 768px): full-width in-flow callout directly below tab strip
+  if (safeViewportW < breakpointPx) {
+    const rawArrow = btnCenterX - calloutLeft;
+    return {
+      mode: 'inline',
+      leftPx: null,
+      topPx: null,
+      arrowLeftPx: clampArrow(rawArrow, calloutWidth),
+    };
+  }
+
+  // Tablet & Desktop (>= 768px): floating callout clamped to viewport margins
+  const anchorLeft = Number(anchorRect?.left) || 0;
+  const anchorTop = Number(anchorRect?.top) || 0;
+  const maxBubbleWidth = Math.max(0, safeViewportW - viewportMarginPx * 2);
+  const effectiveWidth = Math.min(calloutWidth || 320, maxBubbleWidth);
+
+  const minViewportLeft = viewportMarginPx;
+  const maxViewportLeft = Math.max(minViewportLeft, safeViewportW - viewportMarginPx - effectiveWidth);
+  const desiredViewportLeft = btnCenterX - effectiveWidth / 2;
+  const clampedViewportLeft = Math.min(maxViewportLeft, Math.max(minViewportLeft, desiredViewportLeft));
+
+  const leftPx = Math.round((clampedViewportLeft - anchorLeft) * 10) / 10;
+  const topPx = Math.round((btnBottom - anchorTop + verticalGapPx) * 10) / 10;
+  const arrowLeftPx = clampArrow(btnCenterX - clampedViewportLeft, effectiveWidth);
+
+  return {
+    mode: 'floating',
+    leftPx,
+    topPx,
+    arrowLeftPx,
+  };
+}
+
