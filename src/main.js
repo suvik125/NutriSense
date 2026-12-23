@@ -75,11 +75,16 @@ function renderApp() {
       break;
   }
 
+  const mainContainerClass =
+    state.activeView === 'scanner'
+      ? 'flex-1 w-full max-w-[1480px] mx-auto px-4 lg:px-6 pt-5 sm:pt-7 pb-8'
+      : 'flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-8';
+
   appRoot.innerHTML = `
     <div class="min-h-screen flex flex-col bg-zinc-50 text-zinc-900 dark:bg-[#090A0C] dark:text-zinc-100 pb-24 lg:pb-10 transition-colors duration-150">
       ${renderHeaderNav(state)}
 
-      <main id="main-content" class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 pb-8">
+      <main id="main-content" class="${mainContainerClass}">
         ${viewHtml}
       </main>
 

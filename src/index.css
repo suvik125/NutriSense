@@ -490,3 +490,73 @@
     box-shadow: 0 0 14px rgba(239, 68, 68, 0.45);
   }
 }
+
+/* ============================================================================
+   AI Food Photo Scanner — 3-Column Desktop Dashboard & Sleek Internal Scroll
+   ============================================================================ */
+.scanner-3col-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+@media (min-width: 768px) and (max-width: 1149px) {
+  .scanner-3col-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .scanner-tablet-full {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (min-width: 1150px) {
+  .scanner-3col-grid {
+    grid-template-columns: minmax(340px, 1.05fr) minmax(340px, 1fr) minmax(360px, 1.05fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+  .scanner-desktop-span-2-3 {
+    grid-column: 2 / -1;
+  }
+  .scanner-desktop-items-scroll {
+    max-height: 270px;
+    overflow-y: auto;
+  }
+  .scanner-desktop-portion-scroll {
+    max-height: 225px;
+    overflow-y: auto;
+  }
+}
+
+.scanner-thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(113, 113, 122, 0.42) transparent;
+}
+
+.dark .scanner-thin-scroll {
+  scrollbar-color: rgba(184, 255, 44, 0.34) rgba(255, 255, 255, 0.04);
+}
+
+.scanner-thin-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.scanner-thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.scanner-thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.4);
+  border-radius: 9999px;
+}
+
+.dark .scanner-thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(184, 255, 44, 0.32);
+}
+
+.dark .scanner-thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(184, 255, 44, 0.55);
+}
+

@@ -148,11 +148,11 @@ export function buildScannerNutritionRings({
 export function renderScannerRingGaugeHTML(ring) {
   const isFeatured = Boolean(ring.featured);
   const sizeClasses = isFeatured
-    ? 'w-[116px] h-[116px] sm:w-[122px] sm:h-[122px]'
-    : 'w-[78px] h-[78px] sm:w-[98px] sm:h-[98px]';
+    ? 'w-[114px] h-[114px] sm:w-[120px] sm:h-[120px]'
+    : 'w-[78px] h-[78px] sm:w-[90px] sm:h-[90px] lg:w-[82px] lg:h-[82px] 2xl:w-[94px] 2xl:h-[94px]';
   const pctTextClasses = isFeatured
     ? 'text-2xl sm:text-[26px]'
-    : 'text-base sm:text-xl';
+    : 'text-base sm:text-lg 2xl:text-xl';
   const labelTextClasses = isFeatured
     ? 'text-xs mt-1'
     : 'text-[10.5px] sm:text-xs mt-0.5';

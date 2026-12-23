@@ -684,36 +684,51 @@ export function renderScannerView(state, ui) {
     activeRagFood?.shortEn || activeRagFood?.name || baseResult.name || 'Detected Food';
   const isPersonalizedMenusModalOpen = Boolean(scanner.personalizedMenusModalOpen);
 
+  const plateBreakdownItems =
+    confirmedItems.length > 0
+      ? confirmedItems
+      : [
+          {
+            ...baseResult,
+            portionMultiplier: 1,
+            color: BOX_PALETTE[0],
+          },
+        ];
+
   return `
-    <div class="space-y-8">
-      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div class="space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <div class="flex flex-wrap items-center gap-2">
-            <span class="px-2.5 py-1 rounded-full bg-[#B8F527]/15 border border-[#B8F527]/40 text-[11px] font-semibold text-[#658C0A] dark:text-[#B8F527] inline-flex items-center gap-1.5">
+            <span class="px-2.5 py-1 rounded-full bg-[#B8F527]/15 border border-[#B8F527]/40 text-xs font-semibold text-[#658C0A] dark:text-[#B8F527] inline-flex items-center gap-1.5">
               ${icon('sparkles', 'w-3.5 h-3.5')}
               <span>Gemini 3.5 Flash Lite Vision</span>
             </span>
-            <span class="px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-500/40 text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+            <span class="px-2.5 py-1 rounded-full bg-sky-500/15 border border-sky-500/40 text-xs font-semibold text-sky-600 dark:text-sky-400">
               Multi-Item Plate Detection · Bangladeshi &amp; Global Foods
             </span>
           </div>
           <h1 class="font-display text-3xl sm:text-4xl font-bold text-zinc-950 dark:text-white mt-2">
             AI Food Photo Scanner
           </h1>
-          <p class="text-sm text-zinc-600 dark:text-zinc-400 mt-1.5 max-w-2xl">
+          <p class="text-sm text-zinc-600 dark:text-zinc-400 mt-1 max-w-3xl">
             Snap a photo directly with your camera or upload an image. Gemini 3.5 Flash Lite detects single dishes or full multi-item plates, estimates portions, and checks allergen conflicts.
           </p>
         </div>
-        <span class="text-xs text-zinc-500 dark:text-zinc-400">Multimodal AI Vision · Verify allergens</span>
+        <span class="text-xs font-medium text-zinc-500 dark:text-zinc-400 shrink-0">Multimodal AI Vision · Verify allergens</span>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <!-- Left Viewfinder, Camera, Upload Controls & Personalized Menus Launcher -->
-        <div class="lg:col-span-6 rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-6 flex flex-col h-full">
-          <!-- Enlarged Viewfinder Drop Zone -->
+      <!-- 3-Column Desktop Dashboard (1-col Mobile, 2-col Tablet, 3-col >= 1150px Desktop) -->
+      <div id="scanner-dashboard-grid" class="scanner-3col-grid">
+        <!-- COLUMN 1 (Far Left): STRICTLY FIXED NATURAL HEIGHT — Viewfinder, Controls, Presets & Compact Launcher -->
+        <div
+          id="scanner-col-left"
+          class="self-start rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-4 sm:p-5 flex flex-col gap-4"
+        >
+          <!-- Camera / Photo Viewfinder Frame (Fixed Clean Size — Never Stretches) -->
           <div
             id="scanner-dropzone"
-            class="relative w-full min-h-[300px] sm:min-h-[390px] lg:min-h-[470px] aspect-[4/3] rounded-2xl overflow-hidden bg-zinc-900 border border-zinc-800 group"
+            class="relative w-full h-[250px] sm:h-[300px] xl:h-[310px] rounded-2xl overflow-hidden bg-zinc-900 border border-zinc-800 group shrink-0"
           >
             ${renderFoodImage(previewSrc, baseResult.name || 'Food photo', 'w-full h-full object-cover')}
             <div class="absolute inset-0 bg-black/15 pointer-events-none"></div>
@@ -722,11 +737,11 @@ export function renderScannerView(state, ui) {
             ${!scanner.isScanning && detectedItems.length > 0 ? renderBoundingBoxes(detectedItems) : ''}
 
             <!-- Neon Lime Corner Brackets -->
-            <div class="absolute inset-4 sm:inset-5 pointer-events-none">
-              <span class="absolute top-0 left-0 w-8 h-8 border-t-[3px] border-l-[3px] border-[#B8FF2C] rounded-tl-lg"></span>
-              <span class="absolute top-0 right-0 w-8 h-8 border-t-[3px] border-r-[3px] border-[#B8FF2C] rounded-tr-lg"></span>
-              <span class="absolute bottom-0 left-0 w-8 h-8 border-b-[3px] border-l-[3px] border-[#B8FF2C] rounded-bl-lg"></span>
-              <span class="absolute bottom-0 right-0 w-8 h-8 border-b-[3px] border-r-[3px] border-[#B8FF2C] rounded-br-lg"></span>
+            <div class="absolute inset-4 pointer-events-none">
+              <span class="absolute top-0 left-0 w-7 h-7 border-t-[3px] border-l-[3px] border-[#B8FF2C] rounded-tl-lg"></span>
+              <span class="absolute top-0 right-0 w-7 h-7 border-t-[3px] border-r-[3px] border-[#B8FF2C] rounded-tr-lg"></span>
+              <span class="absolute bottom-0 left-0 w-7 h-7 border-b-[3px] border-l-[3px] border-[#B8FF2C] rounded-bl-lg"></span>
+              <span class="absolute bottom-0 right-0 w-7 h-7 border-b-[3px] border-r-[3px] border-[#B8FF2C] rounded-br-lg"></span>
             </div>
 
             ${
@@ -739,31 +754,31 @@ export function renderScannerView(state, ui) {
                 <span class="px-4 py-2 rounded-full bg-zinc-950/90 border border-[#B8FF2C]/60 text-[#B8FF2C] text-xs font-semibold text-center">
                   Analyzing with Gemini 3.5 Flash Lite Vision...
                 </span>
-                <span class="text-[11px] text-zinc-300 text-center">Detecting all food items, portions &amp; allergens</span>
+                <span class="text-xs text-zinc-300 text-center">Detecting all food items, portions &amp; allergens</span>
               </div>
             `
                 : ''
             }
           </div>
 
-          <!-- Action Buttons Pushed Cleanly Below Enlarged Viewfinder -->
-          <div class="mt-5 space-y-3">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <!-- Camera, Upload & Analyze Action Buttons -->
+          <div class="space-y-2.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
                 data-action="open-camera"
                 ${scanner.isScanning ? 'disabled' : ''}
-                class="py-3 px-4 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] disabled:opacity-60 text-zinc-950 text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-sm cursor-pointer"
+                class="min-h-[44px] py-2.5 px-3.5 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] disabled:opacity-60 text-zinc-950 text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer whitespace-nowrap"
               >
-                ${icon('camera', 'w-4 h-4')}
+                ${icon('camera', 'w-4 h-4 shrink-0')}
                 <span>Take Photo (Camera)</span>
               </button>
 
               <label
                 for="food-file-input"
-                class="cursor-pointer py-3 px-4 rounded-full border border-dashed border-zinc-300 dark:border-[#343843] bg-zinc-50 dark:bg-[#191C22] hover:border-[#B8F527] text-xs font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center justify-center gap-2 transition-colors"
+                class="cursor-pointer min-h-[44px] py-2.5 px-3.5 rounded-full border border-dashed border-zinc-300 dark:border-[#343843] bg-zinc-50 dark:bg-[#191C22] hover:border-[#B8F527] text-[13px] font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
               >
-                ${icon('upload', 'w-4 h-4 text-[#658C0A] dark:text-[#B8F527]')}
+                ${icon('upload', 'w-4 h-4 shrink-0 text-[#658C0A] dark:text-[#B8F527]')}
                 <span>Upload / Drop Photo</span>
                 <input id="food-file-input" type="file" accept="image/*" class="sr-only" />
               </label>
@@ -776,9 +791,9 @@ export function renderScannerView(state, ui) {
               type="button"
               data-action="run-scan"
               ${scanner.isScanning ? 'disabled' : ''}
-              class="w-full py-2.5 px-5 rounded-full border border-zinc-200 dark:border-[#2C3038] bg-zinc-50 dark:bg-[#191C22] hover:border-[#B8F527] disabled:opacity-60 text-zinc-900 dark:text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              class="w-full min-h-[44px] py-2.5 px-4 rounded-full border border-zinc-200 dark:border-[#2C3038] bg-zinc-50 dark:bg-[#191C22] hover:border-[#B8F527] disabled:opacity-60 text-zinc-900 dark:text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
-              ${icon('scan', 'w-4 h-4 text-[#658C0A] dark:text-[#B8F527]')}
+              ${icon('scan', 'w-4 h-4 shrink-0 text-[#658C0A] dark:text-[#B8F527]')}
               <span>${scanner.isScanning ? 'Analyzing Photo...' : 'Analyze Current Photo with Gemini Vision'}</span>
             </button>
           </div>
@@ -786,7 +801,7 @@ export function renderScannerView(state, ui) {
           ${
             scanner.error
               ? `
-            <div class="mt-4 p-3.5 rounded-2xl bg-red-500/10 border border-red-500/40 text-xs text-red-600 dark:text-red-400 flex items-start gap-2" role="alert">
+            <div class="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/40 text-xs text-red-600 dark:text-red-400 flex items-start gap-2" role="alert">
               ${icon('alert', 'w-4 h-4 shrink-0 mt-0.5')}
               <span>${esc(scanner.error)}</span>
             </div>
@@ -794,410 +809,412 @@ export function renderScannerView(state, ui) {
               : ''
           }
 
-          <!-- Sample Meal Presets Pushed Lower Down With Generous Separation -->
-          <div class="mt-6 pt-5 border-t border-zinc-200/80 dark:border-[#24272F] space-y-3">
-            <p class="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Sample Bangladeshi Meal Presets</p>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <!-- Sample Bangladeshi Meal Presets (4 Compact Thumbnail Cards) -->
+          <div class="pt-3.5 border-t border-zinc-200/80 dark:border-[#24272F] space-y-2.5">
+            <p class="text-[13px] font-semibold text-zinc-600 dark:text-zinc-400">Sample Bangladeshi Meal Presets</p>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
               ${ANALYZER_PRESETS.map((preset) => {
                 const selected = !scanner.customUpload && scanner.selectedPresetId === preset.id;
                 return `
                   <button
                     type="button"
                     data-preset="${preset.id}"
-                    class="text-left rounded-2xl overflow-hidden border transition-colors cursor-pointer ${
+                    class="text-left rounded-xl overflow-hidden border transition-colors cursor-pointer ${
                       selected
                         ? 'border-[#B8F527] bg-[#B8F527]/10'
                         : 'border-zinc-200 dark:border-[#262932] bg-zinc-50 dark:bg-[#1A1C22] hover:border-zinc-400'
                     }"
                   >
-                    <div class="h-16 overflow-hidden">
+                    <div class="h-14 overflow-hidden">
                       ${renderFoodImage(preset.image, preset.name, 'w-full h-full object-cover')}
                     </div>
-                    <div class="p-2">
-                      <p class="text-[11px] font-semibold text-zinc-900 dark:text-white truncate">${esc(preset.name)}</p>
-                      <p class="text-[10px] font-mono-num text-zinc-500 dark:text-zinc-400">${preset.calories} kcal</p>
+                    <div class="p-1.5">
+                      <p class="text-xs font-semibold text-zinc-900 dark:text-white truncate">${esc(preset.name)}</p>
+                      <p class="text-[11px] font-mono-num text-zinc-500 dark:text-zinc-400">${preset.calories} kcal</p>
                     </div>
                   </button>
                 `;
               }).join('')}
             </div>
           </div>
-          <!-- Dynamic Rectangular Personalized Menus Launcher Card (fills remaining left-column space) -->
+
+          <!-- Compact Rectangular Personalized Menus Launcher Card (Tight Natural Height — No Vertical Stretch Void) -->
           <button
             type="button"
             id="scanner-personalized-menus-launcher"
             data-action="open-personalized-menus-modal"
             aria-haspopup="dialog"
-            class="mt-6 flex-1 min-h-[220px] w-full rounded-2xl p-5 sm:p-6 text-left flex flex-col justify-between gap-4 border border-[#658C0A]/30 dark:border-[#B8FF2C]/35 hover:border-[#658C0A]/75 dark:hover:border-[#B8FF2C]/80 bg-gradient-to-br from-[#F7FCEB] via-white to-[#EEF9D6] dark:from-[#121A13] dark:via-[#111518] dark:to-[#172215] hover:-translate-y-0.5 hover:shadow-[0_14px_34px_rgba(184,255,44,0.14)] transition-all duration-200 cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8FF2C]"
+            class="w-full rounded-2xl p-4 text-left flex flex-col gap-3 border border-[#658C0A]/30 dark:border-[#B8FF2C]/35 hover:border-[#658C0A]/75 dark:hover:border-[#B8FF2C]/80 bg-gradient-to-br from-[#F7FCEB] via-white to-[#EEF9D6] dark:from-[#121A13] dark:via-[#111518] dark:to-[#172215] hover:-translate-y-0.5 hover:shadow-[0_12px_28px_rgba(184,255,44,0.14)] transition-all duration-200 cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8FF2C]"
           >
-            <div class="space-y-3.5 w-full">
-              <!-- Top Badge Row -->
-              <div class="flex items-start justify-between gap-2.5">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="px-2.5 py-1 rounded-full bg-[#B8FF2C]/18 border border-[#658C0A]/30 dark:border-[#B8FF2C]/40 text-[11px] font-bold text-[#4D6B06] dark:text-[#B8FF2C] inline-flex items-center gap-1.5">
-                    ${icon('sparkles', 'w-3.5 h-3.5')}
-                    <span>Smart Recipe Priority</span>
-                  </span>
-                  <span class="px-2.5 py-1 rounded-full bg-zinc-900/5 dark:bg-white/8 border border-zinc-300/70 dark:border-white/15 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200">
-                    ${ragMenuCount > 0 ? `${ragMenuCount}+` : '5+'} Health-Matched Menus
-                  </span>
-                </div>
-                <span
-                  aria-hidden="true"
-                  class="w-8 h-8 rounded-full bg-zinc-900/5 dark:bg-[#B8FF2C]/12 border border-zinc-300/70 dark:border-[#B8FF2C]/35 text-[#4D6B06] dark:text-[#B8FF2C] group-hover:bg-[#B8FF2C] group-hover:text-zinc-950 flex items-center justify-center shrink-0 transition-colors"
-                >
-                  ${icon('expand', 'w-3.5 h-3.5')}
+            <!-- Top Badge Row -->
+            <div class="flex items-center justify-between gap-2 w-full">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="px-2.5 py-0.5 rounded-full bg-[#B8FF2C]/18 border border-[#658C0A]/30 dark:border-[#B8FF2C]/40 text-xs font-bold text-[#4D6B06] dark:text-[#B8FF2C] inline-flex items-center gap-1">
+                  ${icon('sparkles', 'w-3.5 h-3.5')}
+                  <span>Smart Recipe Priority</span>
+                </span>
+                <span class="px-2.5 py-0.5 rounded-full bg-zinc-900/5 dark:bg-white/8 border border-zinc-300/70 dark:border-white/15 text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+                  ${ragMenuCount > 0 ? `${ragMenuCount}+` : '5+'} Health-Matched
                 </span>
               </div>
-
-              <!-- Dynamic Food-Synced Heading & Summary -->
-              <div class="space-y-1.5">
-                <h2 class="font-display text-xl sm:text-2xl font-bold text-zinc-950 dark:text-white leading-snug">
-                  Personalized Menus for <span class="text-[#567708] dark:text-[#B8FF2C]">${esc(ragFoodLabel)}</span>
-                </h2>
-                <p class="text-[13px] sm:text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed">
-                  Health-ranked recipes tailored to your Allergy, BP, Diabetic, Asthma &amp; GYM profile — with cooking steps &amp; grocery items.
-                </p>
-              </div>
-
-              <!-- Compact #1 Top Priority Pick Preview -->
-              ${
-                topPriorityPick
-                  ? `
-                <div class="px-3.5 py-2.5 rounded-xl bg-white/85 dark:bg-[#181F1A] border border-zinc-200/80 dark:border-[#B8FF2C]/22 flex items-center gap-2.5 min-w-0">
-                  <span class="px-1.5 py-0.5 rounded-md bg-[#B8FF2C] text-zinc-950 text-[10px] font-mono-num font-extrabold shrink-0">
-                    #1
-                  </span>
-                  <p class="text-xs sm:text-[13px] text-zinc-800 dark:text-zinc-200 truncate">
-                    <span class="font-semibold text-[#567708] dark:text-[#B8FF2C]">Top Pick:</span>
-                    <span class="font-semibold text-zinc-950 dark:text-white">${esc(topPriorityPick.name)}</span>
-                    <span class="font-mono-num text-zinc-500 dark:text-zinc-400"> · ${topPriorityPick.calories} kcal · ${topPriorityPick.proteinG}g P</span>
-                  </p>
-                </div>
-              `
-                  : ''
-              }
+              <span
+                aria-hidden="true"
+                class="w-7 h-7 rounded-full bg-zinc-900/5 dark:bg-[#B8FF2C]/12 border border-zinc-300/70 dark:border-[#B8FF2C]/35 text-[#4D6B06] dark:text-[#B8FF2C] group-hover:bg-[#B8FF2C] group-hover:text-zinc-950 flex items-center justify-center shrink-0 transition-colors"
+              >
+                ${icon('expand', 'w-3.5 h-3.5')}
+              </span>
             </div>
 
-            <!-- Clear Bottom CTA Bar -->
-            <div class="w-full min-h-[44px] py-3 px-5 rounded-full bg-[#B8F527] group-hover:bg-[#C6FF47] text-zinc-950 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-[0_6px_20px_rgba(184,255,44,0.22)] transition-colors">
-              ${icon('chef', 'w-4 h-4')}
+            <!-- Dynamic Food-Synced Title & 1-Line Summary -->
+            <div class="space-y-1">
+              <h2 class="font-display text-lg font-bold text-zinc-950 dark:text-white leading-snug">
+                Personalized Menus for <span class="text-[#567708] dark:text-[#B8FF2C]">${esc(ragFoodLabel)}</span>
+              </h2>
+              <p class="text-[13px] text-zinc-700 dark:text-zinc-300 leading-snug line-clamp-2">
+                Health-ranked recipes for Allergy, BP, Diabetic, Asthma &amp; GYM — with steps &amp; grocery items.
+              </p>
+            </div>
+
+            <!-- Compact #1 Top Priority Pick Preview -->
+            ${
+              topPriorityPick
+                ? `
+              <div class="px-3 py-2 rounded-xl bg-white/85 dark:bg-[#181F1A] border border-zinc-200/80 dark:border-[#B8FF2C]/22 flex items-center gap-2 min-w-0 w-full">
+                <span class="px-1.5 py-0.5 rounded-md bg-[#B8FF2C] text-zinc-950 text-[11px] font-mono-num font-extrabold shrink-0">
+                  #1
+                </span>
+                <p class="text-[13px] text-zinc-800 dark:text-zinc-200 truncate">
+                  <span class="font-semibold text-[#567708] dark:text-[#B8FF2C]">Top Pick:</span>
+                  <span class="font-semibold text-zinc-950 dark:text-white">${esc(topPriorityPick.name)}</span>
+                  <span class="font-mono-num text-zinc-500 dark:text-zinc-400"> · ${topPriorityPick.calories} kcal</span>
+                </p>
+              </div>
+            `
+                : ''
+            }
+
+            <!-- Clear CTA Bar Directly Underneath -->
+            <div class="w-full min-h-[44px] py-2.5 px-4 rounded-full bg-[#B8F527] group-hover:bg-[#C6FF47] text-zinc-950 text-[13px] sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-[0_6px_18px_rgba(184,255,44,0.2)] transition-colors">
+              ${icon('chef', 'w-4 h-4 shrink-0')}
               <span>View All Recipes &amp; Details →</span>
             </div>
           </button>
         </div>
 
-        <!-- Right Column: Scanning Skeleton / Step 1 Multi-Item Confirmation / Step 2 Confirmed Breakdown -->
-        <div class="lg:col-span-6 rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] overflow-hidden flex flex-col">
-          ${
-            scanner.isScanning
-              ? `
-            <div class="p-6 space-y-5" aria-busy="true">
-              <div class="h-6 w-52 rounded-lg skeleton-shimmer"></div>
-              <div class="h-16 w-44 rounded-2xl skeleton-shimmer"></div>
-              <div class="space-y-2.5">
-                <div class="h-16 rounded-2xl skeleton-shimmer"></div>
-                <div class="h-16 rounded-2xl skeleton-shimmer"></div>
-                <div class="h-16 rounded-2xl skeleton-shimmer"></div>
-              </div>
+        ${
+          scanner.isScanning
+            ? `
+          <!-- SCANNING SKELETON (Spans Columns 2 & 3 on Desktop) -->
+          <div class="scanner-desktop-span-2-3 rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-6 space-y-5" aria-busy="true">
+            <div class="h-6 w-52 rounded-lg skeleton-shimmer"></div>
+            <div class="h-24 w-full rounded-2xl skeleton-shimmer"></div>
+            <div class="grid grid-cols-3 gap-3">
+              <div class="h-32 rounded-2xl skeleton-shimmer"></div>
+              <div class="h-32 rounded-2xl skeleton-shimmer"></div>
+              <div class="h-32 rounded-2xl skeleton-shimmer"></div>
             </div>
-          `
-              : scanner.awaitingConfirmation && summary
+            <div class="space-y-2.5">
+              <div class="h-16 rounded-2xl skeleton-shimmer"></div>
+              <div class="h-16 rounded-2xl skeleton-shimmer"></div>
+              <div class="h-16 rounded-2xl skeleton-shimmer"></div>
+            </div>
+          </div>
+        `
+            : scanner.awaitingConfirmation && summary
               ? `
-            <!-- STEP 1: MULTI-ITEM GEMINI VISION CONFIRMATION -->
-            <div class="p-6 space-y-5">
-              <div class="p-4 rounded-2xl bg-[#B8F527]/10 border border-[#B8F527]/40 space-y-1.5">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <span class="text-xs font-bold uppercase tracking-wider text-[#658C0A] dark:text-[#B8F527]">
-                    Step 1 · Confirm Detected Items (${step1Totals.items.length}/${detectedItems.length})
-                  </span>
-                  <span class="text-[11px] font-mono-num text-zinc-500 dark:text-zinc-400">
-                    ${esc(summary.cuisineType || 'Detected')} · ${esc(summary.containerLabel || 'Plate')}
-                  </span>
-                </div>
-                <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white">
-                  ${
-                    detectedItems.length === 0
-                      ? 'No food detected in this photo'
-                      : detectedItems.length === 1
-                        ? 'Gemini Vision identified 1 food item'
-                        : `Gemini Vision detected ${detectedItems.length} items on your plate`
-                  }
-                </h2>
-                <p class="text-xs text-zinc-600 dark:text-zinc-300">
-                  ${
-                    detectedItems.length === 0
-                      ? 'Try taking a clearer photo of your meal, or manually add a dish from the catalog below.'
-                      : 'Uncheck anything you did not eat, adjust per-item portions, or add a missed side dish before continuing.'
-                  }
-                </p>
+          <!-- STEP 1: MULTI-ITEM GEMINI VISION CONFIRMATION (Spans Columns 2 & 3 on Desktop) -->
+          <div class="scanner-desktop-span-2-3 rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-6 space-y-5">
+            <div class="p-4 rounded-2xl bg-[#B8F527]/10 border border-[#B8F527]/40 space-y-1.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs font-bold uppercase tracking-wider text-[#658C0A] dark:text-[#B8F527]">
+                  Step 1 · Confirm Detected Items (${step1Totals.items.length}/${detectedItems.length})
+                </span>
+                <span class="text-xs font-mono-num text-zinc-500 dark:text-zinc-400">
+                  ${esc(summary.cuisineType || 'Detected')} · ${esc(summary.containerLabel || 'Plate')}
+                </span>
               </div>
-
-              <!-- Personalized Profile & Meal-Slot Portion Advisor Banner (Step 1) -->
-              <div class="p-3.5 rounded-2xl bg-zinc-50 dark:bg-[#171A20] border border-zinc-200 dark:border-[#262A34] space-y-2.5">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="flex items-center gap-1.5 text-xs font-bold text-zinc-900 dark:text-white">
-                    ${icon('heartPulse', 'w-4 h-4 text-[#658C0A] dark:text-[#B8F527]')}
-                    <span>Smart Portion Advisor (Profile + Today's Budget)</span>
-                  </div>
-                  <button
-                    type="button"
-                    data-nav="myfoods"
-                    class="text-[11px] font-semibold text-[#658C0A] dark:text-[#B8F527] hover:underline"
-                  >Edit Profile / Conditions</button>
-                </div>
-                <div class="flex flex-wrap items-center gap-1.5">
-                  ${MEAL_SLOT_ORDER.map((slot) => {
-                    const pct = Math.round((MEAL_SLOT_SHARES[slot] || 0.25) * 100);
-                    const isSlotActive = activeMealSlot === slot;
-                    return `
-                      <button
-                        type="button"
-                        data-advisor-slot="${slot}"
-                        class="px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors ${
-                          isSlotActive
-                            ? 'bg-[#B8F527] text-zinc-950 shadow-sm'
-                            : 'bg-zinc-200/70 dark:bg-[#22262F] text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white'
-                        }"
-                      >${slot} (${pct}%)</button>
-                    `;
-                  }).join('')}
-                </div>
-                <p class="text-[11px] text-zinc-600 dark:text-zinc-300 leading-relaxed">
-                  ${esc(step1Advisor.headlineNote)}
-                </p>
-                <div class="flex flex-wrap items-center gap-1.5">
-                  ${step1Advisor.profileTags
-                    .map(
-                      (tag) =>
-                        `<span class="px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-[#232730] text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">${esc(tag)}</span>`
-                    )
-                    .join('')}
-                </div>
+              <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white">
                 ${
-                  step1Advisor.items.length > 0
-                    ? `
-                  <div class="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/80 dark:border-[#252933]">
-                    <span class="text-[11px] text-zinc-600 dark:text-zinc-300">
-                      Recommended Total: <strong class="font-mono-num text-zinc-950 dark:text-[#B8F527]">~${step1Advisor.recommendedTotals.weightG}g · ${step1Advisor.recommendedTotals.calories} kcal</strong>
-                      <span class="font-mono-num text-zinc-500 dark:text-zinc-400">(P ${step1Advisor.recommendedTotals.proteinG}g · C ${step1Advisor.recommendedTotals.carbsG}g · F ${step1Advisor.recommendedTotals.fatG}g)</span>
-                    </span>
+                  detectedItems.length === 0
+                    ? 'No food detected in this photo'
+                    : detectedItems.length === 1
+                      ? 'Gemini Vision identified 1 food item'
+                      : `Gemini Vision detected ${detectedItems.length} items on your plate`
+                }
+              </h2>
+              <p class="text-[13px] text-zinc-600 dark:text-zinc-300">
+                ${
+                  detectedItems.length === 0
+                    ? 'Try taking a clearer photo of your meal, or manually add a dish from the catalog below.'
+                    : 'Uncheck anything you did not eat, adjust per-item portions, or add a missed side dish before continuing.'
+                }
+              </p>
+            </div>
+
+            <!-- Personalized Profile & Meal-Slot Portion Advisor Banner (Step 1) -->
+            <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-[#171A20] border border-zinc-200 dark:border-[#262A34] space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 text-[13px] font-bold text-zinc-900 dark:text-white">
+                  ${icon('heartPulse', 'w-4 h-4 text-[#658C0A] dark:text-[#B8F527]')}
+                  <span>Smart Portion Advisor (Profile + Today's Budget)</span>
+                </div>
+                <button
+                  type="button"
+                  data-nav="myfoods"
+                  class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527] hover:underline"
+                >Edit Profile / Conditions</button>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${MEAL_SLOT_ORDER.map((slot) => {
+                  const pct = Math.round((MEAL_SLOT_SHARES[slot] || 0.25) * 100);
+                  const isSlotActive = activeMealSlot === slot;
+                  return `
                     <button
                       type="button"
-                      data-action="apply-step1-recommended"
-                      class="px-3 py-1.5 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-[11px] font-bold transition-colors"
-                    >Use All Recommended Grams</button>
-                  </div>
-                `
-                    : ''
-                }
+                      data-advisor-slot="${slot}"
+                      class="px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                        isSlotActive
+                          ? 'bg-[#B8F527] text-zinc-950 shadow-sm'
+                          : 'bg-zinc-200/70 dark:bg-[#22262F] text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white'
+                      }"
+                    >${slot} (${pct}%)</button>
+                  `;
+                }).join('')}
+              </div>
+              <p class="text-[13px] text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                ${esc(step1Advisor.headlineNote)}
+              </p>
+              <div class="flex flex-wrap items-center gap-1.5">
+                ${step1Advisor.profileTags
+                  .map(
+                    (tag) =>
+                      `<span class="px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-[#232730] text-xs font-semibold text-zinc-700 dark:text-zinc-300">${esc(tag)}</span>`
+                  )
+                  .join('')}
               </div>
               ${
-                detectedItems.length > 0
+                step1Advisor.items.length > 0
                   ? `
-                <div class="space-y-2.5 max-h-[420px] overflow-y-auto pr-1">
-                  ${detectedItems
-                    .map((item, idx) => {
-                      const checked = item.selected !== false;
-                      const itemMult = getSafeMultiplier(item.portionMultiplier, 1);
-                      const baseG = extractBaseWeightG(item);
-                      const currentG = Math.round(baseG * itemMult);
-                      const itemKcal = Math.round((item.calories || 0) * itemMult);
-                      const itemP = Math.round((item.proteinG || 0) * itemMult);
-                      const itemC = Math.round((item.carbsG || 0) * itemMult);
-                      const itemF = Math.round((item.fatG || 0) * itemMult);
-                      const dotColor = item.color || BOX_PALETTE[idx % BOX_PALETTE.length];
-                      const itemAdvice = step1AdviceMap.get(item.uid);
-                      const isCustomMult = ![0.5, 1, 1.5, 2].includes(itemMult);
-
-                      return `
-                        <div class="p-3.5 rounded-2xl border transition-all space-y-2.5 ${
-                          checked
-                            ? 'border-[#B8F527]/50 bg-zinc-50 dark:bg-[#191C22]'
-                            : 'border-zinc-200 dark:border-[#24272F] bg-zinc-50/40 dark:bg-[#14161A] opacity-55'
-                        }">
-                          <div class="flex items-start justify-between gap-3">
-                            <label class="flex items-start gap-2.5 cursor-pointer flex-1 min-w-0">
-                              <input
-                                type="checkbox"
-                                data-toggle-item="${esc(item.uid)}"
-                                ${checked ? 'checked' : ''}
-                                class="mt-1 w-4 h-4 accent-[#B8F527] shrink-0"
-                              />
-                              <div class="min-w-0">
-                                <div class="flex flex-wrap items-center gap-1.5">
-                                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${dotColor};"></span>
-                                  <span class="text-sm font-bold text-zinc-950 dark:text-white leading-snug">${esc(item.name)}</span>
-                                  <span class="px-1.5 py-0.5 rounded-full text-[10px] font-mono-num font-semibold bg-zinc-200 dark:bg-[#262932] text-zinc-700 dark:text-[#B8F527]">
-                                    ${Math.round(item.confidence || 90)}%
-                                  </span>
-                                </div>
-                                <p class="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                                  Detected: ~${baseG}g (${esc(item.portion)})${itemMult !== 1 ? ` · Selected: <strong class="text-zinc-900 dark:text-white">~${currentG}g</strong>` : ''} · P ${itemP}g · C ${itemC}g · F ${itemF}g
-                                </p>
-                              </div>
-                            </label>
-                            <span class="font-mono-num text-sm font-bold text-zinc-950 dark:text-[#B8F527] shrink-0">
-                              ${itemKcal} kcal
-                            </span>
-                          </div>
-                          ${
-                            checked && itemAdvice
-                              ? `
-                            <div class="ml-6 p-2.5 rounded-xl border text-[11px] space-y-1.5 ${
-                              itemAdvice.severity === 'danger'
-                                ? 'bg-red-500/10 border-red-500/40 text-red-700 dark:text-red-300'
-                                : itemAdvice.severity === 'caution'
-                                  ? 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-200'
-                                  : 'bg-[#B8F527]/10 border-[#B8F527]/35 text-zinc-800 dark:text-zinc-200'
-                            }">
-                              <div class="flex flex-wrap items-center justify-between gap-2">
-                                <span>
-                                  ${
-                                    itemAdvice.recommendedWeightG === 0
-                                      ? `<strong>Recommended for you: 0g (Avoid)</strong>`
-                                      : `Better for you: <strong class="font-mono-num text-zinc-950 dark:text-[#B8F527]">~${itemAdvice.recommendedWeightG}g</strong> <span class="font-mono-num opacity-85">(${itemAdvice.recommendedNutrition.calories} kcal · P ${itemAdvice.recommendedNutrition.proteinG}g · C ${itemAdvice.recommendedNutrition.carbsG}g · F ${itemAdvice.recommendedNutrition.fatG}g)</span>`
-                                  }
-                                </span>
-                                ${
-                                  itemAdvice.recommendedWeightG === 0
-                                    ? `<button type="button" data-uncheck-risky="${esc(item.uid)}" class="px-2 py-0.5 rounded-md bg-red-500 text-white text-[10px] font-bold">Exclude Item</button>`
-                                    : Math.abs(currentG - itemAdvice.recommendedWeightG) > 5
-                                      ? `<button type="button" data-item-mult="${esc(item.uid)}" data-mult-val="${itemAdvice.recommendedMultiplier}" class="px-2.5 py-0.5 rounded-md bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-[10px] font-bold">Use ${itemAdvice.recommendedWeightG}g</button>`
-                                      : `<span class="px-2 py-0.5 rounded-md bg-[#B8F527]/25 text-[#658C0A] dark:text-[#B8F527] text-[10px] font-bold">Matched</span>`
-                                }
-                              </div>
-                              <p class="opacity-90 leading-snug">${esc(itemAdvice.primaryReason)}</p>
-                              ${
-                                itemAdvice.warnings.length > 0 &&
-                                itemAdvice.warnings[0] !== itemAdvice.primaryReason
-                                  ? `<p class="font-semibold leading-snug">⚠ ${esc(itemAdvice.warnings[0])}</p>`
-                                  : ''
-                              }
-                              ${
-                                itemAdvice.swap
-                                  ? `
-                                <div class="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-current/15">
-                                  <span>Healthy swap: <strong>${esc(itemAdvice.swap.name)}</strong> (~${itemAdvice.swap.recommendedWeightG}g · ${itemAdvice.swap.calories} kcal)</span>
-                                  <button
-                                    type="button"
-                                    data-step1-swap-uid="${esc(item.uid)}"
-                                    data-swap-key="${esc(itemAdvice.swap.key)}"
-                                    data-swap-grams="${itemAdvice.swap.recommendedWeightG}"
-                                    class="px-2 py-0.5 rounded-md bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-[10px] font-bold"
-                                  >Swap Item</button>
-                                </div>
-                              `
-                                  : ''
-                              }
-                            </div>
-                          `
-                              : ''
-                          }
-
-                          <div class="flex items-center justify-between gap-2 pl-6">
-                            <div class="inline-flex p-0.5 rounded-lg bg-zinc-200/70 dark:bg-[#111317]">
-                              ${[0.5, 1, 1.5, 2]
-                                .map(
-                                  (m) => `
-                                <button
-                                  type="button"
-                                  data-item-mult="${esc(item.uid)}"
-                                  data-mult-val="${m}"
-                                  class="px-2 py-0.5 rounded-md text-[10.5px] font-mono-num font-semibold transition-colors ${
-                                    itemMult === m
-                                      ? 'bg-[#B8F527] text-zinc-950'
-                                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
-                                  }"
-                                >${m}x</button>
-                              `
-                                )
-                                .join('')}
-                              ${
-                                isCustomMult
-                                  ? `<span class="px-2 py-0.5 rounded-md text-[10.5px] font-mono-num font-bold bg-[#B8F527] text-zinc-950">~${currentG}g (${itemMult}x)</span>`
-                                  : ''
-                              }
-                            </div>
-                            <button
-                              type="button"
-                              data-remove-item="${esc(item.uid)}"
-                              class="text-[11px] text-zinc-400 hover:text-rose-500 transition-colors"
-                            >Remove</button>
-                          </div>
-                        </div>
-                      `;
-                    })
-                    .join('')}
+                <div class="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/80 dark:border-[#252933]">
+                  <span class="text-[13px] text-zinc-600 dark:text-zinc-300">
+                    Recommended Total: <strong class="font-mono-num text-zinc-950 dark:text-[#B8F527]">~${step1Advisor.recommendedTotals.weightG}g · ${step1Advisor.recommendedTotals.calories} kcal</strong>
+                    <span class="font-mono-num text-zinc-500 dark:text-zinc-400">(P ${step1Advisor.recommendedTotals.proteinG}g · C ${step1Advisor.recommendedTotals.carbsG}g · F ${step1Advisor.recommendedTotals.fatG}g)</span>
+                  </span>
+                  <button
+                    type="button"
+                    data-action="apply-step1-recommended"
+                    class="px-3.5 py-1.5 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-bold transition-colors"
+                  >Use All Recommended Grams</button>
                 </div>
               `
                   : ''
               }
+            </div>
+            ${
+              detectedItems.length > 0
+                ? `
+              <div class="space-y-2.5 max-h-[420px] overflow-y-auto scanner-thin-scroll pr-1">
+                ${detectedItems
+                  .map((item, idx) => {
+                    const checked = item.selected !== false;
+                    const itemMult = getSafeMultiplier(item.portionMultiplier, 1);
+                    const baseG = extractBaseWeightG(item);
+                    const currentG = Math.round(baseG * itemMult);
+                    const itemKcal = Math.round((item.calories || 0) * itemMult);
+                    const itemP = Math.round((item.proteinG || 0) * itemMult);
+                    const itemC = Math.round((item.carbsG || 0) * itemMult);
+                    const itemF = Math.round((item.fatG || 0) * itemMult);
+                    const dotColor = item.color || BOX_PALETTE[idx % BOX_PALETTE.length];
+                    const itemAdvice = step1AdviceMap.get(item.uid);
+                    const isCustomMult = ![0.5, 1, 1.5, 2].includes(itemMult);
 
-              <!-- Add Missed Item from Catalog -->
-              <div class="space-y-1.5 pt-1 border-t border-zinc-200 dark:border-[#24272F]">
-                <label for="add-missed-food-select" class="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                  Missed a side dish (e.g. Dal, Bhorta, Rice)? Add from Catalog:
-                </label>
-                <div class="flex gap-2">
-                  <select
-                    id="add-missed-food-select"
-                    class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-zinc-100 dark:bg-[#1C1F25] border border-zinc-200 dark:border-[#2B2E36] text-xs font-semibold text-zinc-900 dark:text-white"
-                  >
-                    ${allSelectableFoods
-                      .map(
-                        (item) =>
-                          `<option value="${esc(item.key)}">${esc(item.name)} (~${item.calories} kcal)</option>`
-                      )
-                      .join('')}
-                  </select>
-                  <button
-                    type="button"
-                    data-action="add-missed-item"
-                    class="px-3.5 py-2 rounded-xl bg-zinc-900 dark:bg-[#252932] hover:bg-[#B8F527] hover:text-zinc-950 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors"
-                  >+ Add</button>
-                </div>
+                    return `
+                      <div class="p-3.5 rounded-2xl border transition-all space-y-2.5 ${
+                        checked
+                          ? 'border-[#B8F527]/50 bg-zinc-50 dark:bg-[#191C22]'
+                          : 'border-zinc-200 dark:border-[#24272F] bg-zinc-50/40 dark:bg-[#14161A] opacity-55'
+                      }">
+                        <div class="flex items-start justify-between gap-3">
+                          <label class="flex items-start gap-2.5 cursor-pointer flex-1 min-w-0">
+                            <input
+                              type="checkbox"
+                              data-toggle-item="${esc(item.uid)}"
+                              ${checked ? 'checked' : ''}
+                              class="mt-1 w-4 h-4 accent-[#B8F527] shrink-0"
+                            />
+                            <div class="min-w-0">
+                              <div class="flex flex-wrap items-center gap-1.5">
+                                <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${dotColor};"></span>
+                                <span class="text-sm font-bold text-zinc-950 dark:text-white leading-snug">${esc(item.name)}</span>
+                                <span class="px-1.5 py-0.5 rounded-full text-[11px] font-mono-num font-semibold bg-zinc-200 dark:bg-[#262932] text-zinc-700 dark:text-[#B8F527]">
+                                  ${Math.round(item.confidence || 90)}%
+                                </span>
+                              </div>
+                              <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                                Detected: ~${baseG}g (${esc(item.portion)})${itemMult !== 1 ? ` · Selected: <strong class="text-zinc-900 dark:text-white">~${currentG}g</strong>` : ''} · P ${itemP}g · C ${itemC}g · F ${itemF}g
+                              </p>
+                            </div>
+                          </label>
+                          <span class="font-mono-num text-sm font-bold text-zinc-950 dark:text-[#B8F527] shrink-0">
+                            ${itemKcal} kcal
+                          </span>
+                        </div>
+                        ${
+                          checked && itemAdvice
+                            ? `
+                          <div class="ml-6 p-2.5 rounded-xl border text-xs space-y-1.5 ${
+                            itemAdvice.severity === 'danger'
+                              ? 'bg-red-500/10 border-red-500/40 text-red-700 dark:text-red-300'
+                              : itemAdvice.severity === 'caution'
+                                ? 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-200'
+                                : 'bg-[#B8F527]/10 border-[#B8F527]/35 text-zinc-800 dark:text-zinc-200'
+                          }">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                              <span>
+                                ${
+                                  itemAdvice.recommendedWeightG === 0
+                                    ? `<strong>Recommended for you: 0g (Avoid)</strong>`
+                                    : `Better for you: <strong class="font-mono-num text-zinc-950 dark:text-[#B8F527]">~${itemAdvice.recommendedWeightG}g</strong> <span class="font-mono-num opacity-85">(${itemAdvice.recommendedNutrition.calories} kcal · P ${itemAdvice.recommendedNutrition.proteinG}g · C ${itemAdvice.recommendedNutrition.carbsG}g · F ${itemAdvice.recommendedNutrition.fatG}g)</span>`
+                                }
+                              </span>
+                              ${
+                                itemAdvice.recommendedWeightG === 0
+                                  ? `<button type="button" data-uncheck-risky="${esc(item.uid)}" class="px-2.5 py-1 rounded-md bg-red-500 text-white text-xs font-bold">Exclude Item</button>`
+                                  : Math.abs(currentG - itemAdvice.recommendedWeightG) > 5
+                                    ? `<button type="button" data-item-mult="${esc(item.uid)}" data-mult-val="${itemAdvice.recommendedMultiplier}" class="px-2.5 py-1 rounded-md bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-bold">Use ${itemAdvice.recommendedWeightG}g</button>`
+                                    : `<span class="px-2.5 py-0.5 rounded-md bg-[#B8F527]/25 text-[#658C0A] dark:text-[#B8F527] text-xs font-bold">Matched</span>`
+                              }
+                            </div>
+                            <p class="opacity-90 leading-snug">${esc(itemAdvice.primaryReason)}</p>
+                            ${
+                              itemAdvice.warnings.length > 0 &&
+                              itemAdvice.warnings[0] !== itemAdvice.primaryReason
+                                ? `<p class="font-semibold leading-snug">⚠ ${esc(itemAdvice.warnings[0])}</p>`
+                                : ''
+                            }
+                            ${
+                              itemAdvice.swap
+                                ? `
+                              <div class="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-current/15">
+                                <span>Healthy swap: <strong>${esc(itemAdvice.swap.name)}</strong> (~${itemAdvice.swap.recommendedWeightG}g · ${itemAdvice.swap.calories} kcal)</span>
+                                <button
+                                  type="button"
+                                  data-step1-swap-uid="${esc(item.uid)}"
+                                  data-swap-key="${esc(itemAdvice.swap.key)}"
+                                  data-swap-grams="${itemAdvice.swap.recommendedWeightG}"
+                                  class="px-2.5 py-1 rounded-md bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-xs font-bold"
+                                >Swap Item</button>
+                              </div>
+                            `
+                                : ''
+                            }
+                          </div>
+                        `
+                            : ''
+                        }
+
+                        <div class="flex items-center justify-between gap-2 pl-6">
+                          <div class="inline-flex p-0.5 rounded-lg bg-zinc-200/70 dark:bg-[#111317]">
+                            ${[0.5, 1, 1.5, 2]
+                              .map(
+                                (m) => `
+                              <button
+                                type="button"
+                                data-item-mult="${esc(item.uid)}"
+                                data-mult-val="${m}"
+                                class="px-2.5 py-1 rounded-md text-xs font-mono-num font-semibold transition-colors ${
+                                  itemMult === m
+                                    ? 'bg-[#B8F527] text-zinc-950'
+                                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
+                                }"
+                              >${m}x</button>
+                            `
+                              )
+                              .join('')}
+                            ${
+                              isCustomMult
+                                ? `<span class="px-2 py-1 rounded-md text-xs font-mono-num font-bold bg-[#B8F527] text-zinc-950">~${currentG}g (${itemMult}x)</span>`
+                                : ''
+                            }
+                          </div>
+                          <button
+                            type="button"
+                            data-remove-item="${esc(item.uid)}"
+                            class="text-xs text-zinc-400 hover:text-rose-500 transition-colors"
+                          >Remove</button>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')}
               </div>
+            `
+                : ''
+            }
 
-              <!-- Live Step-1 Total + Confirm CTA -->
-              <div class="pt-1 space-y-3">
-                <div class="flex items-center justify-between text-xs px-1">
-                  <span class="text-zinc-500 dark:text-zinc-400">Selected Total (${step1Totals.items.length} item${step1Totals.items.length === 1 ? '' : 's'})</span>
-                  <span class="font-mono-num font-bold text-zinc-950 dark:text-[#B8F527]">
-                    ${step1Totals.calories} kcal · P ${step1Totals.proteinG}g · C ${step1Totals.carbsG}g · F ${step1Totals.fatG}g
-                  </span>
-                </div>
+            <!-- Add Missed Item from Catalog -->
+            <div class="space-y-1.5 pt-1 border-t border-zinc-200 dark:border-[#24272F]">
+              <label for="add-missed-food-select" class="text-[13px] font-semibold text-zinc-600 dark:text-zinc-400">
+                Missed a side dish (e.g. Dal, Bhorta, Rice)? Add from Catalog:
+              </label>
+              <div class="flex gap-2">
+                <select
+                  id="add-missed-food-select"
+                  class="flex-1 min-w-0 min-h-[44px] px-3 py-2 rounded-xl bg-zinc-100 dark:bg-[#1C1F25] border border-zinc-200 dark:border-[#2B2E36] text-[13px] font-semibold text-zinc-900 dark:text-white"
+                >
+                  ${allSelectableFoods
+                    .map(
+                      (item) =>
+                        `<option value="${esc(item.key)}">${esc(item.name)} (~${item.calories} kcal)</option>`
+                    )
+                    .join('')}
+                </select>
                 <button
                   type="button"
-                  data-action="confirm-detected-food"
-                  ${step1Totals.items.length === 0 ? 'disabled' : ''}
-                  class="w-full py-3.5 px-6 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] disabled:opacity-45 text-zinc-950 text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-md"
-                >
-                  ${icon('check', 'w-4 h-4')}
-                  <span>Confirm ${step1Totals.items.length || ''} Item${step1Totals.items.length === 1 ? '' : 's'} &amp; View Breakdown</span>
-                </button>
+                  data-action="add-missed-item"
+                  class="min-h-[44px] px-4 py-2 rounded-xl bg-zinc-900 dark:bg-[#252932] hover:bg-[#B8F527] hover:text-zinc-950 text-white text-[13px] font-bold whitespace-nowrap shrink-0 transition-colors"
+                >+ Add</button>
               </div>
             </div>
-          `
+
+            <!-- Live Step-1 Total + Confirm CTA -->
+            <div class="pt-1 space-y-3">
+              <div class="flex items-center justify-between text-[13px] px-1">
+                <span class="text-zinc-500 dark:text-zinc-400">Selected Total (${step1Totals.items.length} item${step1Totals.items.length === 1 ? '' : 's'})</span>
+                <span class="font-mono-num font-bold text-zinc-950 dark:text-[#B8F527]">
+                  ${step1Totals.calories} kcal · P ${step1Totals.proteinG}g · C ${step1Totals.carbsG}g · F ${step1Totals.fatG}g
+                </span>
+              </div>
+              <button
+                type="button"
+                data-action="confirm-detected-food"
+                ${step1Totals.items.length === 0 ? 'disabled' : ''}
+                class="w-full min-h-[48px] py-3 px-6 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] disabled:opacity-45 text-zinc-950 text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-md"
+              >
+                ${icon('check', 'w-4 h-4')}
+                <span>Confirm ${step1Totals.items.length || ''} Item${step1Totals.items.length === 1 ? '' : 's'} &amp; View Breakdown</span>
+              </button>
+            </div>
+          </div>
+        `
               : `
-            <!-- STEP 2: CONFIRMED NUTRITION BREAKDOWN & LOGGING -->
-            <div class="p-6 space-y-6">
-              <div class="flex flex-wrap items-start justify-between gap-3">
-                <div class="min-w-[180px] flex-1">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <p class="text-xs font-medium text-[#658C0A] dark:text-[#B8F527]">
-                      ${summary?.modelUsed ? `Gemini Vision (${esc(summary.modelUsed)})` : 'Confirmed Meal'} · ${Math.round(baseResult.confidence || 92)}% confidence
-                    </p>
-                    ${
-                      summary
-                        ? `<button type="button" data-action="reopen-confirmation" class="text-[11px] underline text-zinc-500 hover:text-zinc-900 dark:hover:text-white">Edit items</button>`
-                        : ''
-                    }
-                  </div>
-                  <h2 class="font-display text-2xl font-bold text-zinc-950 dark:text-white mt-1 leading-snug">${esc(baseResult.name)}</h2>
-                  <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                    Estimated portion: ${esc(baseResult.portion)} (${mult}x)
+          <!-- COLUMN 2 (Middle): Nutrition Overview — Circular Percentage Rings & Scrollable Detected Plate Items -->
+          <div
+            id="scanner-col-middle"
+            class="self-start rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-4 sm:p-5 flex flex-col gap-4"
+          >
+            <!-- Dish Header + 0.5x / 1x / 1.5x Portion Toggle -->
+            <div class="space-y-2.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <p class="text-xs font-semibold text-[#5A7D08] dark:text-[#B8F527]">
+                    ${summary?.modelUsed ? `Gemini Vision (${esc(summary.modelUsed)})` : 'Confirmed Meal'} · ${Math.round(baseResult.confidence || 92)}% confidence
                   </p>
+                  ${
+                    summary
+                      ? `<button type="button" data-action="reopen-confirmation" class="text-xs underline text-zinc-500 hover:text-zinc-900 dark:hover:text-white cursor-pointer">Edit items</button>`
+                      : ''
+                  }
                 </div>
 
                 <!-- Overall Portion Multiplier -->
@@ -1208,7 +1225,7 @@ export function renderScannerView(state, ui) {
                     <button
                       type="button"
                       data-portion="${m}"
-                      class="px-2.5 py-1 rounded-lg text-xs font-mono-num font-semibold transition-colors ${
+                      class="px-2.5 py-1 rounded-lg text-xs font-mono-num font-bold transition-colors cursor-pointer ${
                         mult === m
                           ? 'bg-[#B8F527] text-zinc-950'
                           : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white'
@@ -1225,81 +1242,96 @@ export function renderScannerView(state, ui) {
                 </div>
               </div>
 
-              <!-- Featured Calories Circular Percentage Ring + Detected Ingredients -->
-              <div class="p-4 sm:p-5 rounded-2xl bg-zinc-50 dark:bg-[#111914] border border-zinc-200/80 dark:border-[#B8FF2C]/22 flex flex-col sm:flex-row items-center gap-4 sm:gap-6">
-                <div class="shrink-0">
-                  ${renderScannerRingGaugeHTML(caloriesRing)}
-                </div>
-                <div class="flex-1 min-w-0 text-center sm:text-left space-y-1.5">
-                  <p class="text-[11px] font-bold uppercase tracking-wider text-[#5A7D08] dark:text-[#B8FF2C]">
-                    Detected Ingredients
-                  </p>
-                  <p class="text-sm text-zinc-800 dark:text-zinc-200 leading-relaxed">
-                    ${esc(detectedIngredientsText || 'Estimated dish composition from plate analysis')}
-                  </p>
-                  <p class="text-xs text-zinc-500 dark:text-zinc-400">
-                    Share of your synced daily nutrition target (${mult}x portion).
-                  </p>
-                </div>
+              <div>
+                <h2 class="font-display text-xl sm:text-2xl font-bold text-zinc-950 dark:text-white leading-snug">
+                  ${esc(baseResult.name)}
+                </h2>
+                <p class="text-[13px] text-zinc-600 dark:text-zinc-400 mt-0.5">
+                  Estimated portion: ${esc(baseResult.portion)} (${mult}x)
+                </p>
               </div>
+            </div>
 
-              <!-- 3 Macro Circular Percentage Ring Cards (Protein, Carbs, Fat) -->
-              <div class="grid grid-cols-3 gap-2.5 sm:gap-3">
-                ${macroRings
-                  .map(
-                    (ring) => `
-                  <div class="px-2 py-3.5 sm:p-4 rounded-2xl bg-zinc-50 dark:bg-[#141A16] border border-zinc-200/80 dark:border-[#243028] flex flex-col items-center justify-center">
-                    ${renderScannerRingGaugeHTML(ring)}
-                  </div>
-                `
-                  )
-                  .join('')}
+            <!-- Featured Calories Circular Percentage Ring + Detected Ingredients -->
+            <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-[#111914] border border-zinc-200/80 dark:border-[#B8FF2C]/22 flex flex-col sm:flex-row items-center gap-4">
+              <div class="shrink-0">
+                ${renderScannerRingGaugeHTML(caloriesRing)}
               </div>
+              <div class="flex-1 min-w-0 text-center sm:text-left space-y-1.5">
+                <p class="text-xs font-bold uppercase tracking-wider text-[#5A7D08] dark:text-[#B8FF2C]">
+                  Detected Ingredients
+                </p>
+                <p class="text-[13px] sm:text-sm text-zinc-800 dark:text-zinc-200 leading-relaxed">
+                  ${esc(detectedIngredientsText || 'Estimated dish composition from plate analysis')}
+                </p>
+                <p class="text-xs text-zinc-500 dark:text-zinc-400">
+                  Share of your synced daily nutrition target (${mult}x portion).
+                </p>
+              </div>
+            </div>
 
-              ${
-                confirmedItems.length > 1
-                  ? `
-                <!-- Multi-Item Breakdown Table -->
-                <div class="rounded-2xl border border-zinc-200 dark:border-[#262932] overflow-hidden">
-                  <div class="px-4 py-2 bg-zinc-50 dark:bg-[#191C22] border-b border-zinc-200 dark:border-[#262932] flex items-center justify-between text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-                    <span>Detected Plate Items (${confirmedItems.length})</span>
-                    <span>Calories &amp; Macros</span>
-                  </div>
-                  <div class="divide-y divide-zinc-200 dark:divide-[#23262E] text-xs">
-                    ${confirmedItems
-                      .map((item, idx) => {
-                        const im = getSafeMultiplier(item.portionMultiplier, 1) * mult;
-                        const itemGrams = Math.round(extractBaseWeightG(item) * im);
-                        return `
-                          <div class="px-4 py-2.5 flex items-center justify-between gap-3">
-                            <div class="flex items-center gap-2 min-w-0">
-                              <span class="w-2 h-2 rounded-full shrink-0" style="background:${item.color || BOX_PALETTE[idx % BOX_PALETTE.length]};"></span>
-                              <span class="font-semibold text-zinc-900 dark:text-white truncate">${esc(item.name)}</span>
-                              <span class="text-[11px] font-mono-num text-zinc-500 dark:text-zinc-400 shrink-0">~${itemGrams}g</span>
-                            </div>
-                            <span class="font-mono-num text-zinc-600 dark:text-zinc-300 whitespace-nowrap shrink-0">
-                              <strong class="text-zinc-950 dark:text-[#B8F527]">${Math.round((item.calories || 0) * im)} kcal</strong> · P ${Math.round((item.proteinG || 0) * im)}g
-                            </span>
-                          </div>
-                        `;
-                      })
-                      .join('')}
-                  </div>
+            <!-- 3 Macro Circular Percentage Ring Cards (Protein, Carbs, Fat) -->
+            <div class="grid grid-cols-3 gap-2">
+              ${macroRings
+                .map(
+                  (ring) => `
+                <div class="px-1.5 py-3 sm:p-3 rounded-2xl bg-zinc-50 dark:bg-[#141A16] border border-zinc-200/80 dark:border-[#243028] flex flex-col items-center justify-center min-w-0">
+                  ${renderScannerRingGaugeHTML(ring)}
                 </div>
               `
-                  : ''
-              }
+                )
+                .join('')}
+            </div>
 
-              <!-- Personalized Profile & Remaining-Budget Portion Advisor (Step 2) -->
+            <!-- Detected Plate Items Table (Sticky Header + Sleek Desktop Internal Scroll) -->
+            <div class="rounded-2xl border border-zinc-200 dark:border-[#262932] overflow-hidden flex flex-col">
+              <div class="px-3.5 py-2.5 bg-zinc-100/90 dark:bg-[#191C22] border-b border-zinc-200 dark:border-[#262932] flex items-center justify-between gap-2 text-xs font-bold text-zinc-600 dark:text-zinc-300 shrink-0">
+                <span>Detected Plate Items (${plateBreakdownItems.length})</span>
+                <span>Calories &amp; Macros</span>
+              </div>
               <div
-                data-portion-advisor-card
-                style="touch-action: manipulation;"
-                title="Double-click to expand full portion details"
-                class="p-4 rounded-2xl bg-zinc-50 dark:bg-[#171A20] border border-[#B8F527]/40 hover:border-[#B8FF2C]/80 transition-colors space-y-3 cursor-pointer"
+                id="scanner-plate-items-scroll"
+                class="divide-y divide-zinc-200 dark:divide-[#23262E] text-[13px] scanner-desktop-items-scroll scanner-thin-scroll"
               >
+                ${plateBreakdownItems
+                  .map((item, idx) => {
+                    const im = getSafeMultiplier(item.portionMultiplier, 1) * mult;
+                    const itemGrams = Math.round(extractBaseWeightG(item) * im);
+                    return `
+                      <div class="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <div class="flex items-center gap-2 min-w-0">
+                          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${item.color || BOX_PALETTE[idx % BOX_PALETTE.length]};"></span>
+                          <span class="font-semibold text-zinc-900 dark:text-white truncate">${esc(item.name)}</span>
+                          <span class="text-xs font-mono-num text-zinc-500 dark:text-zinc-400 shrink-0">~${itemGrams}g</span>
+                        </div>
+                        <span class="font-mono-num text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-300 whitespace-nowrap shrink-0">
+                          <strong class="text-zinc-950 dark:text-[#B8F527]">${Math.round((item.calories || 0) * im)} kcal</strong> · P ${Math.round((item.proteinG || 0) * im)}g
+                        </span>
+                      </div>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            </div>
+          </div>
+
+          <!-- COLUMN 3 (Far Right): Personalized Portion Recommendation (Internal Scroll + Pinned CTA) & Meal Logging Controls -->
+          <div
+            id="scanner-col-right"
+            class="self-start scanner-tablet-full rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-4 sm:p-5 flex flex-col gap-4"
+          >
+            <!-- Personalized Portion Recommendation Card (Pinned Header + Scrollable Dish List + Pinned Apply CTA) -->
+            <div
+              data-portion-advisor-card
+              style="touch-action: manipulation;"
+              title="Double-click to expand full portion details"
+              class="rounded-2xl bg-zinc-50 dark:bg-[#171A20] border border-[#B8F527]/45 hover:border-[#B8FF2C]/85 transition-colors p-4 flex flex-col gap-3 cursor-pointer"
+            >
+              <!-- PINNED TOP: Header, Meal Slot Tabs, Calorie Math & Profile Chips -->
+              <div class="space-y-2.5 shrink-0">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="flex items-center gap-1.5 text-xs font-bold text-zinc-950 dark:text-white">
-                    ${icon('heartPulse', 'w-4 h-4 text-[#658C0A] dark:text-[#B8F527]')}
+                  <div class="flex items-center gap-1.5 text-sm font-bold text-zinc-950 dark:text-white">
+                    ${icon('heartPulse', 'w-4 h-4 shrink-0 text-[#658C0A] dark:text-[#B8F527]')}
                     <span>Personalized Portion Recommendation</span>
                   </div>
                   <div class="flex flex-wrap items-center gap-2">
@@ -1308,7 +1340,7 @@ export function renderScannerView(state, ui) {
                       data-action="open-portion-modal"
                       aria-label="Expand personalized portion recommendation"
                       title="Expand portion recommendation"
-                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#B8FF2C]/14 border border-[#658C0A]/30 dark:border-[#B8FF2C]/35 text-[11px] font-semibold text-[#567708] dark:text-[#B8FF2C] hover:bg-[#B8FF2C]/25 transition-colors cursor-pointer"
+                      class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#B8FF2C]/14 border border-[#658C0A]/30 dark:border-[#B8FF2C]/35 text-xs font-semibold text-[#567708] dark:text-[#B8FF2C] hover:bg-[#B8FF2C]/25 transition-colors cursor-pointer"
                     >
                       ${icon('expand', 'w-3 h-3')}
                       <span>Double-click to expand</span>
@@ -1316,12 +1348,13 @@ export function renderScannerView(state, ui) {
                     <button
                       type="button"
                       data-nav="myfoods"
-                      class="text-[11px] font-semibold text-[#658C0A] dark:text-[#B8F527] hover:underline"
+                      class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527] hover:underline cursor-pointer"
                     >Edit Profile &amp; Conditions</button>
                   </div>
                 </div>
 
-                <div class="flex flex-wrap items-center gap-1.5">
+                <!-- 4 Meal Slot Tabs -->
+                <div class="grid grid-cols-2 gap-1.5">
                   ${MEAL_SLOT_ORDER.map((slot) => {
                     const pct = Math.round((MEAL_SLOT_SHARES[slot] || 0.25) * 100);
                     const isSlotActive = activeMealSlot === slot;
@@ -1329,185 +1362,208 @@ export function renderScannerView(state, ui) {
                       <button
                         type="button"
                         data-advisor-slot="${slot}"
-                        class="px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors ${
+                        class="px-2.5 py-1.5 rounded-full text-xs font-semibold text-center transition-colors cursor-pointer ${
                           isSlotActive
                             ? 'bg-[#B8F527] text-zinc-950 shadow-sm'
-                            : 'bg-zinc-200/70 dark:bg-[#232730] text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white'
+                            : 'bg-zinc-200/75 dark:bg-[#232730] text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white'
                         }"
                       >${slot} (${pct}%)</button>
                     `;
                   }).join('')}
                 </div>
 
-                <p class="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                <!-- Daily Calorie Math Line -->
+                <p class="text-[13px] text-zinc-700 dark:text-zinc-200 leading-relaxed">
                   ${esc(step2Advisor.headlineNote)}
                 </p>
 
+                <!-- Profile Chips -->
                 <div class="flex flex-wrap items-center gap-1.5">
                   ${step2Advisor.profileTags
                     .map(
                       (tag) =>
-                        `<span class="px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-[#232730] text-[10px] font-semibold text-zinc-700 dark:text-zinc-300">${esc(tag)}</span>`
+                        `<span class="px-2 py-0.5 rounded-md bg-zinc-200/75 dark:bg-[#232730] text-xs font-semibold text-zinc-700 dark:text-zinc-300">${esc(tag)}</span>`
                     )
                     .join('')}
                 </div>
-
-                <div class="space-y-2">
-                  ${step2Advisor.items
-                    .map(
-                      (adv) => `
-                    <div class="p-3 rounded-xl border text-xs space-y-1.5 ${
-                      adv.severity === 'danger'
-                        ? 'bg-red-500/10 border-red-500/40 text-red-700 dark:text-red-300'
-                        : adv.severity === 'caution'
-                          ? 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-200'
-                          : 'bg-white dark:bg-[#13151A] border-zinc-200 dark:border-[#262A34] text-zinc-800 dark:text-zinc-200'
-                    }">
-                      <div class="flex flex-wrap items-center justify-between gap-2">
-                        <span class="font-bold text-zinc-950 dark:text-white">${esc(adv.name)}</span>
-                        <span class="font-mono-num text-[11px]">
-                          Current ~${adv.currentWeightG}g →
-                          <strong class="${adv.recommendedWeightG === 0 ? 'text-red-500' : 'text-[#658C0A] dark:text-[#B8F527]'}">
-                            ${adv.recommendedWeightG === 0 ? '0g (Avoid)' : `Better: ~${adv.recommendedWeightG}g (${adv.recommendedNutrition.calories} kcal)`}
-                          </strong>
-                        </span>
-                      </div>
-                      ${
-                        adv.recommendedWeightG > 0
-                          ? `<p class="text-[11px] font-mono-num text-zinc-500 dark:text-zinc-400">Recommended macros: P ${adv.recommendedNutrition.proteinG}g · C ${adv.recommendedNutrition.carbsG}g · F ${adv.recommendedNutrition.fatG}g</p>`
-                          : ''
-                      }
-                      <p class="text-[11px] opacity-90 leading-snug">${esc(adv.primaryReason)}</p>
-                      ${
-                        adv.warnings.length > 0 && adv.warnings[0] !== adv.primaryReason
-                          ? `<p class="text-[11px] font-semibold leading-snug">⚠ ${esc(adv.warnings[0])}</p>`
-                          : ''
-                      }
-                      ${
-                        adv.swap
-                          ? `
-                        <div class="pt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/70 dark:border-[#262A34]">
-                          <span class="text-[11px]">
-                            Healthy swap: <strong>${esc(adv.swap.name)}</strong> (~${adv.swap.recommendedWeightG}g · ${adv.swap.calories} kcal) — ${esc(adv.swap.reason)}
-                          </span>
-                          <button
-                            type="button"
-                            data-step2-load-swap="${esc(adv.swap.key)}"
-                            data-swap-grams="${adv.swap.recommendedWeightG}"
-                            class="px-2.5 py-1 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-[10px] font-bold shrink-0"
-                          >Load Healthy Swap</button>
-                        </div>
-                      `
-                          : ''
-                      }
-                    </div>
-                  `
-                    )
-                    .join('')}
-                </div>
-
-                ${
-                  step2Advisor.underTargetTip
-                    ? `<p class="text-[11px] text-zinc-500 dark:text-zinc-400 italic">${esc(step2Advisor.underTargetTip)}</p>`
-                    : ''
-                }
-
-                ${
-                  step2Advisor.recommendedTotals.weightG > 0
-                    ? `
-                  <div class="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 dark:border-[#252933]">
-                    <span class="text-xs text-zinc-700 dark:text-zinc-300">
-                      Recommended Meal Total: <strong class="font-mono-num text-zinc-950 dark:text-[#B8F527]">~${step2Advisor.recommendedTotals.weightG}g · ${step2Advisor.recommendedTotals.calories} kcal</strong>
-                    </span>
-                    <button
-                      type="button"
-                      data-action="apply-step2-recommended"
-                      class="px-4 py-2 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-bold transition-colors shadow-sm"
-                    >Use Recommended Portion (~${step2Advisor.recommendedTotals.weightG}g)</button>
-                  </div>
-                `
-                    : ''
-                }
               </div>
 
-              <!-- Full Nutrition Facts -->
-              <div class="rounded-2xl border border-zinc-200 dark:border-[#262932] divide-y divide-zinc-200 dark:divide-[#23262E] text-xs">
-                <div class="px-4 py-2.5 flex justify-between">
-                  <span class="text-zinc-500 dark:text-zinc-400">Dietary Fiber</span>
-                  <span class="font-mono-num font-semibold text-zinc-900 dark:text-white">${estFiber} g</span>
-                </div>
-                <div class="px-4 py-2.5 flex justify-between">
-                  <span class="text-zinc-500 dark:text-zinc-400">Estimated Sodium</span>
-                  <span class="font-mono-num font-semibold text-zinc-900 dark:text-white">${estSodium} mg</span>
-                </div>
-                <div class="px-4 py-2.5 flex justify-between">
-                  <span class="text-zinc-500 dark:text-zinc-400">Estimated Iron</span>
-                  <span class="font-mono-num font-semibold text-zinc-900 dark:text-white">${estIron} mg</span>
-                </div>
-              </div>
-
+              <!-- SCROLLABLE MIDDLE: Detected Dish Recommendations List -->
               ${
-                summary?.nutritionNote
+                step2Advisor.items.length > 2
                   ? `
-                <div class="p-3.5 rounded-2xl bg-[#B8F527]/10 border border-[#B8F527]/30 text-xs text-zinc-800 dark:text-zinc-200">
-                  <span class="font-semibold text-[#658C0A] dark:text-[#B8F527]">AI Nutrition Note:</span>
-                  ${esc(summary.nutritionNote)}
+                <div class="flex items-center justify-between text-xs font-semibold text-zinc-500 dark:text-zinc-400 pt-0.5">
+                  <span>Dish Breakdown (${step2Advisor.items.length} items)</span>
+                  <span class="text-[#567708] dark:text-[#B8FF2C]">Scroll to view all</span>
                 </div>
               `
                   : ''
               }
-
-              <!-- Allergy Warning -->
-              ${
-                conflicts.length > 0
-                  ? `
-                <div class="p-3.5 rounded-2xl bg-amber-500/12 border border-amber-500/40 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-200" role="alert">
-                  ${icon('alert', 'w-4 h-4 shrink-0 mt-0.5 text-amber-500')}
-                  <div>
-                    <p class="font-semibold">Potential Allergy Notice: ${esc(conflicts.join(', '))}</p>
-                    <p class="mt-0.5 opacity-90">Visual AI recognition cannot guarantee ingredient purity or cross-contact safety. Always verify directly.</p>
+              <div
+                id="scanner-portion-items-scroll"
+                class="space-y-2.5 scanner-desktop-portion-scroll scanner-thin-scroll pr-1"
+              >
+                ${step2Advisor.items
+                  .map(
+                    (adv) => `
+                  <div class="p-3 rounded-xl border text-[13px] space-y-1.5 ${
+                    adv.severity === 'danger'
+                      ? 'bg-red-500/10 border-red-500/40 text-red-700 dark:text-red-300'
+                      : adv.severity === 'caution'
+                        ? 'bg-amber-500/10 border-amber-500/40 text-amber-800 dark:text-amber-200'
+                        : 'bg-white dark:bg-[#13151A] border-zinc-200 dark:border-[#262A34] text-zinc-800 dark:text-zinc-200'
+                  }">
+                    <div class="flex flex-wrap items-center justify-between gap-1.5">
+                      <span class="font-bold text-zinc-950 dark:text-white leading-snug">${esc(adv.name)}</span>
+                      <span class="font-mono-num text-xs">
+                        Current ~${adv.currentWeightG}g →
+                        <strong class="${adv.recommendedWeightG === 0 ? 'text-red-500' : 'text-[#5A7D08] dark:text-[#B8F527]'}">
+                          ${adv.recommendedWeightG === 0 ? '0g (Avoid)' : `Better: ~${adv.recommendedWeightG}g (${adv.recommendedNutrition.calories} kcal)`}
+                        </strong>
+                      </span>
+                    </div>
+                    ${
+                      adv.recommendedWeightG > 0
+                        ? `<p class="text-xs font-mono-num text-zinc-600 dark:text-zinc-400">Recommended macros: P ${adv.recommendedNutrition.proteinG}g · C ${adv.recommendedNutrition.carbsG}g · F ${adv.recommendedNutrition.fatG}g</p>`
+                        : ''
+                    }
+                    <p class="text-xs opacity-90 leading-snug">${esc(adv.primaryReason)}</p>
+                    ${
+                      adv.warnings.length > 0 && adv.warnings[0] !== adv.primaryReason
+                        ? `<p class="text-xs font-semibold leading-snug">⚠ ${esc(adv.warnings[0])}</p>`
+                        : ''
+                    }
+                    ${
+                      adv.swap
+                        ? `
+                      <div class="pt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200/70 dark:border-[#262A34]">
+                        <span class="text-xs">
+                          Healthy swap: <strong>${esc(adv.swap.name)}</strong> (~${adv.swap.recommendedWeightG}g · ${adv.swap.calories} kcal)
+                        </span>
+                        <button
+                          type="button"
+                          data-step2-load-swap="${esc(adv.swap.key)}"
+                          data-swap-grams="${adv.swap.recommendedWeightG}"
+                          class="px-3 py-1 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 text-xs font-bold shrink-0 cursor-pointer"
+                        >Load Healthy Swap</button>
+                      </div>
+                    `
+                        : ''
+                    }
                   </div>
-                </div>
-              `
-                  : `
-                <p class="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Detected allergens: ${baseResult.allergens?.length ? esc(baseResult.allergens.join(', ')) : 'None flagged'}. Visual estimates cannot guarantee absence of trace allergens.
-                </p>
-              `
-              }
+                `
+                  )
+                  .join('')}
 
-              <!-- Meal Type & Add to My Log -->
-              <div class="space-y-2.5 pt-1">
-                <div class="flex flex-col sm:flex-row gap-3">
-                  <label for="scan-meal-type" class="sr-only">Meal slot</label>
-                  <select
-                    id="scan-meal-type"
-                    class="px-4 py-3 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] border border-[#B8F527] text-xs font-bold text-zinc-950 shadow-[0_0_16px_rgba(184,245,39,0.45)] focus:outline-none focus:ring-2 focus:ring-[#B8F527] cursor-pointer transition-colors"
-                  >
-                    ${['Breakfast', 'Lunch', 'Snack', 'Dinner']
-                      .map(
-                        (slot) =>
-                          `<option value="${slot}" class="bg-white dark:bg-[#131518] text-zinc-950 dark:text-white font-semibold" ${activeMealSlot === slot ? 'selected' : ''}>${slot}</option>`
-                      )
-                      .join('')}
-                  </select>
+                ${
+                  step2Advisor.underTargetTip
+                    ? `<p class="text-xs text-zinc-500 dark:text-zinc-400 italic">${esc(step2Advisor.underTargetTip)}</p>`
+                    : ''
+                }
+              </div>
+
+              <!-- PINNED BOTTOM: Recommended Meal Total + Always-Visible Use Recommended Portion CTA -->
+              ${
+                step2Advisor.recommendedTotals.weightG > 0
+                  ? `
+                <div class="pt-3 border-t border-zinc-200 dark:border-[#252933] flex flex-col gap-2.5 shrink-0">
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                    <span class="text-zinc-700 dark:text-zinc-300 font-medium">Recommended Meal Total:</span>
+                    <strong class="font-mono-num text-sm text-zinc-950 dark:text-[#B8F527]">
+                      ~${step2Advisor.recommendedTotals.weightG}g · ${step2Advisor.recommendedTotals.calories} kcal
+                    </strong>
+                  </div>
                   <button
                     type="button"
-                    data-action="add-scanned-log"
-                    class="flex-1 py-3 px-6 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
-                  >
-                    ${icon('plus', 'w-4 h-4')}
-                    <span>${confirmedItems.length > 1 ? 'Log Combined Meal' : 'Add to My Log'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-action="open-scanned-recipe-modal"
-                    class="py-3 px-4 rounded-full border border-zinc-200 dark:border-[#2E3441] bg-zinc-50 dark:bg-[#191C22] hover:border-[#B8F527] text-zinc-900 dark:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-                  >
-                    ${icon('chef', 'w-4 h-4 text-[#658C0A] dark:text-[#B8F527]')}
-                    <span>Recipe &amp; Items</span>
-                  </button>
+                    data-action="apply-step2-recommended"
+                    class="w-full min-h-[44px] px-4 py-2.5 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-[13px] sm:text-sm font-bold transition-colors shadow-sm cursor-pointer"
+                  >Use Recommended Portion (~${step2Advisor.recommendedTotals.weightG}g)</button>
                 </div>
+              `
+                  : ''
+              }
+            </div>
+
+            <!-- Compact Micronutrient Facts (Dietary Fiber / Estimated Sodium / Estimated Iron) -->
+            <div class="rounded-2xl border border-zinc-200 dark:border-[#262932] divide-y divide-zinc-200 dark:divide-[#23262E] text-[13px]">
+              <div class="px-4 py-2.5 flex justify-between items-center">
+                <span class="text-zinc-600 dark:text-zinc-400">Dietary Fiber</span>
+                <span class="font-mono-num font-bold text-zinc-950 dark:text-white">${estFiber} g</span>
+              </div>
+              <div class="px-4 py-2.5 flex justify-between items-center">
+                <span class="text-zinc-600 dark:text-zinc-400">Estimated Sodium</span>
+                <span class="font-mono-num font-bold text-zinc-950 dark:text-white">${estSodium} mg</span>
+              </div>
+              <div class="px-4 py-2.5 flex justify-between items-center">
+                <span class="text-zinc-600 dark:text-zinc-400">Estimated Iron</span>
+                <span class="font-mono-num font-bold text-zinc-950 dark:text-white">${estIron} mg</span>
+              </div>
+            </div>
+
+            ${
+              summary?.nutritionNote
+                ? `
+              <div class="p-3.5 rounded-2xl bg-[#B8F527]/10 border border-[#B8F527]/30 text-[13px] text-zinc-800 dark:text-zinc-200 leading-relaxed">
+                <span class="font-bold text-[#5A7D08] dark:text-[#B8F527]">AI Nutrition Note:</span>
+                ${esc(summary.nutritionNote)}
+              </div>
+            `
+                : ''
+            }
+
+            <!-- Allergy Warning / Disclaimer -->
+            ${
+              conflicts.length > 0
+                ? `
+              <div class="p-3.5 rounded-2xl bg-amber-500/12 border border-amber-500/40 flex items-start gap-2.5 text-[13px] text-amber-900 dark:text-amber-200" role="alert">
+                ${icon('alert', 'w-4 h-4 shrink-0 mt-0.5 text-amber-500')}
+                <div>
+                  <p class="font-bold">Potential Allergy Notice: ${esc(conflicts.join(', '))}</p>
+                  <p class="mt-0.5 text-xs opacity-90">Visual AI recognition cannot guarantee ingredient purity or cross-contact safety. Always verify directly.</p>
+                </div>
+              </div>
+            `
+                : `
+              <p class="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                Detected allergens: <span class="font-medium text-zinc-700 dark:text-zinc-300">${baseResult.allergens?.length ? esc(baseResult.allergens.join(', ')) : 'None flagged'}</span>. Visual estimates cannot guarantee absence of trace allergens.
+              </p>
+            `
+            }
+
+            <!-- Bottom Logging Action Row (Meal Slot + Log Combined Meal + Recipe & Items) -->
+            <div class="space-y-2.5 pt-1">
+              <div class="flex items-center gap-2.5">
+                <label for="scan-meal-type" class="sr-only">Meal slot</label>
+                <select
+                  id="scan-meal-type"
+                  class="min-h-[44px] px-3.5 py-2.5 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] border border-[#B8F527] text-[13px] font-bold text-zinc-950 shadow-[0_0_14px_rgba(184,245,39,0.4)] focus:outline-none focus:ring-2 focus:ring-[#B8F527] cursor-pointer transition-colors shrink-0"
+                >
+                  ${['Breakfast', 'Lunch', 'Snack', 'Dinner']
+                    .map(
+                      (slot) =>
+                        `<option value="${slot}" class="bg-white dark:bg-[#131518] text-zinc-950 dark:text-white font-semibold" ${activeMealSlot === slot ? 'selected' : ''}>${slot}</option>`
+                    )
+                    .join('')}
+                </select>
+                <button
+                  type="button"
+                  data-action="add-scanned-log"
+                  class="flex-1 min-h-[44px] py-2.5 px-4 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer whitespace-nowrap"
+                >
+                  ${icon('plus', 'w-4 h-4 shrink-0')}
+                  <span>${confirmedItems.length > 1 ? 'Log Combined Meal' : 'Add to My Log'}</span>
+                </button>
+              </div>
+
+              <div class="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  data-action="open-scanned-recipe-modal"
+                  class="flex-1 min-h-[44px] py-2.5 px-4 rounded-full border border-zinc-200 dark:border-[#2E3441] bg-zinc-50 dark:bg-[#191C22] hover:border-[#B8F527] text-zinc-900 dark:text-white text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  ${icon('chef', 'w-4 h-4 shrink-0 text-[#658C0A] dark:text-[#B8F527]')}
+                  <span>Recipe &amp; Items</span>
+                </button>
 
                 ${
                   confirmedItems.length > 1
@@ -1515,18 +1571,18 @@ export function renderScannerView(state, ui) {
                   <button
                     type="button"
                     data-action="add-scanned-items-separately"
-                    class="w-full py-2.5 px-4 rounded-full border border-zinc-200 dark:border-[#2C3038] text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:border-[#B8F527] transition-colors"
+                    class="flex-1 min-h-[44px] py-2.5 px-3.5 rounded-full border border-zinc-200 dark:border-[#2C3038] text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:border-[#B8F527] transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    Or log all ${confirmedItems.length} items as separate entries in My Foods
+                    Log ${confirmedItems.length} Items Separately
                   </button>
                 `
                     : ''
                 }
               </div>
             </div>
-          `
-          }
-        </div>
+          </div>
+        `
+        }
       </div>
     </div>
     ${isPortionModalOpen ? renderPortionRecommendationModal({ step2Advisor, activeMealSlot }) : ''}
