@@ -29,6 +29,11 @@ import {
   listUserMcpApiKeys,
   revokeUserMcpApiKey,
 } from '../services/supabaseDb.js';
+import {
+  SMART_AI_CALLOUT_DISMISSED_KEY,
+  countActiveMcpKeys,
+  getSmartAiConnectPromptState,
+} from '../utils/smartAiConnectState.js';
 
 const JOB_LABELS = {
   desk: 'Desk / Sedentary Work',
@@ -65,9 +70,30 @@ let mcpActionKeyId = null;
 let mcpMigrationMissing = false;
 let mcpLabelInput = 'ChatGPT / Claude / Cursor';
 let mcpExpiryDays = '0'; // '0' = Never, '30' = 30d, '90' = 90d
-let mcpFreshSecret = null; // { rawToken, label } shown once right after generation
+let mcpFreshSecret = null; // { recordId, rawToken, label } shown once right after generation
 let mcpError = '';
 let mcpSuccess = '';
+let mcpCalloutDismissedInMemory = false;
+
+function isSmartAiCalloutDismissed() {
+  if (mcpCalloutDismissedInMemory) return true;
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(SMART_AI_CALLOUT_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function dismissSmartAiCalloutForSession() {
+  mcpCalloutDismissedInMemory = true;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(SMART_AI_CALLOUT_DISMISSED_KEY, '1');
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+}
 
 export function openProfileMcpTab() {
   activeTab = 'mcp';
@@ -240,6 +266,14 @@ export function renderProfileView(state) {
   const showPersonal = activeTab === 'all' || activeTab === 'personal';
   const showHealth = activeTab === 'all' || activeTab === 'health';
   const showMcp = activeTab === 'all' || activeTab === 'mcp';
+  const smartAiPrompt = getSmartAiConnectPromptState({
+    keys: mcpKeys,
+    activeTab,
+    calloutDismissed: isSmartAiCalloutDismissed(),
+    isLoading: mcpLoading,
+    isLoaded: Boolean(state.authUserId && mcpLoadedForUser === state.authUserId),
+    isDemoMode: Boolean(state.isDemoMode || !state.authUserId),
+  });
 
   return `
     <div class="${isSmartAiOnly ? 'space-y-3' : 'space-y-7'}">
@@ -306,32 +340,86 @@ export function renderProfileView(state) {
           </div>
 
           <!-- Section Filter Tabs -->
-          <div class="inline-flex flex-wrap p-1 rounded-xl bg-zinc-100 dark:bg-[#1B1D23] self-start md:self-auto gap-1" role="tablist" aria-label="Profile settings sections">
+          <div class="inline-flex flex-wrap items-center p-1 rounded-xl bg-zinc-100 dark:bg-[#1B1D23] self-start md:self-auto gap-1" role="tablist" aria-label="Profile settings sections">
             ${[
               { id: 'all', label: 'All Settings' },
               { id: 'personal', label: 'Personal Info' },
               { id: 'health', label: 'Health Profile' },
-              { id: 'mcp', label: 'Smart AI Connect', highlight: true },
+              { id: 'mcp', label: 'Smart AI Connect', isSmartAiTab: true },
             ]
               .map((tab) => {
                 const isActive = activeTab === tab.id;
-                const tabCls = tab.highlight
+                const isUnconnectedTab = Boolean(tab.isSmartAiTab && smartAiPrompt.isUnconnected);
+
+                const tabCls = isUnconnectedTab
                   ? isActive
-                    ? 'bg-[#B8FF2C] text-zinc-950 font-bold shadow-[0_0_16px_rgba(184,255,44,0.35)] border border-[#B8FF2C]'
-                    : 'bg-[#B8FF2C]/14 text-[#4B6B00] dark:bg-[#B8FF2C]/12 dark:text-[#B8FF2C] border border-[#658C0A]/35 dark:border-[#B8FF2C]/45 shadow-[0_0_12px_rgba(184,255,44,0.14)] hover:bg-[#B8FF2C]/24 dark:hover:bg-[#B8FF2C]/20 font-semibold'
+                    ? 'bg-[#EF4444] text-white font-bold border border-[#F87171] smart-ai-unconnected-glow focus-visible:ring-red-400'
+                    : 'bg-[rgba(239,68,68,0.16)] hover:bg-[rgba(239,68,68,0.24)] text-red-700 dark:text-red-100 font-semibold border border-[#EF4444] dark:border-[#F87171] smart-ai-unconnected-glow focus-visible:ring-red-400'
                   : isActive
-                    ? 'bg-[#B8F527] text-zinc-950 font-semibold shadow-sm border border-transparent'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white font-semibold border border-transparent';
+                    ? 'bg-[#B8FF2C] text-zinc-950 font-semibold shadow-sm border border-transparent focus-visible:ring-[#B8FF2C]'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white font-semibold border border-transparent focus-visible:ring-[#B8FF2C]';
+
+                const statusDotHtml = isUnconnectedTab
+                  ? `<span data-smart-ai-status-dot class="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+                      <span class="animate-ping absolute inline-flex h-full w-full rounded-full ${
+                        isActive ? 'bg-red-100' : 'bg-red-400'
+                      } opacity-75"></span>
+                      <span class="relative inline-flex rounded-full h-2 w-2 ${
+                        isActive ? 'bg-white' : 'bg-red-500'
+                      }"></span>
+                    </span>`
+                  : '';
+
+                const btnHtml = `
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected="${isActive}"
+                    data-profile-tab="${tab.id}"
+                    ${tab.isSmartAiTab ? `data-smart-ai-state="${smartAiPrompt.isUnconnected ? 'unconnected' : 'connected'}"` : ''}
+                    class="px-3.5 py-2 min-h-[44px] sm:min-h-[38px] rounded-lg text-xs sm:text-[13px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 ${tabCls}"
+                  >${tab.isSmartAiTab ? icon('sparkles', 'w-3.5 h-3.5 shrink-0') : ''}<span>${tab.label}</span>${statusDotHtml}</button>
+                `;
+
+                if (!tab.isSmartAiTab) {
+                  return btnHtml;
+                }
 
                 return `
-              <button
-                type="button"
-                role="tab"
-                aria-selected="${isActive}"
-                data-profile-tab="${tab.id}"
-                class="px-3.5 py-2 min-h-[44px] sm:min-h-[38px] rounded-lg text-xs sm:text-[13px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8FF2C] ${tabCls}"
-              >${tab.highlight ? icon('sparkles', 'w-3.5 h-3.5 shrink-0') : ''}<span>${tab.label}</span></button>
-            `;
+                  <div class="relative inline-flex">
+                    ${btnHtml}
+                    ${
+                      smartAiPrompt.showCallout
+                        ? `<!-- Upward-pointing callout anchored strictly below Smart AI Connect -->
+                          <span
+                            aria-hidden="true"
+                            data-smart-ai-callout-arrow
+                            class="pointer-events-none absolute left-1/2 -translate-x-1/2 top-[calc(100%+7px)] z-30 w-3 h-3 rotate-45 bg-white dark:bg-[#1B1E26] border-t border-l border-red-400/75 dark:border-red-400/60"
+                          ></span>
+                          <div
+                            role="status"
+                            data-smart-ai-callout
+                            class="absolute right-0 top-[calc(100%+12px)] z-20 w-[min(276px,calc(100vw-2.75rem))] sm:w-[320px] rounded-2xl bg-white dark:bg-[#1B1E26] border border-red-400/75 dark:border-red-400/60 shadow-[0_12px_28px_rgba(15,23,42,0.14),0_0_14px_rgba(239,68,68,0.14)] dark:shadow-[0_16px_36px_rgba(0,0,0,0.68),0_0_18px_rgba(239,68,68,0.2)] flex items-stretch gap-1"
+                          >
+                            <button
+                              type="button"
+                              data-action="smart-ai-callout-open"
+                              class="flex-1 text-left px-3.5 py-2.5 text-[13px] sm:text-sm font-medium leading-snug text-zinc-900 dark:text-zinc-100 hover:text-red-700 dark:hover:text-white transition-colors cursor-pointer rounded-l-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                            >
+                              Connect your AI assistant! Tap here to link ChatGPT or Claude in 30s.
+                            </button>
+                            <button
+                              type="button"
+                              data-action="smart-ai-callout-dismiss"
+                              aria-label="Dismiss Smart AI Connect reminder"
+                              title="Dismiss for this session"
+                              class="self-start mt-1.5 mr-1.5 w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+                            >${icon('x', 'w-3.5 h-3.5')}</button>
+                          </div>`
+                        : ''
+                    }
+                  </div>
+                `;
               })
               .join('')}
           </div>
@@ -1039,9 +1127,7 @@ function renderMcpConnectSection(state) {
     `;
   }
 
-  const activeCount = mcpKeys.filter(
-    (k) => !k.is_revoked && (!k.expires_at || new Date(k.expires_at).getTime() > Date.now())
-  ).length;
+  const activeCount = countActiveMcpKeys(mcpKeys);
 
   return `
     <section id="mcp-connect-section" class="w-full rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-4 sm:px-6 sm:py-4 space-y-3.5">
@@ -1228,8 +1314,8 @@ function renderMcpConnectSection(state) {
 
           <!-- Step 2: Key Expiration + Prominent Generate CTA -->
           <div class="lg:col-span-7 space-y-2">
-            <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-              <div class="sm:col-span-6">
+            <div class="grid grid-cols-1 sm:grid-cols-[minmax(256px,1.08fr)_minmax(240px,1fr)] gap-3 items-end">
+              <div>
                 <label for="mcp-key-expiry" class="block text-sm font-bold text-zinc-900 dark:text-white mb-2">
                   2. Key Expiration
                 </label>
@@ -1243,7 +1329,7 @@ function renderMcpConnectSection(state) {
                 </select>
               </div>
 
-              <div class="sm:col-span-6">
+              <div>
                 <button
                   type="submit"
                   ${mcpGenerating || activeCount >= 5 ? 'disabled' : ''}
@@ -1477,6 +1563,17 @@ export function bindProfileViewEvents(root, rerender) {
       rerender();
     })
   );
+
+  root.querySelector('[data-action="smart-ai-callout-open"]')?.addEventListener('click', () => {
+    activeTab = 'mcp';
+    rerender();
+  });
+
+  root.querySelector('[data-action="smart-ai-callout-dismiss"]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    dismissSmartAiCalloutForSession();
+    rerender();
+  });
 
   // Profile avatar upload & remove controls
   const avatarFileInput = root.querySelector('#profile-avatar-file-input');
