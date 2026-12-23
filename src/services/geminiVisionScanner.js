@@ -410,7 +410,7 @@ export async function analyzeFoodWithGeminiVision(
 ) {
   const compressed = await compressImageForVision(imageSrc);
 
-  // 1. Primary path: Vercel Serverless Proxy (/api/scan)
+  // Server-side Gemini Vision proxy (/api/scan)
   let serverErrMsg = '';
   try {
     const res = await fetchWithTimeout('/api/scan', {
@@ -446,23 +446,7 @@ export async function analyzeFoodWithGeminiVision(
         : redactSecrets(err?.message || 'Unable to reach /api/scan');
   }
 
-  // 2. Local Vite dev fallback (only active when running `npm run dev` with VITE_GEMINI_API_KEY)
-  if (import.meta.env?.DEV && cleanEnv(import.meta.env?.VITE_GEMINI_API_KEY)) {
-    const devResult = await callDevGeminiVisionDirect(
-      compressed.base64,
-      compressed.mimeType,
-      userAllergies,
-      profileContext
-    );
-    if (devResult) {
-      return {
-        ...devResult,
-        compressedDataUrl: compressed.dataUrl,
-      };
-    }
-  }
-
-  throw new Error(serverErrMsg || 'Gemini Vision analysis failed. Check GEMINI_API_KEY configuration.');
+  throw new Error(serverErrMsg || 'Gemini Vision analysis failed.');
 }
 
 /**

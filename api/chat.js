@@ -1,13 +1,13 @@
 // api/chat.js
-// Fast Vercel Serverless Proxy for NutriSense Agentic RAG Copilot
-// Primary: Groq Cloud with Live Active-Model Discovery (/openai/v1/models) + Production Models
-// (openai/gpt-oss-120b, openai/gpt-oss-20b, meta-llama/llama-4-scout-17b-16e-instruct, qwen, etc.)
-// Backup: Google Gemini Flash chain if GROQ_API_KEY is unset or unavailable.
+// Fast Server Proxy for NutriSense Agentic RAG Copilot
+// Primary: Groq Cloud (when GROQ_API_KEY is configured)
+// Backup / Default: Google Gemini via @google/genai Interactions API (gemini-helium / gemini-3.5-flash-lite).
+
+import { GoogleGenAI } from '@google/genai';
 
 const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
 const GROQ_CHAT_ENDPOINT = `${GROQ_BASE_URL}/chat/completions`;
 const GROQ_MODELS_ENDPOINT = `${GROQ_BASE_URL}/models`;
-const GEMINI_MODELS_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 // Retired Groq model IDs that return 404 model_not_found — always ignore even if set in old env vars
 const RETIRED_GROQ_MODELS = new Set([
@@ -307,94 +307,45 @@ async function tryGroqGenerate({ model, apiKey, systemPrompt, userPrompt, maxOut
   return { ok: false, status: 502, error: 'Invalid payload from Groq' };
 }
 
-async function discoverFlashModels(apiKey) {
+async function tryGeminiGenerate({ ai, model, systemPrompt, userPrompt }) {
   try {
-    const res = await fetch(`${GEMINI_MODELS_BASE}?key=${encodeURIComponent(apiKey)}`);
-    if (!res.ok) return [];
-    const data = await res.json();
-    const models = Array.isArray(data?.models) ? data.models : [];
-
-    return models
-      .filter((m) => {
-        const methods = m.supportedGenerationMethods || [];
-        const name = String(m.name || '').toLowerCase();
-        return (
-          methods.includes('generateContent') &&
-          name.includes('gemini') &&
-          !name.includes('embedding') &&
-          !name.includes('image') &&
-          !name.includes('audio') &&
-          !name.includes('tts') &&
-          !name.includes('vision')
-        );
-      })
-      .map((m) => String(m.name).replace(/^models\//, ''))
-      .sort((a, b) => {
-        const aFlash = a.includes('flash') ? 0 : 1;
-        const bFlash = b.includes('flash') ? 0 : 1;
-        return aFlash - bFlash;
-      });
-  } catch {
-    return [];
-  }
-}
-
-async function tryGeminiGenerate({ model, apiKey, fullPrompt, maxOutputTokens }) {
-  const endpoint = `${GEMINI_MODELS_BASE}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
-  let upstream;
-  try {
-    upstream = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: fullPrompt }] }],
-        generationConfig: {
-          temperature: 0.3,
-          maxOutputTokens: Math.max(250, Math.min(1400, Number(maxOutputTokens) || 800)),
-          responseMimeType: 'application/json',
-        },
-      }),
+    const interaction = await ai.interactions.create({
+      model,
+      input: userPrompt,
+      ...(systemPrompt ? { system_instruction: systemPrompt } : {}),
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+      },
+      store: false,
     });
-    clearTimeout(timer);
+
+    const rawText = String(interaction?.output_text ?? '').trim();
+    if (!rawText) {
+      return { ok: false, status: 502, error: 'Empty output from Gemini' };
+    }
+
+    const parsed = extractJsonPayload(rawText);
+    if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+      return {
+        ok: true,
+        payload: {
+          reply: parsed.reply.trim(),
+          actions: Array.isArray(parsed.actions) ? parsed.actions : [],
+          mode: `gemini-rag (${model})`,
+        },
+      };
+    }
+
+    return { ok: false, status: 502, error: 'Invalid JSON payload from Gemini' };
   } catch (err) {
-    clearTimeout(timer);
+    const status = Number(err?.status || err?.statusCode) || 502;
     return {
       ok: false,
-      status: err?.name === 'AbortError' ? 504 : 502,
-      error:
-        err?.name === 'AbortError'
-          ? 'Gemini request timed out'
-          : redactSecrets(err?.message || 'Fetch error'),
+      status,
+      error: redactSecrets(err?.message || 'Gemini request failed').slice(0, 240),
     };
   }
-
-  if (!upstream.ok) {
-    const errText = await upstream.text().catch(() => '');
-    return { ok: false, status: upstream.status, error: redactSecrets(errText).slice(0, 240) };
-  }
-
-  const data = await upstream.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
-    return { ok: false, status: 502, error: 'Empty candidate text from Gemini' };
-  }
-
-  const parsed = extractJsonPayload(rawText);
-  if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
-    return {
-      ok: true,
-      payload: {
-        reply: parsed.reply.trim(),
-        actions: Array.isArray(parsed.actions) ? parsed.actions : [],
-        mode: `gemini-rag-backup (${model})`,
-      },
-    };
-  }
-
-  return { ok: false, status: 502, error: 'Invalid JSON payload from Gemini' };
 }
 
 export default async function handler(req, res) {
@@ -424,7 +375,7 @@ export default async function handler(req, res) {
 
     const failures = [];
 
-    // 1. Primary Engine: Groq Cloud with Live Model Auto-Discovery
+    // 1. Primary Engine: Groq Cloud (when GROQ_API_KEY is configured)
     if (groqKey) {
       const discovered = await discoverGroqChatModels(groqKey);
       const envModel = cleanEnv(process.env.GROQ_MODEL);
@@ -459,51 +410,30 @@ export default async function handler(req, res) {
       }
     }
 
-    // 2. Automatic Backup Engine: Google Gemini Flash
+    // 2. Google Gemini Interactions API Engine (gemini-helium / gemini-3.5-flash-lite)
     if (geminiKey) {
-      const combinedPrompt = systemPrompt ? `${systemPrompt}\n\n${userPrompt}` : userPrompt;
-      const preferredGemini = cleanEnv(process.env.GEMINI_MODEL) || 'gemini-2.5-flash';
+      const ai = new GoogleGenAI({
+        apiKey: geminiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const preferredGemini = cleanEnv(process.env.GEMINI_MODEL) || 'gemini-helium';
       const geminiCandidates = Array.from(
-        new Set([
-          preferredGemini,
-          'gemini-2.5-flash',
-          'gemini-2.5-flash-lite',
-          'gemini-flash-latest',
-        ])
+        new Set([preferredGemini, 'gemini-helium', 'gemini-3.5-flash-lite'].filter(Boolean))
       );
 
-      let geminiAuthRejected = false;
       for (const model of geminiCandidates) {
         const attempt = await tryGeminiGenerate({
+          ai,
           model,
-          apiKey: geminiKey,
-          fullPrompt: combinedPrompt,
-          maxOutputTokens,
+          systemPrompt,
+          userPrompt,
         });
         if (attempt.ok) {
           return res.status(200).json(attempt.payload);
         }
         failures.push(`gemini/${model}:${attempt.status}`);
         if (attempt.status === 401 || attempt.status === 403) {
-          geminiAuthRejected = true;
           break;
-        }
-      }
-
-      if (!geminiAuthRejected) {
-        const discovered = await discoverFlashModels(geminiKey);
-        for (const model of discovered.slice(0, 2)) {
-          if (geminiCandidates.includes(model)) continue;
-          const attempt = await tryGeminiGenerate({
-            model,
-            apiKey: geminiKey,
-            fullPrompt: combinedPrompt,
-            maxOutputTokens,
-          });
-          if (attempt.ok) {
-            return res.status(200).json(attempt.payload);
-          }
-          failures.push(`gemini/${model}:${attempt.status}`);
         }
       }
     }
@@ -514,7 +444,7 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     return res.status(500).json({
-      error: redactSecrets(err?.message || 'Serverless chat proxy error'),
+      error: redactSecrets(err?.message || 'Server chat proxy error'),
     });
   }
 }

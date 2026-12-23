@@ -1,27 +1,15 @@
 // api/scan.js
-// Accuracy-First Vercel Serverless Proxy for Gemini Vision Multi-Item Food Analyzer
-// Defaults to gemini-3.5-flash-lite with automatic active-model discovery fallback.
+// Accuracy-First Server Proxy for Gemini Vision Multi-Item Food Analyzer
+// Uses @google/genai Interactions API with gemini-3.5-flash-lite primary and gemini-helium fallback.
 
-const GEMINI_API_MODELS_BASE = [
-  'https:',
-  '',
-  'generativelanguage.googleapis.com',
-  'v1beta',
-  'models',
-].join('/');
+import { GoogleGenAI } from '@google/genai';
 
-const VERTEX_EXPRESS_MODELS_BASE = [
-  'https:',
-  '',
-  'aiplatform.googleapis.com',
-  'v1',
-  'publishers',
-  'google',
-  'models',
-].join('/');
-
-// 55s per attempt keeps us safely inside Vercel Hobby's 60s maxDuration limit
-const MODEL_ATTEMPT_TIMEOUT_MS = 55000;
+function createGeminiClient(apiKey) {
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
 
 function cleanEnv(val) {
   return String(val || '')
@@ -280,123 +268,48 @@ Return ONLY valid JSON matching this exact schema (no markdown fences, no extra 
 }`;
 }
 
-async function discoverActiveVisionModels(apiKey) {
+async function tryGeminiVision(ai, model, imageBase64, mimeType, prompt) {
   try {
-    const res = await fetchWithTimeout(
-      `${GEMINI_API_MODELS_BASE}?key=${encodeURIComponent(apiKey)}`,
-      { method: 'GET' },
-      10000
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    const models = Array.isArray(data?.models) ? data.models : [];
-
-    return models
-      .filter((m) => {
-        const methods = m.supportedGenerationMethods || [];
-        const name = String(m.name || '').toLowerCase();
-        return (
-          methods.includes('generateContent') &&
-          name.includes('gemini') &&
-          !name.includes('embedding') &&
-          !name.includes('imagen') &&
-          !name.includes('image') &&
-          !name.includes('audio') &&
-          !name.includes('tts') &&
-          !name.includes('robotics')
-        );
-      })
-      .map((m) => String(m.name).replace(/^models\//, ''))
-      .sort((a, b) => {
-        const score = (id) => {
-          let s = 0;
-          if (id.includes('3.5')) s += 40;
-          else if (id.includes('3.0') || id.includes('3-')) s += 30;
-          if (id.includes('flash')) s += 20;
-          if (id.includes('pro')) s += 10;
-          if (id.includes('lite')) s += 5;
-          return s;
-        };
-        return score(b) - score(a);
-      });
-  } catch {
-    return [];
-  }
-}
-
-async function tryGeminiVision(model, apiKey, imageBase64, mimeType, prompt, baseUrl) {
-  const endpoint = `${baseUrl}/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  // Leave thinkingConfig unset so Gemini uses full dynamic reasoning for maximum accuracy
-  const generationConfig = {
-    temperature: 0.1,
-    responseMimeType: 'application/json',
-  };
-
-  let upstream;
-  try {
-    upstream = await fetchWithTimeout(
-      endpoint,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { text: prompt },
-                {
-                  inlineData: {
-                    mimeType,
-                    data: imageBase64,
-                  },
-                },
-              ],
-            },
-          ],
-          generationConfig,
-        }),
+    const interaction = await ai.interactions.create({
+      model,
+      input: [
+        {
+          type: 'image',
+          mime_type: mimeType,
+          data: imageBase64,
+        },
+        {
+          type: 'text',
+          text: prompt,
+        },
+      ],
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
       },
-      MODEL_ATTEMPT_TIMEOUT_MS
-    );
+      store: false,
+    });
+
+    const rawText = String(interaction?.output_text ?? '').trim();
+    if (!rawText) {
+      return { ok: false, status: 502, error: 'Empty output returned by Gemini Vision' };
+    }
+
+    const parsed = extractJsonPayload(rawText);
+    const sanitized = sanitizeVisionPayload(parsed, model);
+    if (!sanitized) {
+      return { ok: false, status: 502, error: 'Malformed JSON returned by Gemini Vision' };
+    }
+
+    return { ok: true, payload: sanitized };
   } catch (err) {
+    const status = Number(err?.status || err?.statusCode) || 502;
     return {
       ok: false,
-      status: err?.name === 'AbortError' ? 504 : 502,
-      error: err?.name === 'AbortError' ? 'Model analysis timed out' : redactSecrets(err?.message || 'Network error'),
+      status,
+      error: extractErrorDetail(err?.message || 'Gemini Vision request failed'),
     };
   }
-
-  if (!upstream.ok) {
-    const errText = await upstream.text().catch(() => '');
-    return {
-      ok: false,
-      status: upstream.status,
-      error: extractErrorDetail(errText) || `HTTP ${upstream.status}`,
-    };
-  }
-
-  const data = await upstream.json();
-  const parts = data?.candidates?.[0]?.content?.parts || [];
-  const rawText = parts
-    .filter((p) => !p?.thought && typeof p?.text === 'string')
-    .map((p) => p.text)
-    .join('\n')
-    .trim();
-
-  if (!rawText) {
-    const finishReason = data?.candidates?.[0]?.finishReason || 'EMPTY';
-    return { ok: false, status: 502, error: `Empty candidate text (${finishReason})` };
-  }
-
-  const parsed = extractJsonPayload(rawText);
-  const sanitized = sanitizeVisionPayload(parsed, model);
-  if (!sanitized) {
-    return { ok: false, status: 502, error: 'Malformed JSON returned by Gemini Vision' };
-  }
-
-  return { ok: true, payload: sanitized };
 }
 
 export default async function handler(req, res) {
@@ -433,72 +346,26 @@ export default async function handler(req, res) {
       return res.status(413).json({ error: 'Image is too large. Please upload a smaller photo.' });
     }
 
+    const ai = createGeminiClient(apiKey);
     const prompt = buildVisionPrompt(userAllergies, profileContext);
     const preferredModel = cleanEnv(process.env.GEMINI_VISION_MODEL) || 'gemini-3.5-flash-lite';
     const candidates = Array.from(
-      new Set([
-        preferredModel,
-        'gemini-3.5-flash-lite',
-        'gemini-3.5-flash',
-        'gemini-flash-latest',
-      ])
+      new Set([preferredModel, 'gemini-3.5-flash-lite', 'gemini-helium'].filter(Boolean))
     );
 
     const failures = [];
     let primaryAuthFailure = null;
 
     for (const model of candidates) {
-      const attempt = await tryGeminiVision(
-        model,
-        apiKey,
-        imageBase64,
-        mimeType,
-        prompt,
-        GEMINI_API_MODELS_BASE
-      );
+      const attempt = await tryGeminiVision(ai, model, imageBase64, mimeType, prompt);
       if (attempt.ok) {
         return res.status(200).json(attempt.payload);
       }
-      failures.push(`gemini-api/${model} (${attempt.status}): ${attempt.error}`);
+      failures.push(`gemini/${model} (${attempt.status}): ${attempt.error}`);
       if (attempt.status === 401 || attempt.status === 403) {
         primaryAuthFailure = attempt;
         break;
       }
-    }
-
-    // Dynamic model discovery if hardcoded model names are unavailable/deprecated
-    if (!primaryAuthFailure) {
-      const discovered = await discoverActiveVisionModels(apiKey);
-      for (const model of discovered.slice(0, 4)) {
-        if (candidates.includes(model)) continue;
-        const attempt = await tryGeminiVision(
-          model,
-          apiKey,
-          imageBase64,
-          mimeType,
-          prompt,
-          GEMINI_API_MODELS_BASE
-        );
-        if (attempt.ok) {
-          return res.status(200).json(attempt.payload);
-        }
-        failures.push(`gemini-api/${model} (${attempt.status}): ${attempt.error}`);
-      }
-    }
-
-    if (primaryAuthFailure && apiKey.startsWith('AQ.')) {
-      const vertexAttempt = await tryGeminiVision(
-        'gemini-3.5-flash-lite',
-        apiKey,
-        imageBase64,
-        mimeType,
-        prompt,
-        VERTEX_EXPRESS_MODELS_BASE
-      );
-      if (vertexAttempt.ok) {
-        return res.status(200).json(vertexAttempt.payload);
-      }
-      failures.push(`vertex/${vertexAttempt.status}: ${vertexAttempt.error}`);
     }
 
     if (primaryAuthFailure) {
