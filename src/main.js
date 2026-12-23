@@ -84,13 +84,7 @@ function renderApp() {
       </main>
 
       <footer class="print:hidden w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-8 border-t border-zinc-200 dark:border-[#1E2127] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
-        <div class="flex flex-wrap items-center gap-3">
-          <p>NutriSense · Personalized Nutrition &amp; Adaptive Diet Prototype</p>
-          <span aria-hidden="true">·</span>
-          <button type="button" data-nav="docs" class="font-medium text-zinc-700 dark:text-zinc-300 hover:text-[#658C0A] dark:hover:text-[#B8F527] underline underline-offset-4 transition-colors">
-            Docs &amp; Pitch Deck (/docs)
-          </button>
-        </div>
+        <p>NutriSense · Smart Nutrition &amp; Fitness Platform</p>
         <p>Nutrition values are approximate. Wellness adaptations are informational and not medical advice.</p>
       </footer>
 

@@ -61,11 +61,11 @@ export function renderHomeView(state) {
           </div>
 
           <div class="pt-2 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-zinc-500 dark:text-zinc-400">
-            <span>Mifflin-St Jeor BMR</span>
+            <span>Personalized Daily Targets</span>
             <span aria-hidden="true">·</span>
-            <span>Illness Recovery Adaptation</span>
+            <span>Sick-Day Meal Mode</span>
             <span aria-hidden="true">·</span>
-            <span>Approximate Macro Estimates</span>
+            <span>AI Dish Scan &amp; Workouts</span>
           </div>
         </div>
 
@@ -238,93 +238,72 @@ export function renderHomeView(state) {
         </div>
       </section>
 
-      <!-- 4. Locked My Foods Preview (or Unlocked Summary) -->
+      ${
+        state.isAuthenticated
+          ? ''
+          : `<!-- 4. Locked My Foods Preview (Guest Only) -->
       <section class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-6 sm:p-8">
-        ${
-          state.isAuthenticated
-            ? `
-          <div class="flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div class="space-y-2">
-              <p class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">My Foods · Unlocked</p>
-              <h2 class="font-display text-2xl font-bold text-zinc-950 dark:text-white">
-                ${formatNumber(todaySummary.calories)} / ${formatNumber(targets.targetCalories)} kcal logged today
-              </h2>
-              <p class="text-sm text-zinc-600 dark:text-zinc-400">
-                ${todaySummary.count} meals tracked today · Protein ${todaySummary.proteinG}g / ${targets.proteinG}g · Illness mode: ${state.profile.illnessMode === 'none' ? 'Normal' : state.profile.illnessMode}
-              </p>
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div class="lg:col-span-6 space-y-3">
+            <div class="inline-flex items-center gap-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+              ${icon('lock', 'w-4 h-4 text-[#658C0A] dark:text-[#B8F527]')}
+              <span>My Foods · Member Workspace</span>
             </div>
-            <button
-              type="button"
-              data-nav="myfoods"
-              class="px-5 py-3 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-sm font-semibold whitespace-nowrap self-start md:self-center"
-            >
-              Go to My Foods
-            </button>
+            <h2 class="font-display text-2xl sm:text-3xl font-bold text-zinc-950 dark:text-white">
+              Unlock your daily rings, 30-day charts &amp; food log.
+            </h2>
+            <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+              Sign in or launch one-click Demo Mode to inspect editable biometrics, illness synchronization, searchable meal logs, and target adherence trends.
+            </p>
+            <div class="flex flex-wrap items-center gap-3 pt-2">
+              <button
+                type="button"
+                data-action="home-demo-signin"
+                class="px-5 py-2.5 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-sm font-semibold transition-colors"
+              >
+                Unlock with Demo Sign-in
+              </button>
+              <button
+                type="button"
+                data-action="home-open-auth"
+                class="px-5 py-2.5 rounded-full border border-zinc-300 dark:border-[#2C3038] text-zinc-900 dark:text-white text-sm font-semibold hover:border-[#B8F527] transition-colors"
+              >
+                Sign In / Sign Up
+              </button>
+            </div>
           </div>
-        `
-            : `
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div class="lg:col-span-6 space-y-3">
-              <div class="inline-flex items-center gap-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                ${icon('lock', 'w-4 h-4 text-[#658C0A] dark:text-[#B8F527]')}
-                <span>My Foods · Member Workspace</span>
-              </div>
-              <h2 class="font-display text-2xl sm:text-3xl font-bold text-zinc-950 dark:text-white">
-                Unlock your daily rings, 30-day charts &amp; food log.
-              </h2>
-              <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Sign in or launch one-click Demo Mode to inspect editable biometrics, illness synchronization, searchable meal logs, and target adherence trends.
-              </p>
-              <div class="flex flex-wrap items-center gap-3 pt-2">
-                <button
-                  type="button"
-                  data-action="home-demo-signin"
-                  class="px-5 py-2.5 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-sm font-semibold transition-colors"
-                >
-                  Unlock with Demo Sign-in
-                </button>
-                <button
-                  type="button"
-                  data-action="home-open-auth"
-                  class="px-5 py-2.5 rounded-full border border-zinc-300 dark:border-[#2C3038] text-zinc-900 dark:text-white text-sm font-semibold hover:border-[#B8F527] transition-colors"
-                >
-                  Sign In / Sign Up
-                </button>
-              </div>
-            </div>
 
-            <div class="lg:col-span-6 relative rounded-2xl border border-zinc-200 dark:border-[#262932] bg-zinc-50 dark:bg-[#181B20] p-5 overflow-hidden">
-              <div class="blur-[3px] opacity-60 pointer-events-none select-none space-y-4" aria-hidden="true">
-                <div class="flex items-center justify-between">
-                  <span class="text-sm font-bold text-zinc-900 dark:text-white">7-Day Calorie Adherence</span>
-                  <span class="font-mono-num text-xs text-[#B8F527]">2,140 avg kcal</span>
-                </div>
-                <div class="grid grid-cols-7 gap-2 items-end h-24 pt-4">
-                  <div class="bg-zinc-600 rounded-t h-12"></div>
-                  <div class="bg-zinc-600 rounded-t h-16"></div>
-                  <div class="bg-[#B8F527] rounded-t h-20"></div>
-                  <div class="bg-zinc-600 rounded-t h-14"></div>
-                  <div class="bg-zinc-600 rounded-t h-18"></div>
-                  <div class="bg-[#B8F527] rounded-t h-20"></div>
-                  <div class="bg-[#B8F527] rounded-t h-16"></div>
-                </div>
-                <div class="h-px bg-zinc-200 dark:bg-zinc-700"></div>
-                <div class="flex justify-between text-xs text-zinc-500">
-                  <span>Avocado Toast + Eggs</span>
-                  <span>440 kcal</span>
-                </div>
+          <div class="lg:col-span-6 relative rounded-2xl border border-zinc-200 dark:border-[#262932] bg-zinc-50 dark:bg-[#181B20] p-5 overflow-hidden">
+            <div class="blur-[3px] opacity-60 pointer-events-none select-none space-y-4" aria-hidden="true">
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-bold text-zinc-900 dark:text-white">7-Day Calorie Adherence</span>
+                <span class="font-mono-num text-xs text-[#B8F527]">2,140 avg kcal</span>
               </div>
-              <div class="absolute inset-0 flex items-center justify-center bg-zinc-950/20">
-                <div class="px-4 py-2.5 rounded-2xl bg-zinc-900/90 text-white border border-zinc-700 flex items-center gap-2 text-xs font-semibold shadow-lg">
-                  ${icon('lock', 'w-4 h-4 text-[#B8F527]')}
-                  <span>Sign in or use Demo Mode to unlock</span>
-                </div>
+              <div class="grid grid-cols-7 gap-2 items-end h-24 pt-4">
+                <div class="bg-zinc-600 rounded-t h-12"></div>
+                <div class="bg-zinc-600 rounded-t h-16"></div>
+                <div class="bg-[#B8F527] rounded-t h-20"></div>
+                <div class="bg-zinc-600 rounded-t h-14"></div>
+                <div class="bg-zinc-600 rounded-t h-18"></div>
+                <div class="bg-[#B8F527] rounded-t h-20"></div>
+                <div class="bg-[#B8F527] rounded-t h-16"></div>
+              </div>
+              <div class="h-px bg-zinc-200 dark:bg-zinc-700"></div>
+              <div class="flex justify-between text-xs text-zinc-500">
+                <span>Avocado Toast + Eggs</span>
+                <span>440 kcal</span>
+              </div>
+            </div>
+            <div class="absolute inset-0 flex items-center justify-center bg-zinc-950/20">
+              <div class="px-4 py-2.5 rounded-2xl bg-zinc-900/90 text-white border border-zinc-700 flex items-center gap-2 text-xs font-semibold shadow-lg">
+                ${icon('lock', 'w-4 h-4 text-[#B8F527]')}
+                <span>Sign in or use Demo Mode to unlock</span>
               </div>
             </div>
           </div>
-        `
-        }
-      </section>
+        </div>
+      </section>`
+      }
 
       <!-- 5. Product Insights: Stats, Workflow & Testimonials -->
       <section class="space-y-10">
