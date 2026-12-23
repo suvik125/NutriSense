@@ -236,16 +236,19 @@ export function renderProfileView(state) {
     : 'Authenticated Account · Synced';
 
   const bothEditing = personalEditing && healthEditing;
+  const isSmartAiOnly = activeTab === 'mcp';
   const showPersonal = activeTab === 'all' || activeTab === 'personal';
   const showHealth = activeTab === 'all' || activeTab === 'health';
   const showMcp = activeTab === 'all' || activeTab === 'mcp';
 
   return `
-    <div class="space-y-7">
+    <div class="${isSmartAiOnly ? 'space-y-3' : 'space-y-7'}">
       <!-- Page Header & Identity Banner -->
-      <section class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-7 space-y-6">
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-5">
-          <div class="flex items-center gap-4 min-w-0">
+      <section class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] ${
+        isSmartAiOnly ? 'p-3.5 sm:px-6 sm:py-3.5' : 'p-5 sm:p-7 space-y-6'
+      }">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div class="flex items-center gap-3.5 min-w-0">
             <div class="relative shrink-0">
               <input
                 id="profile-avatar-file-input"
@@ -263,9 +266,9 @@ export function renderProfileView(state) {
                 class="group relative block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8F527] focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-[#131518] cursor-pointer disabled:opacity-75 disabled:cursor-wait"
               >
                 ${renderUserAvatar(profile, {
-                  sizeClass: 'w-14 h-14 sm:w-16 sm:h-16',
+                  sizeClass: isSmartAiOnly ? 'w-12 h-12 sm:w-14 sm:h-14' : 'w-14 h-14 sm:w-16 sm:h-16',
                   roundedClass: 'rounded-2xl',
-                  textClass: 'font-display text-xl sm:text-2xl font-bold',
+                  textClass: isSmartAiOnly ? 'font-display text-lg sm:text-xl font-bold' : 'font-display text-xl sm:text-2xl font-bold',
                   bgClass: 'bg-[#B8F527] text-zinc-950',
                   alt: `${profile.name || 'Member'} profile photo`,
                   extraClass:
@@ -291,44 +294,53 @@ export function renderProfileView(state) {
             </div>
             <div class="min-w-0">
               <p class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">Account &amp; Wellness Settings</p>
-              <h1 class="font-display text-2xl sm:text-3xl font-bold text-zinc-950 dark:text-white truncate mt-0.5">
+              <h1 class="font-display ${
+                isSmartAiOnly ? 'text-xl sm:text-2xl' : 'text-2xl sm:text-3xl'
+              } font-bold text-zinc-950 dark:text-white truncate mt-0.5">
                 ${escapeHtml(profile.name || 'Member')}
               </h1>
-              <p class="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-1">
+              <p class="text-xs sm:text-[13px] text-zinc-600 dark:text-zinc-400 truncate mt-0.5">
                 ${escapeHtml(profile.email || '')} · ${accountModeLabel}
               </p>
             </div>
           </div>
 
           <!-- Section Filter Tabs -->
-          <div class="inline-flex flex-wrap p-1 rounded-xl bg-zinc-100 dark:bg-[#1B1D23] self-start md:self-auto gap-0.5" role="tablist" aria-label="Profile settings sections">
+          <div class="inline-flex flex-wrap p-1 rounded-xl bg-zinc-100 dark:bg-[#1B1D23] self-start md:self-auto gap-1" role="tablist" aria-label="Profile settings sections">
             ${[
               { id: 'all', label: 'All Settings' },
               { id: 'personal', label: 'Personal Info' },
               { id: 'health', label: 'Health Profile' },
-              { id: 'mcp', label: 'MCP & AI Connect' },
+              { id: 'mcp', label: 'Smart AI Connect', highlight: true },
             ]
-              .map(
-                (tab) => `
+              .map((tab) => {
+                const isActive = activeTab === tab.id;
+                const tabCls = tab.highlight
+                  ? isActive
+                    ? 'bg-[#B8FF2C] text-zinc-950 font-bold shadow-[0_0_16px_rgba(184,255,44,0.35)] border border-[#B8FF2C]'
+                    : 'bg-[#B8FF2C]/14 text-[#4B6B00] dark:bg-[#B8FF2C]/12 dark:text-[#B8FF2C] border border-[#658C0A]/35 dark:border-[#B8FF2C]/45 shadow-[0_0_12px_rgba(184,255,44,0.14)] hover:bg-[#B8FF2C]/24 dark:hover:bg-[#B8FF2C]/20 font-semibold'
+                  : isActive
+                    ? 'bg-[#B8F527] text-zinc-950 font-semibold shadow-sm border border-transparent'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white font-semibold border border-transparent';
+
+                return `
               <button
                 type="button"
                 role="tab"
-                aria-selected="${activeTab === tab.id}"
+                aria-selected="${isActive}"
                 data-profile-tab="${tab.id}"
-                class="px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                  activeTab === tab.id
-                    ? 'bg-[#B8F527] text-zinc-950 shadow-sm'
-                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white'
-                }"
-              >${tab.label}</button>
-            `
-              )
+                class="px-3.5 py-2 min-h-[44px] sm:min-h-[38px] rounded-lg text-xs sm:text-[13px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8FF2C] ${tabCls}"
+              >${tab.highlight ? icon('sparkles', 'w-3.5 h-3.5 shrink-0') : ''}<span>${tab.label}</span></button>
+            `;
+              })
               .join('')}
           </div>
         </div>
 
-        <!-- Summary Metrics Strip -->
-        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-5 border-t border-zinc-200 dark:border-[#23262E]">
+        ${
+          !isSmartAiOnly
+            ? `<!-- Summary Metrics Strip (shown on All Settings, Personal Info, and Health Profile) -->
+        <div data-profile-summary-cards class="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-5 border-t border-zinc-200 dark:border-[#23262E]">
           <div class="p-3.5 rounded-2xl bg-zinc-50 dark:bg-[#1A1C22] border border-zinc-200/70 dark:border-[#262932]">
             <p class="text-xs text-zinc-500 dark:text-zinc-400">Daily Target</p>
             <p class="font-mono-num text-lg font-bold text-zinc-950 dark:text-[#B8F527] mt-0.5">
@@ -365,7 +377,9 @@ export function renderProfileView(state) {
               ${escapeHtml(illnessInfo.label)}
             </p>
           </div>
-        </div>
+        </div>`
+            : ''
+        }
       </section>
 
       ${
@@ -972,28 +986,54 @@ function renderMcpConnectSection(state) {
 
   if (state.isDemoMode || !state.authUserId) {
     return `
-      <section id="mcp-connect-section" class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-7 space-y-4">
-        <div class="flex flex-wrap items-start justify-between gap-4">
-          <div class="flex items-start gap-3.5">
-            <div class="w-11 h-11 rounded-xl bg-[#B8F527]/15 text-[#658C0A] dark:text-[#B8F527] flex items-center justify-center shrink-0">
-              ${icon('key', 'w-5 h-5')}
+      <section id="mcp-connect-section" class="w-full rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-6 space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="flex items-start gap-3.5 min-w-0">
+            <div class="w-11 h-11 rounded-2xl bg-[#B8FF2C]/15 text-[#4D6E00] dark:text-[#B8FF2C] border border-[#658C0A]/25 dark:border-[#B8FF2C]/30 flex items-center justify-center shrink-0 mt-0.5">
+              ${icon('sparkles', 'w-5 h-5')}
             </div>
-            <div>
-              <p class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">Section C · External AI Integration</p>
-              <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white mt-0.5">MCP &amp; AI Assistant Connect</h2>
-              <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl">
-                Connect ChatGPT, Gemini, Claude, Cursor, or Windsurf directly to your personal NutriSense &amp; FitJourney account.
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="font-display text-[22px] sm:text-2xl font-bold text-zinc-950 dark:text-white leading-tight">
+                  Smart AI Connect
+                </h2>
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-zinc-100 dark:bg-[#1E2128] text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-[#2D313B]">
+                  Powered by MCP
+                </span>
+              </div>
+              <p class="text-sm sm:text-[15px] text-zinc-700 dark:text-zinc-200 mt-1.5 leading-snug">
+                Connect your NutriSense meals, calories, food scanner, and FitJourney workouts directly to ChatGPT, Claude, or your favorite AI assistant in 30 seconds.
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            data-action="profile-open-auth"
-            class="px-4 py-2 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-semibold transition-colors"
-          >Sign In with Supabase Account</button>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-action="mcp-copy-endpoint"
+              class="min-h-[42px] px-4 py-2 rounded-full border border-zinc-300 dark:border-[#2E323D] bg-zinc-50 dark:bg-[#1A1C22] hover:border-[#B8FF2C] text-sm font-semibold text-zinc-900 dark:text-zinc-100 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              ${icon('link', 'w-4 h-4')}
+              <span>Copy Endpoint</span>
+            </button>
+            <button
+              type="button"
+              data-action="profile-open-auth"
+              class="min-h-[42px] px-5 py-2 rounded-full bg-[#B8FF2C] hover:bg-[#A6EE1B] text-zinc-950 text-sm font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-sm"
+            >Sign In to Generate Keys</button>
+          </div>
         </div>
-        <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-[#1A1C22] border border-zinc-200 dark:border-[#262932] text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
-          You are currently browsing in <strong>Demo Workspace (Browser LocalStorage)</strong>. Sign in with a real NutriSense account to generate a secure cloud-synced MCP token that external AI assistants can authenticate with.
+
+        <div class="p-4 sm:p-5 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-zinc-200 dark:border-[#262A33] space-y-2.5 text-sm text-zinc-800 dark:text-zinc-200 leading-relaxed">
+          <p>
+            You are currently in <strong>Demo Workspace (Browser Storage)</strong>. Sign in with your NutriSense account to create personal SHA-256 protected AI connection keys for ChatGPT, Claude, Gemini CLI, or Cursor.
+          </p>
+          <p class="text-[13px] text-zinc-600 dark:text-zinc-300">
+            <strong class="text-zinc-900 dark:text-white">Server Endpoint:</strong>
+            <code class="ml-1 font-mono text-zinc-900 dark:text-[#B8FF2C] break-all">${escapeHtml(endpoint)}</code>
+            <span class="mx-2 text-zinc-400" aria-hidden="true">·</span>
+            <span class="tabular-nums">30 req/min · 500 req/day · Revocable anytime</span>
+          </p>
         </div>
       </section>
     `;
@@ -1004,59 +1044,60 @@ function renderMcpConnectSection(state) {
   ).length;
 
   return `
-    <section id="mcp-connect-section" class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-7 space-y-6">
-      <!-- Header -->
-      <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-        <div class="flex items-start gap-3.5 min-w-0">
-          <div class="w-11 h-11 rounded-xl bg-[#B8F527]/15 text-[#658C0A] dark:text-[#B8F527] flex items-center justify-center shrink-0 mt-0.5">
-            ${icon('key', 'w-5 h-5')}
-          </div>
-          <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
-              <p class="text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">Section C · 15 Dynamic MCP Tools</p>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#B8F527]/15 text-[#658C0A] dark:text-[#B8F527]">
-                ${activeCount}/5 Active Tokens
-              </span>
-            </div>
-            <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white mt-0.5">
-              MCP &amp; AI Assistant Connect
+    <section id="mcp-connect-section" class="w-full rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-4 sm:px-6 sm:py-4 space-y-3.5">
+      <!-- Compact, Plain-Language Full-Width Header Bar -->
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="w-8 h-8 rounded-xl bg-[#B8FF2C]/16 text-[#4D6E00] dark:text-[#B8FF2C] border border-[#658C0A]/25 dark:border-[#B8FF2C]/30 flex items-center justify-center shrink-0">
+              ${icon('sparkles', 'w-4 h-4')}
+            </span>
+            <h2 class="font-display text-[22px] sm:text-2xl font-bold text-zinc-950 dark:text-white leading-tight">
+              Smart AI Connect
             </h2>
-            <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1 max-w-2xl leading-relaxed">
-              Generate a personal token and paste it into ChatGPT, Claude, Gemini CLI, Cursor, or Antigravity to check food calories, review 7-day/custom history, update meal plans, analyze food photos with Portion Advisor + recipes, and track FitJourney workouts.
-            </p>
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-zinc-100 dark:bg-[#1E2128] text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-[#2D313B]">
+              Powered by MCP
+            </span>
+            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold tabular-nums bg-[#B8FF2C]/18 text-[#466400] dark:bg-[#B8FF2C]/15 dark:text-[#B8FF2C] border border-[#658C0A]/30 dark:border-[#B8FF2C]/35">
+              ${activeCount}/5 Active Keys
+            </span>
           </div>
+          <p class="text-sm sm:text-[15px] text-zinc-700 dark:text-zinc-200 mt-1 leading-snug">
+            Connect your NutriSense meals, calories, food scanner, and FitJourney workouts directly to ChatGPT, Claude, or your favorite AI assistant in 30 seconds.
+          </p>
         </div>
 
         <div class="flex items-center gap-2 shrink-0">
           <button
             type="button"
             data-action="mcp-copy-endpoint"
-            class="px-3.5 py-2 rounded-full border border-zinc-200 dark:border-[#2C3038] bg-zinc-50 dark:bg-[#1A1C22] hover:border-[#B8F527] text-xs font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1.5 transition-colors"
+            class="min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-full border border-zinc-300 dark:border-[#2E323D] bg-zinc-50 dark:bg-[#1A1C22] hover:border-[#B8FF2C] text-sm font-semibold text-zinc-900 dark:text-zinc-100 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
-            ${icon('link', 'w-3.5 h-3.5')}
+            ${icon('link', 'w-4 h-4 text-[#567900] dark:text-[#B8FF2C]')}
             <span>Copy Endpoint</span>
           </button>
           <button
             type="button"
             data-action="mcp-refresh-keys"
             ${mcpLoading ? 'disabled' : ''}
-            title="Refresh token usage"
-            class="w-9 h-9 rounded-full border border-zinc-200 dark:border-[#2C3038] bg-zinc-50 dark:bg-[#1A1C22] hover:border-[#B8F527] text-zinc-700 dark:text-zinc-300 flex items-center justify-center transition-colors disabled:opacity-50"
+            aria-label="Refresh connection keys"
+            title="Refresh connection keys"
+            class="w-[44px] h-[44px] sm:w-[40px] sm:h-[40px] rounded-full border border-zinc-300 dark:border-[#2E323D] bg-zinc-50 dark:bg-[#1A1C22] hover:border-[#B8FF2C] text-zinc-800 dark:text-zinc-200 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-50"
           >
-            ${icon('refresh', `w-3.5 h-3.5 ${mcpLoading ? 'animate-spin' : ''}`)}
+            ${icon('refresh', `w-4 h-4 ${mcpLoading ? 'animate-spin' : ''}`)}
           </button>
         </div>
       </div>
 
       ${
         mcpMigrationMissing
-          ? `<div class="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/40 text-xs text-amber-800 dark:text-amber-300 space-y-2">
+          ? `<div class="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/40 text-sm text-amber-900 dark:text-amber-200 space-y-1.5">
               <div class="font-semibold flex items-center gap-2">
                 ${icon('alert', 'w-4 h-4 shrink-0')}
                 <span>One-Time Database Setup Needed in Supabase</span>
               </div>
               <p class="leading-relaxed">
-                Run <code class="px-1.5 py-0.5 rounded bg-amber-500/15 font-mono">supabase/migrations/005_mcp_auth_and_rate_limit.sql</code> inside your <strong>Supabase Dashboard &rarr; SQL Editor</strong>, and set <code class="px-1.5 py-0.5 rounded bg-amber-500/15 font-mono">SUPABASE_SERVICE_ROLE_KEY</code> in Vercel Environment Variables. Then click Refresh above.
+                Run <code class="px-1.5 py-0.5 rounded bg-amber-500/15 font-mono text-xs">supabase/migrations/005_mcp_auth_and_rate_limit.sql</code> inside your <strong>Supabase Dashboard &rarr; SQL Editor</strong>, and set <code class="px-1.5 py-0.5 rounded bg-amber-500/15 font-mono text-xs">SUPABASE_SERVICE_ROLE_KEY</code> in Vercel Environment Variables. Then click Refresh above.
               </p>
             </div>`
           : ''
@@ -1064,7 +1105,7 @@ function renderMcpConnectSection(state) {
 
       ${
         mcpError
-          ? `<div role="alert" class="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/40 text-xs font-medium text-red-600 dark:text-red-400 flex items-start gap-2">
+          ? `<div role="alert" class="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/40 text-sm font-medium text-red-700 dark:text-red-300 flex items-start gap-2">
               ${icon('alert', 'w-4 h-4 shrink-0 mt-0.5')}
               <span>${escapeHtml(mcpError)}</span>
             </div>`
@@ -1073,7 +1114,7 @@ function renderMcpConnectSection(state) {
 
       ${
         mcpSuccess && !mcpFreshSecret
-          ? `<div role="status" class="p-3.5 rounded-2xl bg-[#B8F527]/15 border border-[#B8F527]/50 text-xs font-medium text-zinc-900 dark:text-[#B8F527] flex items-start gap-2">
+          ? `<div role="status" class="p-3.5 rounded-2xl bg-[#B8FF2C]/15 border border-[#B8FF2C]/50 text-sm font-medium text-zinc-900 dark:text-[#B8FF2C] flex items-start gap-2">
               ${icon('check', 'w-4 h-4 shrink-0 mt-0.5')}
               <span>${escapeHtml(mcpSuccess)}</span>
             </div>`
@@ -1082,219 +1123,248 @@ function renderMcpConnectSection(state) {
 
       ${
         mcpFreshSecret
-          ? `<div class="p-5 rounded-2xl bg-[#B8F527]/10 border-2 border-[#B8F527] space-y-4">
+          ? `<div class="p-4 rounded-2xl bg-[#B8FF2C]/10 border-2 border-[#B8FF2C] space-y-3">
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <span class="inline-flex items-center gap-1.5 text-xs font-bold text-[#658C0A] dark:text-[#B8F527]">
+                  <span class="inline-flex items-center gap-1.5 text-sm font-bold text-[#466400] dark:text-[#B8FF2C]">
                     ${icon('check', 'w-4 h-4')}
-                    New MCP Token Generated (${escapeHtml(mcpFreshSecret.label)})
+                    New AI Connection Key Ready (${escapeHtml(mcpFreshSecret.label)})
                   </span>
-                  <p class="text-xs text-zinc-700 dark:text-zinc-300 mt-1">
-                    Copy your token or 1-paste Magic URL now. For security, only its SHA-256 hash is stored in Supabase, so this secret will not be shown again.
+                  <p class="text-sm text-zinc-800 dark:text-zinc-200 mt-0.5">
+                    Copy your key or 1-Paste Magic URL now. Only a SHA-256 hash is stored for security, so this secret will not be shown again.
                   </p>
                 </div>
                 <button
                   type="button"
                   data-action="mcp-dismiss-secret"
-                  class="px-2.5 py-1 rounded-lg text-xs font-semibold text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white"
+                  class="min-h-[36px] px-3 py-1.5 rounded-lg text-sm font-semibold text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white cursor-pointer"
                 >Done</button>
               </div>
 
               <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 <!-- Option 1: Raw Token -->
-                <div class="p-3.5 rounded-xl bg-white dark:bg-[#101216] border border-zinc-200 dark:border-[#282C35] space-y-2">
+                <div class="p-3 rounded-xl bg-white dark:bg-[#101216] border border-zinc-200 dark:border-[#282C35] space-y-2">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    <span class="text-xs font-bold text-zinc-700 dark:text-zinc-300">
                       1. Bearer / API Token (Cursor · CLI · GPT Actions)
                     </span>
                     <button
                       type="button"
                       data-action="mcp-copy-raw-token"
-                      class="px-3 py-1 rounded-lg bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      class="min-h-[36px] px-3 py-1 rounded-lg bg-[#B8FF2C] hover:bg-[#A6EE1B] text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
                     >${icon('copy', 'w-3.5 h-3.5')}<span>Copy Token</span></button>
                   </div>
-                  <code class="block w-full px-3 py-2 rounded-lg bg-zinc-100 dark:bg-[#181B21] text-xs font-mono text-zinc-900 dark:text-[#B8F527] break-all select-all">${escapeHtml(mcpFreshSecret.rawToken)}</code>
+                  <code class="block w-full px-3 py-2 rounded-lg bg-zinc-100 dark:bg-[#181B21] text-xs font-mono text-zinc-900 dark:text-[#B8FF2C] break-all select-all">${escapeHtml(mcpFreshSecret.rawToken)}</code>
                 </div>
 
                 <!-- Option 2: 1-Paste Magic MCP URL -->
-                <div class="p-3.5 rounded-xl bg-white dark:bg-[#101216] border border-zinc-200 dark:border-[#282C35] space-y-2">
+                <div class="p-3 rounded-xl bg-white dark:bg-[#101216] border border-zinc-200 dark:border-[#282C35] space-y-2">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    <span class="text-xs font-bold text-zinc-700 dark:text-zinc-300">
                       2. 1-Paste Magic URL (ChatGPT / Claude Web Connectors)
                     </span>
                     <button
                       type="button"
                       data-action="mcp-copy-magic-url"
-                      class="px-3 py-1 rounded-lg bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 hover:opacity-90 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      class="min-h-[36px] px-3 py-1 rounded-lg bg-zinc-900 dark:bg-white text-white dark:text-zinc-950 hover:opacity-90 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
                     >${icon('link', 'w-3.5 h-3.5')}<span>Copy Magic URL</span></button>
                   </div>
-                  <code class="block w-full px-3 py-2 rounded-lg bg-zinc-100 dark:bg-[#181B21] text-xs font-mono text-zinc-800 dark:text-zinc-200 break-all select-all">${escapeHtml(buildMagicMcpUrl(mcpFreshSecret.rawToken))}</code>
+                  <code class="block w-full px-3 py-2 rounded-lg bg-zinc-100 dark:bg-[#181B21] text-xs font-mono text-zinc-900 dark:text-zinc-100 break-all select-all">${escapeHtml(buildMagicMcpUrl(mcpFreshSecret.rawToken))}</code>
                 </div>
               </div>
 
-              <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <p class="text-[11px] text-zinc-600 dark:text-zinc-400">
+              <div class="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+                <p class="text-[13px] text-zinc-700 dark:text-zinc-300">
                   Need a ready <code class="font-mono">mcpServers</code> JSON block for Cursor, Windsurf, Gemini CLI, or Antigravity?
                 </p>
                 <button
                   type="button"
                   data-action="mcp-copy-json-config"
-                  class="px-3.5 py-1.5 rounded-xl border border-zinc-300 dark:border-[#323744] bg-white dark:bg-[#161920] hover:border-[#B8F527] text-xs font-semibold text-zinc-900 dark:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  class="min-h-[36px] px-3.5 py-1.5 rounded-xl border border-zinc-300 dark:border-[#323744] bg-white dark:bg-[#161920] hover:border-[#B8FF2C] text-xs font-semibold text-zinc-900 dark:text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                 >${icon('copy', 'w-3.5 h-3.5')}<span>Copy Ready JSON Config</span></button>
               </div>
             </div>`
           : ''
       }
 
-      <!-- Main 2-Column Workspace: Generator + Active Keys -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <!-- Left: Generate Token Form -->
-        <form id="mcp-generate-form" class="lg:col-span-5 p-4 sm:p-5 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-zinc-200 dark:border-[#262A33] space-y-4">
-          <div>
-            <h3 class="font-display text-base font-bold text-zinc-950 dark:text-white">Generate New MCP Token</h3>
-            <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-              Rate-protected (30 req/min · 500 req/day) &amp; revocable anytime.
-            </p>
-          </div>
-
-          <div>
-            <label for="mcp-key-label" class="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
-              Assistant / Device Label
+      <!-- Section 1 (Top, 100% Full-Width): Generate New Connection Key -->
+      <form
+        id="mcp-generate-form"
+        class="w-full rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-zinc-200 dark:border-[#262A33] p-4 space-y-3"
+      >
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <!-- Step 1: Assistant Name + Quick-Pick Chips -->
+          <div class="lg:col-span-5 space-y-2">
+            <label for="mcp-key-label" class="block text-sm font-bold text-zinc-900 dark:text-white">
+              1. Choose or Name Your AI Assistant
             </label>
             <input
               id="mcp-key-label"
               type="text"
               maxlength="80"
               value="${escapeHtml(mcpLabelInput)}"
-              placeholder="e.g. ChatGPT, Claude Desktop, Cursor"
-              class="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#121418] border border-zinc-200 dark:border-[#2B2E36] text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
+              placeholder="ChatGPT / Claude / Cursor"
+              class="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#111317] border border-zinc-300 dark:border-[#2E323C] text-sm sm:text-[15px] text-zinc-950 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-[#658C0A] dark:focus:border-[#B8FF2C] focus:ring-2 focus:ring-[#B8FF2C]/25"
             />
-            <div class="flex flex-wrap gap-1.5 mt-2">
-              ${['ChatGPT', 'Claude', 'Gemini CLI', 'Cursor'].map(
-                (preset) => `
-                  <button
-                    type="button"
-                    data-mcp-label-preset="${preset}"
-                    class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white dark:bg-[#121418] border border-zinc-200 dark:border-[#2A2E37] text-zinc-700 dark:text-zinc-300 hover:border-[#B8F527] transition-colors cursor-pointer"
-                  >${preset}</button>
-                `
-              ).join('')}
+            <div class="flex flex-wrap items-center gap-2 pt-0.5">
+              ${['ChatGPT', 'Claude', 'Gemini CLI', 'Cursor']
+                .map((preset) => {
+                  const selected = mcpLabelInput.trim().toLowerCase() === preset.toLowerCase();
+                  return `
+                    <button
+                      type="button"
+                      data-mcp-label-preset="${preset}"
+                      class="min-h-[44px] sm:min-h-[30px] px-3 py-1 rounded-lg text-[13px] font-semibold border transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[#B8FF2C]/20 border-[#658C0A] dark:border-[#B8FF2C] text-zinc-950 dark:text-[#B8FF2C]'
+                          : 'bg-white dark:bg-[#121418] border-zinc-300 dark:border-[#2C303A] text-zinc-800 dark:text-zinc-200 hover:border-[#658C0A] dark:hover:border-[#B8FF2C]'
+                      }"
+                    >${preset}</button>
+                  `;
+                })
+                .join('')}
             </div>
           </div>
 
-          <div>
-            <label for="mcp-key-expiry" class="block text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1.5">
-              Token Expiration
-            </label>
-            <select
-              id="mcp-key-expiry"
-              class="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#121418] border border-zinc-200 dark:border-[#2B2E36] text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527]"
-            >
-              <option value="0" ${mcpExpiryDays === '0' ? 'selected' : ''}>Never Expires (Recommended)</option>
-              <option value="30" ${mcpExpiryDays === '30' ? 'selected' : ''}>30 Days</option>
-              <option value="90" ${mcpExpiryDays === '90' ? 'selected' : ''}>90 Days</option>
-            </select>
+          <!-- Step 2: Key Expiration + Prominent Generate CTA -->
+          <div class="lg:col-span-7 space-y-2">
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+              <div class="sm:col-span-6">
+                <label for="mcp-key-expiry" class="block text-sm font-bold text-zinc-900 dark:text-white mb-2">
+                  2. Key Expiration
+                </label>
+                <select
+                  id="mcp-key-expiry"
+                  class="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-[#111317] border border-zinc-300 dark:border-[#2E323C] text-sm text-zinc-950 dark:text-white focus:outline-none focus:border-[#658C0A] dark:focus:border-[#B8FF2C] focus:ring-2 focus:ring-[#B8FF2C]/25"
+                >
+                  <option value="0" ${mcpExpiryDays === '0' ? 'selected' : ''}>Never Expires (Recommended)</option>
+                  <option value="30" ${mcpExpiryDays === '30' ? 'selected' : ''}>30 Days</option>
+                  <option value="90" ${mcpExpiryDays === '90' ? 'selected' : ''}>90 Days</option>
+                </select>
+              </div>
+
+              <div class="sm:col-span-6">
+                <button
+                  type="submit"
+                  ${mcpGenerating || activeCount >= 5 ? 'disabled' : ''}
+                  class="w-full min-h-[44px] py-2 px-4 rounded-xl bg-[#B8FF2C] hover:bg-[#A6EE1B] disabled:opacity-55 text-zinc-950 text-sm sm:text-[15px] font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap transition-all cursor-pointer shadow-[0_6px_18px_rgba(184,255,44,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950 dark:focus-visible:ring-white"
+                >
+                  ${icon('plus', 'w-4 h-4 shrink-0')}
+                  <span>${
+                    mcpGenerating
+                      ? 'Generating Key...'
+                      : activeCount >= 5
+                        ? 'Max 5 Active Keys Reached'
+                        : 'Generate AI Connection Key'
+                  }</span>
+                </button>
+              </div>
+            </div>
+
+            <p class="text-[13px] text-zinc-700 dark:text-zinc-300 leading-snug pt-0.5">
+              <strong class="text-zinc-950 dark:text-white">Quick Tip:</strong> In ChatGPT or Claude settings, select <span class="font-semibold text-zinc-950 dark:text-white">&lsquo;No Auth&rsquo;</span> and paste your generated <strong class="text-zinc-950 dark:text-white">Magic URL</strong>.
+            </p>
           </div>
-
-          <button
-            type="submit"
-            ${mcpGenerating || activeCount >= 5 ? 'disabled' : ''}
-            class="w-full py-2.5 px-4 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] disabled:opacity-55 text-zinc-950 text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
-          >
-            ${icon('plus', 'w-4 h-4')}
-            <span>${
-              mcpGenerating
-                ? 'Generating Secure Token...'
-                : activeCount >= 5
-                  ? 'Max 5 Active Tokens Reached'
-                  : 'Generate MCP Token'
-            }</span>
-          </button>
-
-          <div class="pt-2 border-t border-zinc-200 dark:border-[#262A33] text-[11px] text-zinc-500 dark:text-zinc-400 space-y-1">
-            <p><strong class="text-zinc-700 dark:text-zinc-300">Server Endpoint:</strong> <code class="font-mono break-all">${escapeHtml(endpoint)}</code></p>
-            <p><strong class="text-zinc-700 dark:text-zinc-300">Quick Tip:</strong> In ChatGPT / Claude Web MCP settings, choose <em>No Auth</em> and paste your <strong>Magic URL</strong>.</p>
-          </div>
-        </form>
-
-        <!-- Right: Active & Historical Tokens List -->
-        <div class="lg:col-span-7 space-y-3">
-          <div class="flex items-center justify-between">
-            <h3 class="font-display text-base font-bold text-zinc-950 dark:text-white">Your Personal MCP Tokens</h3>
-            <span class="text-xs text-zinc-500 dark:text-zinc-400">SHA-256 Protected</span>
-          </div>
-
-          ${
-            mcpLoading && mcpKeys.length === 0
-              ? `<div class="p-6 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-zinc-200 dark:border-[#262A33] text-center text-xs text-zinc-500 dark:text-zinc-400">
-                  Loading your MCP tokens...
-                </div>`
-              : mcpKeys.length === 0
-                ? `<div class="p-6 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-dashed border-zinc-300 dark:border-[#2D313B] text-center space-y-2">
-                    <p class="text-sm font-semibold text-zinc-800 dark:text-zinc-200">No MCP tokens generated yet</p>
-                    <p class="text-xs text-zinc-500 dark:text-zinc-400 max-w-md mx-auto">
-                      Click <strong>Generate MCP Token</strong> on the left to create your first token and connect any AI assistant in seconds.
-                    </p>
-                  </div>`
-                : `<div class="space-y-2.5">
-                    ${mcpKeys
-                      .map((k) => {
-                        const isExpired =
-                          !k.is_revoked && k.expires_at && new Date(k.expires_at).getTime() <= Date.now();
-                        const statusLabel = k.is_revoked
-                          ? 'Revoked'
-                          : isExpired
-                            ? 'Expired'
-                            : 'Active';
-                        const statusCls = k.is_revoked
-                          ? 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/30'
-                          : isExpired
-                            ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30'
-                            : 'bg-[#B8F527]/15 text-[#658C0A] dark:text-[#B8F527] border-[#B8F527]/40';
-                        const busy = mcpActionKeyId === k.id;
-
-                        return `
-                          <div class="p-4 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-zinc-200 dark:border-[#262A33] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                            <div class="space-y-1 min-w-0">
-                              <div class="flex flex-wrap items-center gap-2">
-                                <span class="text-sm font-bold text-zinc-950 dark:text-white truncate">${escapeHtml(k.label)}</span>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusCls}">${statusLabel}</span>
-                              </div>
-                              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
-                                <code class="font-mono text-zinc-700 dark:text-zinc-300">${escapeHtml(k.key_prefix)}</code>
-                                <span>·</span>
-                                <span>Last used: ${escapeHtml(formatShortTimestamp(k.last_used_at))}</span>
-                                <span>·</span>
-                                <span>${Number(k.total_requests) || 0} total calls</span>
-                              </div>
-                            </div>
-
-                            <div class="flex items-center gap-2 shrink-0">
-                              ${
-                                !k.is_revoked && !isExpired
-                                  ? `<button
-                                      type="button"
-                                      data-mcp-revoke="${escapeHtml(k.id)}"
-                                      ${busy ? 'disabled' : ''}
-                                      class="px-3 py-1.5 rounded-xl border border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
-                                    >${busy ? 'Working...' : 'Revoke'}</button>`
-                                  : ''
-                              }
-                              <button
-                                type="button"
-                                data-mcp-delete="${escapeHtml(k.id)}"
-                                ${busy ? 'disabled' : ''}
-                                title="Delete token record"
-                                class="p-2 rounded-xl text-zinc-500 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer disabled:opacity-50"
-                              >${icon('trash', 'w-4 h-4')}</button>
-                            </div>
-                          </div>
-                        `;
-                      })
-                      .join('')}
-                  </div>`
-          }
         </div>
+
+        <!-- Compact Single-Line Info Strip -->
+        <div class="pt-2.5 border-t border-zinc-200 dark:border-[#262A33] flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-[13px] text-zinc-700 dark:text-zinc-300">
+          <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+            <strong class="text-zinc-950 dark:text-white shrink-0">Server Endpoint:</strong>
+            <code class="font-mono text-zinc-900 dark:text-[#B8FF2C] bg-zinc-200/70 dark:bg-[#111317] px-2 py-0.5 rounded-md break-all">${escapeHtml(endpoint)}</code>
+          </div>
+          <span class="tabular-nums text-zinc-700 dark:text-zinc-300 font-medium whitespace-nowrap">
+            30 req/min · 500 req/day · Revocable anytime
+          </span>
+        </div>
+      </form>
+
+      <!-- Section 2 (Directly Below, 100% Full-Width): Your Personal MCP Tokens -->
+      <div class="w-full space-y-2.5">
+        <div class="flex items-center justify-between gap-3">
+          <h3 class="font-display text-base sm:text-lg font-bold text-zinc-950 dark:text-white">
+            Your Personal MCP Tokens
+          </h3>
+          <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-zinc-100 dark:bg-[#1D2028] text-zinc-700 dark:text-zinc-200 border border-zinc-200 dark:border-[#2B2F3A]">
+            SHA-256 Protected
+          </span>
+        </div>
+
+        ${
+          mcpLoading && mcpKeys.length === 0
+            ? `<div class="p-4 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-zinc-200 dark:border-[#262A33] text-center text-sm text-zinc-700 dark:text-zinc-300">
+                Loading your connection keys...
+              </div>`
+            : mcpKeys.length === 0
+              ? `<div class="p-4 sm:p-5 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-dashed border-zinc-300 dark:border-[#2F3440] text-center space-y-1">
+                  <p class="text-sm font-bold text-zinc-900 dark:text-white">No AI connection keys generated yet</p>
+                  <p class="text-sm text-zinc-700 dark:text-zinc-300 max-w-xl mx-auto">
+                    Click <strong>+ Generate AI Connection Key</strong> above to create your first key and connect ChatGPT, Claude, or Cursor in seconds.
+                  </p>
+                </div>`
+              : `<div class="space-y-2">
+                  ${mcpKeys
+                    .map((k) => {
+                      const isExpired =
+                        !k.is_revoked && k.expires_at && new Date(k.expires_at).getTime() <= Date.now();
+                      const statusLabel = k.is_revoked
+                        ? 'Revoked'
+                        : isExpired
+                          ? 'Expired'
+                          : 'Active';
+                      const statusCls = k.is_revoked
+                        ? 'bg-red-500/12 text-red-700 dark:text-red-300 border-red-500/35'
+                        : isExpired
+                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/35'
+                          : 'bg-[#B8FF2C]/20 text-[#466400] dark:text-[#B8FF2C] border-[#658C0A]/35 dark:border-[#B8FF2C]/40';
+                      const busy = mcpActionKeyId === k.id;
+                      const hasFreshMagic = Boolean(mcpFreshSecret?.recordId && mcpFreshSecret.recordId === k.id);
+
+                      return `
+                        <div class="w-full px-4 py-3 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-zinc-200 dark:border-[#262A33] flex flex-col md:flex-row md:items-center justify-between gap-3">
+                          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0 text-sm">
+                            <span class="font-bold text-zinc-950 dark:text-white truncate max-w-[240px]">${escapeHtml(k.label)}</span>
+                            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold border ${statusCls}">${statusLabel}</span>
+                            <code class="font-mono text-[13px] px-2 py-0.5 rounded-md bg-zinc-200/70 dark:bg-[#111317] text-zinc-900 dark:text-zinc-200">${escapeHtml(k.key_prefix)}</code>
+                            <span class="text-zinc-400 dark:text-zinc-600 hidden sm:inline" aria-hidden="true">·</span>
+                            <span class="text-zinc-700 dark:text-zinc-300">Last used: <strong class="font-semibold text-zinc-900 dark:text-zinc-100">${escapeHtml(formatShortTimestamp(k.last_used_at))}</strong></span>
+                            <span class="text-zinc-400 dark:text-zinc-600 hidden sm:inline" aria-hidden="true">·</span>
+                            <span class="tabular-nums text-zinc-700 dark:text-zinc-300"><strong class="font-semibold text-zinc-900 dark:text-zinc-100">${Number(k.total_requests) || 0}</strong> calls</span>
+                          </div>
+
+                          <div class="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              data-mcp-copy-row="${escapeHtml(k.id)}"
+                              title="${hasFreshMagic ? 'Copy 1-Paste Magic URL' : 'Copy Server Endpoint'}"
+                              aria-label="${hasFreshMagic ? `Copy Magic URL for ${escapeHtml(k.label)}` : `Copy Server Endpoint for ${escapeHtml(k.label)}`}"
+                              class="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl border border-zinc-300 dark:border-[#2E323C] bg-white dark:bg-[#121418] hover:border-[#658C0A] dark:hover:border-[#B8FF2C] text-zinc-800 dark:text-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                            >${icon('copy', 'w-3.5 h-3.5')}<span>${hasFreshMagic ? 'Copy URL' : 'Copy'}</span></button>
+                            ${
+                              !k.is_revoked && !isExpired
+                                ? `<button
+                                    type="button"
+                                    data-mcp-revoke="${escapeHtml(k.id)}"
+                                    ${busy ? 'disabled' : ''}
+                                    class="min-h-[44px] sm:min-h-[36px] px-3.5 py-1.5 rounded-xl border border-amber-600/40 dark:border-amber-500/45 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                                  >${busy ? 'Working...' : 'Revoke'}</button>`
+                                : ''
+                            }
+                            <button
+                              type="button"
+                              data-mcp-delete="${escapeHtml(k.id)}"
+                              ${busy ? 'disabled' : ''}
+                              aria-label="Delete ${escapeHtml(k.label)} token"
+                              title="Delete token record"
+                              class="min-w-[44px] min-h-[44px] sm:min-w-[36px] sm:min-h-[36px] p-2 rounded-xl border border-transparent hover:border-red-500/30 text-zinc-600 dark:text-zinc-300 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
+                            >${icon('trash', 'w-4 h-4')}</button>
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>`
+        }
       </div>
     </section>
   `;
@@ -1794,11 +1864,12 @@ export function bindProfileViewEvents(root, rerender) {
 
       mcpMigrationMissing = false;
       mcpFreshSecret = {
+        recordId: created.record.id,
         rawToken: created.rawToken,
         label: created.record.label,
       };
       mcpKeys = [created.record, ...mcpKeys];
-      showToast('MCP Token generated — copy it below!');
+      showToast('AI Connection Key generated — copy it below!');
       rerender();
     } catch (err) {
       mcpGenerating = false;
@@ -1807,6 +1878,23 @@ export function bindProfileViewEvents(root, rerender) {
       rerender();
     }
   });
+
+  root.querySelectorAll('[data-mcp-copy-row]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const keyId = btn.getAttribute('data-mcp-copy-row');
+      if (keyId && mcpFreshSecret?.recordId === keyId && mcpFreshSecret?.rawToken) {
+        copyTextToClipboard(
+          buildMagicMcpUrl(mcpFreshSecret.rawToken),
+          '1-Paste Magic MCP URL copied!'
+        );
+      } else {
+        copyTextToClipboard(
+          getMcpBaseEndpoint(),
+          'Server endpoint copied (generate a new key if you need a fresh secret)'
+        );
+      }
+    })
+  );
 
   root.querySelectorAll('[data-mcp-revoke]').forEach((btn) =>
     btn.addEventListener('click', async () => {

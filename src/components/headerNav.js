@@ -2,7 +2,6 @@ import { icon } from './icons.js';
 import { store } from '../state/store.js';
 import { showToast } from './toast.js';
 import { renderUserAvatar } from '../utils/avatar.js';
-import { openProfileMcpTab } from '../views/profileView.js';
 
 const NAV_ITEMS = [
   { id: 'home', label: 'Home', iconName: 'home' },
@@ -72,16 +71,6 @@ export function renderHeaderNav(state) {
 
   const authControl = state.isAuthenticated
     ? `
-      <button
-        type="button"
-        data-action="open-mcp-connect"
-        title="Connect ChatGPT, Claude, Gemini or Cursor via MCP Token"
-        aria-label="MCP and AI Connect"
-        class="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold border bg-zinc-100 text-zinc-800 dark:bg-[#1E2127] dark:text-zinc-100 border-zinc-200 dark:border-[#2C3038] hover:border-[#B8F527]/70 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-      >
-        ${icon('key', 'w-3.5 h-3.5 text-[#658C0A] dark:text-[#B8F527] shrink-0')}
-        <span>MCP Token</span>
-      </button>
       <button
         type="button"
         data-nav="profile"
@@ -227,13 +216,6 @@ export function bindHeaderNavEvents(root) {
   root.querySelectorAll('[data-action="sign-out"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       store.openLogoutConfirmModal();
-    });
-  });
-
-  root.querySelectorAll('[data-action="open-mcp-connect"]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      openProfileMcpTab();
-      store.setView('profile');
     });
   });
 
