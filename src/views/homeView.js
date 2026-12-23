@@ -10,6 +10,7 @@ import {
 import { formatNumber, getTodayISO, summarizeDailyLogs } from '../utils/nutrition.js';
 import { getRealTimeGreeting, getRealTimeTodayShort } from '../utils/dateTime.js';
 import { showToast } from '../components/toast.js';
+import { openProfileMcpTab } from './profileView.js';
 
 export function renderHomeView(state) {
   const targets = state.nutritionTargets;
@@ -206,7 +207,7 @@ export function renderHomeView(state) {
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           ${renderShortcutCard(
             'calculator',
             'Nutrition Calculator',
@@ -234,6 +235,21 @@ export function renderHomeView(state) {
             'Track progress rings, 7/30-day charts, biometrics & food log history.',
             state.isAuthenticated ? 'Open My Foods' : 'Preview My Foods',
             'myfoods'
+          )}
+          ${renderShortcutCard(
+            'dumbbell',
+            'FitJourney Workouts',
+            'Guided home & gym workouts with exercise visuals, a live workout timer, and weekly fitness tracking.',
+            'Open FitJourney',
+            'fitjourney'
+          )}
+          ${renderShortcutCard(
+            'sparkles',
+            'Smart AI Connect',
+            'Connect your NutriSense meals, calories, and workouts directly with ChatGPT or Claude in seconds.',
+            'Connect AI',
+            null,
+            { action: 'open-smart-ai-connect', badge: 'NEW' }
           )}
         </div>
       </section>
@@ -307,14 +323,14 @@ export function renderHomeView(state) {
 
       <!-- 5. Product Insights: Stats, Workflow & Testimonials -->
       <section class="space-y-10">
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
           ${PRODUCT_INSIGHTS.stats
             .map(
               (st) => `
-            <div class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-6">
-              <p class="font-display text-3xl font-bold tabular-nums text-zinc-950 dark:text-[#B8F527]">${st.value}</p>
-              <p class="mt-2 text-sm font-semibold text-zinc-900 dark:text-white">${st.label}</p>
-              <p class="mt-1 text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">${st.detail}</p>
+            <div class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-4 sm:p-6 flex flex-col">
+              <p class="font-display text-2xl sm:text-3xl font-bold tabular-nums text-zinc-950 dark:text-[#B8FF2C] leading-tight">${st.value}</p>
+              <p class="mt-2 text-sm sm:text-[15px] font-semibold text-zinc-900 dark:text-white leading-snug">${st.label}</p>
+              <p class="mt-1.5 text-[13px] sm:text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">${st.detail}</p>
             </div>
           `
             )
@@ -345,10 +361,10 @@ export function renderHomeView(state) {
               .map(
                 (t) => `
               <blockquote class="rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-6 flex flex-col justify-between gap-4">
-                <p class="text-sm text-zinc-700 dark:text-zinc-300 leading-relaxed">“${t.quote}”</p>
+                <p class="text-sm text-zinc-700 dark:text-zinc-200 leading-relaxed">“${t.quote}”</p>
                 <footer>
                   <p class="text-sm font-semibold text-zinc-950 dark:text-white">${t.name}</p>
-                  <p class="text-xs text-zinc-500 dark:text-zinc-400">${t.role}</p>
+                  <p class="text-[13px] text-zinc-600 dark:text-zinc-400 mt-0.5">${t.role}</p>
                 </footer>
               </blockquote>
             `
@@ -377,23 +393,32 @@ function renderCompactMacroRow(label, current, target, colorHex) {
   `;
 }
 
-function renderShortcutCard(iconName, title, desc, ctaLabel, viewId) {
+function renderShortcutCard(iconName, title, desc, ctaLabel, viewId, options = {}) {
+  const { action = null, badge = '' } = options;
+  const triggerAttr = action ? `data-action="${action}"` : `data-nav="${viewId}"`;
   return `
     <button
       type="button"
-      data-nav="${viewId}"
-      class="text-left rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] hover:border-[#B8F527]/70 p-5 flex flex-col justify-between gap-4 transition-colors group"
+      ${triggerAttr}
+      class="relative text-left rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] hover:border-[#B8FF2C]/80 hover:shadow-[0_0_24px_rgba(184,255,44,0.14)] p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8FF2C]"
     >
       <div class="space-y-3">
-        <div class="w-10 h-10 rounded-2xl bg-zinc-100 dark:bg-[#1D2026] text-zinc-900 dark:text-[#B8F527] flex items-center justify-center">
-          ${icon(iconName, 'w-5 h-5')}
+        <div class="flex items-start justify-between gap-3">
+          <div class="w-10 h-10 rounded-2xl bg-zinc-100 dark:bg-[#1D2026] text-zinc-900 dark:text-[#B8FF2C] flex items-center justify-center shrink-0">
+            ${icon(iconName, 'w-5 h-5')}
+          </div>
+          ${
+            badge
+              ? `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-wide uppercase bg-[#B8FF2C]/20 text-[#4D6D00] dark:bg-[#B8FF2C]/15 dark:text-[#B8FF2C] border border-[#658C0A]/30 dark:border-[#B8FF2C]/35 shrink-0">${badge}</span>`
+              : ''
+          }
         </div>
         <h3 class="font-display text-lg font-bold text-zinc-950 dark:text-white">${title}</h3>
-        <p class="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">${desc}</p>
+        <p class="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">${desc}</p>
       </div>
-      <span class="inline-flex items-center gap-1 text-xs font-semibold text-[#658C0A] dark:text-[#B8F527]">
+      <span class="inline-flex items-center gap-1 text-sm font-semibold text-[#5A7D08] dark:text-[#B8FF2C]">
         <span>${ctaLabel}</span>
-        ${icon('chevronRight', 'w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5')}
+        ${icon('chevronRight', 'w-4 h-4 transition-transform group-hover:translate-x-0.5')}
       </span>
     </button>
   `;
@@ -416,6 +441,11 @@ export function bindHomeViewEvents(root) {
   });
   root.querySelector('[data-action="next-note"]')?.addEventListener('click', () => {
     store.cycleNutriNote(1);
+  });
+
+  root.querySelector('[data-action="open-smart-ai-connect"]')?.addEventListener('click', () => {
+    openProfileMcpTab();
+    store.setView('profile');
   });
 
   root.querySelector('[data-action="home-demo-signin"]')?.addEventListener('click', () => {

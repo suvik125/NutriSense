@@ -636,9 +636,26 @@ export const NUTRI_NOTES = [
 
 export const PRODUCT_INSIGHTS = {
   stats: [
-    { value: '7 Days', label: 'Adaptive meal horizon', detail: 'Monday–Sunday plans tuned to allergies & wellness' },
-    { value: '12+', label: 'Tracked macro & micro markers', detail: 'Calories, P/C/F, fiber, iron, calcium, Vit D & sodium' },
-    { value: '< 2 sec', label: 'Instant plan recalculation', detail: 'Biometrics, illness mode & food logs stay synced' },
+    {
+      value: '100+',
+      label: 'Local & Global Dishes',
+      detail: 'Search, scan, and portion everyday meals with instant nutrition breakdowns.',
+    },
+    {
+      value: '7-Day',
+      label: 'Illness-Adaptive Meal Plans',
+      detail: 'Monday–Sunday plans tuned to allergies, goals, and sick-day recovery.',
+    },
+    {
+      value: 'AI Vision',
+      label: 'Instant Photo Macro & Allergy Scan',
+      detail: 'Snap any plate to estimate calories, protein, carbs, fats, and allergens.',
+    },
+    {
+      value: 'FitJourney',
+      label: 'Guided Home & Gym Workouts',
+      detail: 'Structured routines with real exercise visuals and a live built-in timer.',
+    },
   ],
   workflow: [
     {
@@ -659,19 +676,19 @@ export const PRODUCT_INSIGHTS = {
   ],
   testimonials: [
     {
-      name: 'Maya Lin-Vasquez',
-      role: 'Endurance Cyclist · Portland',
-      quote: 'Switching from static spreadsheets to adaptive daily macro rings cut my meal prep guesswork in half while keeping iron targets steady.',
+      name: 'Rafiq Ahmed',
+      role: 'University Student (21) · Dhaka',
+      quote: 'Scanning my daily rice, curry, and snacks takes seconds, and FitJourney keeps my dorm workouts consistent even during exam weeks.',
     },
     {
-      name: 'Dr. David Okafor',
-      role: 'Physical Therapist · Chicago',
-      quote: 'The recovery meal mode is genuinely thoughtful—having gentle soup and hydration swaps ready when clients feel run down keeps compliance practical.',
+      name: 'Dr. Maya Patel',
+      role: 'Clinical Physiotherapist · London',
+      quote: 'The sick-day recovery meal mode is genuinely thoughtful—having gentle, hydrating meal swaps ready when patients feel run down makes nutrition practical.',
     },
     {
-      name: 'Hannah Lindstrom',
-      role: 'Product Engineer · Austin',
-      quote: 'Allergy conflict warnings on scanned dishes and instant LocalStorage sync make tracking dairy-free high-protein lunches effortless.',
+      name: 'Robert Miller',
+      role: 'Retired Architect (58) · Chicago',
+      quote: 'At 58, I wanted something simple without confusing jargon. Clear daily targets, allergy-safe meal swaps, and seamless sync between my phone and laptop made it effortless.',
     },
   ],
 };
