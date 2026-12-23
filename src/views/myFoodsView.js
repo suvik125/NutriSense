@@ -1,6 +1,6 @@
 import { icon, renderFoodImage } from '../components/icons.js';
 import { store } from '../state/store.js';
-import { ALLERGY_OPTIONS, HEALTH_CONDITIONS, ILLNESS_OPTIONS } from '../data/catalog.js';
+import { ILLNESS_OPTIONS } from '../data/catalog.js';
 import {
   getAllSelectableFoodProfiles,
   resolveNutritionFromKey,
@@ -163,6 +163,11 @@ export function renderMyFoodsView(state, ui) {
     const matchMeal = mealFilter === 'All' || entry.mealType === mealFilter;
     return matchQuery && matchMeal;
   });
+
+  const filteredTotalCalories = filteredLogs.reduce(
+    (sum, entry) => sum + (Number(entry.calories) || 0),
+    0
+  );
 
   // Group by dateISO
   const grouped = filteredLogs.reduce((acc, item) => {
@@ -914,36 +919,44 @@ export function renderMyFoodsView(state, ui) {
         </div>
       </section>
 
-      <!-- Bottom Grid: Searchable Food Logs + Editable Profile/Biometrics -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <!-- Food Logs -->
-        <section class="lg:col-span-7 rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-6 space-y-5">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white">Food Log History</h2>
-            <div class="relative w-full sm:w-60">
-              <span class="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400">${icon('search', 'w-4 h-4')}</span>
-              <input
-                id="food-search-input"
-                type="search"
-                value="${esc(ui.foodFilter?.query || '')}"
-                placeholder="Search logged meals..."
-                aria-label="Search logged meals"
-                class="w-full pl-9 pr-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-[#B8F527]"
-              />
-            </div>
+      <!-- Full-Width Food Log History -->
+      <section
+        id="myfoods-log-history"
+        class="w-full rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-7 space-y-5 shadow-sm"
+      >
+        <!-- Header Row: Title on Left, Wider Search Input on Right -->
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <h2 class="font-display text-xl sm:text-2xl font-bold text-zinc-950 dark:text-white">
+            Food Log History
+          </h2>
+          <div class="relative w-full sm:w-80 md:w-96">
+            <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400">
+              ${icon('search', 'w-4 h-4')}
+            </span>
+            <input
+              id="food-search-input"
+              type="search"
+              value="${esc(ui.foodFilter?.query || '')}"
+              placeholder="Search logged meals..."
+              aria-label="Search logged meals"
+              class="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl bg-zinc-50 dark:bg-[#1B1E25] border border-zinc-200 dark:border-[#2B2E36] text-sm text-zinc-950 dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus:border-[#658C0A] dark:focus:border-[#B8F527] focus:ring-2 focus:ring-[#B8F527]/25 transition-all"
+            />
           </div>
+        </div>
 
-          <div class="flex items-center gap-1.5 overflow-x-auto pb-1">
+        <!-- Filter Pills Row + Subtle Right Summary -->
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
             ${['All', 'Breakfast', 'Lunch', 'Snack', 'Dinner']
               .map(
                 (tab) => `
               <button
                 type="button"
                 data-food-filter="${tab}"
-                class="px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                class="min-h-[42px] px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap shrink-0 transition-colors ${
                   mealFilter === tab
-                    ? 'bg-[#B8F527] text-zinc-950'
-                    : 'bg-zinc-100 dark:bg-[#1C1F25] text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-[#252830]'
+                    ? 'bg-[#B8F527] text-zinc-950 shadow-sm'
+                    : 'bg-zinc-100 dark:bg-[#1C1F25] text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-[#252830]'
                 }"
               >${tab}</button>
             `
@@ -951,164 +964,105 @@ export function renderMyFoodsView(state, ui) {
               .join('')}
           </div>
 
-          ${
-            sortedDates.length === 0
-              ? `
-            <div class="py-12 px-4 text-center space-y-3 rounded-2xl bg-zinc-50 dark:bg-[#17191E] border border-dashed border-zinc-200 dark:border-[#292D36]">
-              <p class="text-sm font-semibold text-zinc-900 dark:text-white">
-                ${state.foodLogs.length === 0 ? 'No foods logged yet' : 'No logged foods match your filter'}
-              </p>
-              <p class="text-xs text-zinc-500 dark:text-zinc-400">
-                Analyze a meal photo or log a planned dish to track daily macros.
-              </p>
-              <div class="flex justify-center gap-2 pt-1">
-                ${
-                  state.foodLogs.length > 0
-                    ? `<button type="button" data-action="clear-food-filter" class="px-4 py-2 rounded-full border border-zinc-300 dark:border-[#2D313B] text-xs font-semibold text-zinc-700 dark:text-zinc-200">Clear Filters</button>`
-                    : ''
-                }
-                <button type="button" data-nav="scanner" class="px-4 py-2 rounded-full bg-[#B8F527] text-zinc-950 text-xs font-semibold">Scan Food Photo</button>
-              </div>
+          <p class="text-sm font-mono-num font-semibold text-zinc-600 dark:text-zinc-300 shrink-0">
+            ${filteredLogs.length} ${filteredLogs.length === 1 ? 'meal' : 'meals'} · <span class="text-[#4D7C0F] dark:text-[#B8F527]">${formatNumber(filteredTotalCalories)} kcal</span>
+          </p>
+        </div>
+
+        ${
+          sortedDates.length === 0
+            ? `
+          <div class="py-12 px-5 text-center space-y-3 rounded-2xl bg-zinc-50 dark:bg-[#17191E] border border-dashed border-zinc-200 dark:border-[#292D36]">
+            <p class="text-base font-bold text-zinc-900 dark:text-white">
+              ${state.foodLogs.length === 0 ? 'No foods logged yet' : 'No logged foods match your filter'}
+            </p>
+            <p class="text-sm text-zinc-600 dark:text-zinc-400">
+              Analyze a meal photo or log a planned dish to track daily macros.
+            </p>
+            <div class="flex flex-wrap justify-center gap-2.5 pt-1">
+              ${
+                state.foodLogs.length > 0
+                  ? `<button type="button" data-action="clear-food-filter" class="min-h-[44px] px-5 py-2 rounded-full border border-zinc-300 dark:border-[#2D313B] text-sm font-semibold text-zinc-800 dark:text-zinc-200 hover:border-[#B8F527] transition-colors">Clear Filters</button>`
+                  : ''
+              }
+              <button type="button" data-nav="scanner" class="min-h-[44px] px-5 py-2 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-sm font-bold transition-colors">Scan Food Photo</button>
             </div>
-          `
-              : `
-            <div class="space-y-5">
-              ${sortedDates
-                .map(
-                  (dateISO) => `
+          </div>
+        `
+            : `
+          <div class="space-y-6">
+            ${sortedDates
+              .map((dateISO) => {
+                const dayEntries = grouped[dateISO];
+                const dayKcal = dayEntries.reduce((s, e) => s + (Number(e.calories) || 0), 0);
+                return `
+              <div class="space-y-3">
+                <div class="flex items-center justify-between gap-2 px-1">
+                  <h3 class="text-sm font-bold text-zinc-700 dark:text-zinc-200">${formatDateGroup(dateISO)}</h3>
+                  <span class="text-sm font-mono-num text-zinc-500 dark:text-zinc-400">
+                    ${dayEntries.length} ${dayEntries.length === 1 ? 'item' : 'items'} · ${formatNumber(dayKcal)} kcal
+                  </span>
+                </div>
+
                 <div class="space-y-2.5">
-                  <h3 class="text-xs font-semibold text-zinc-500 dark:text-zinc-400">${formatDateGroup(dateISO)}</h3>
-                  <div class="space-y-2.5">
-                    ${grouped[dateISO]
-                      .map(
-                        (entry) => `
-                      <div class="p-3 rounded-2xl bg-zinc-50 dark:bg-[#181A20] border border-zinc-200/70 dark:border-[#252831] flex items-center gap-3.5">
-                        <div class="w-14 h-14 rounded-xl overflow-hidden shrink-0">
+                  ${dayEntries
+                    .map(
+                      (entry) => `
+                    <div class="p-3.5 sm:p-4 rounded-2xl bg-zinc-50 dark:bg-[#181B22] border border-zinc-200/80 dark:border-[#262A34] hover:border-zinc-300 dark:hover:border-[#343946] transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+                      <!-- Left: Thumbnail + Meal Title + Slot/Time/Source -->
+                      <div class="flex items-center gap-3.5 min-w-0 flex-1">
+                        <div class="w-14 h-14 rounded-xl overflow-hidden shrink-0 border border-zinc-200/70 dark:border-[#2A2E38]">
                           ${renderFoodImage(entry.image, entry.name, 'w-full h-full object-cover')}
                         </div>
-                        <div class="flex-1 min-w-0">
-                          <div class="flex items-center justify-between gap-2">
-                            <p class="text-sm font-semibold text-zinc-950 dark:text-white truncate">${esc(entry.name)}</p>
-                            <span class="font-mono-num text-xs font-bold text-zinc-900 dark:text-[#B8F527] shrink-0">${Number(entry.calories) || 0} kcal</span>
-                          </div>
-                          <p class="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+                        <div class="min-w-0 flex-1">
+                          <p class="text-base font-bold text-zinc-950 dark:text-white leading-snug line-clamp-2 lg:truncate">
+                            ${esc(entry.name)}
+                          </p>
+                          <p class="text-sm text-zinc-600 dark:text-zinc-400 mt-0.5 truncate">
                             ${esc(entry.mealType)} · ${esc(entry.timeLabel)} · ${esc(entry.source)}
                           </p>
-                          <p class="text-[11px] font-mono-num text-zinc-600 dark:text-zinc-300 mt-1">
-                            P ${Number(entry.proteinG) || 0}g · C ${Number(entry.carbsG) || 0}g · F ${Number(entry.fatG) || 0}g
-                          </p>
                         </div>
-                        <button
-                          type="button"
-                          data-delete-log="${esc(entry.id)}"
-                          aria-label="Delete ${esc(entry.name)}"
-                          class="w-9 h-9 rounded-full flex items-center justify-center text-zinc-400 hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0"
-                        >${icon('trash', 'w-4 h-4')}</button>
                       </div>
-                    `
-                      )
-                      .join('')}
-                  </div>
+
+                      <!-- Middle / Right: Macro Badges + Neon Lime Calories + Delete Action -->
+                      <div class="flex flex-wrap sm:flex-nowrap items-center justify-between lg:justify-end gap-3 sm:gap-5 shrink-0">
+                        <div class="flex flex-wrap items-center gap-2">
+                          <span class="px-2.5 py-1 rounded-lg bg-[#22C55E]/15 text-emerald-800 dark:text-emerald-300 font-mono-num text-sm font-semibold whitespace-nowrap">
+                            P ${Number(entry.proteinG) || 0}g
+                          </span>
+                          <span class="px-2.5 py-1 rounded-lg bg-[#38BDF8]/15 text-sky-800 dark:text-sky-300 font-mono-num text-sm font-semibold whitespace-nowrap">
+                            C ${Number(entry.carbsG) || 0}g
+                          </span>
+                          <span class="px-2.5 py-1 rounded-lg bg-[#F59E0B]/15 text-amber-800 dark:text-amber-300 font-mono-num text-sm font-semibold whitespace-nowrap">
+                            F ${Number(entry.fatG) || 0}g
+                          </span>
+                        </div>
+
+                        <div class="flex items-center gap-3 sm:gap-4 shrink-0 ml-auto sm:ml-0">
+                          <span class="font-mono-num text-base sm:text-lg font-extrabold text-[#4D7C0F] dark:text-[#B8F527] whitespace-nowrap sm:min-w-[92px] text-right">
+                            ${formatNumber(Number(entry.calories) || 0)} kcal
+                          </span>
+                          <button
+                            type="button"
+                            data-delete-log="${esc(entry.id)}"
+                            aria-label="Delete ${esc(entry.name)}"
+                            class="min-w-[42px] min-h-[42px] w-11 h-11 rounded-xl flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-red-500 hover:bg-red-500/10 transition-colors shrink-0"
+                          >${icon('trash', 'w-4 h-4')}</button>
+                        </div>
+                      </div>
+                    </div>
+                  `
+                    )
+                    .join('')}
                 </div>
-              `
-                )
-                .join('')}
-            </div>
-          `
-          }
-        </section>
-
-        <!-- Editable Profile, Biometrics, Conditions & Allergies -->
-        <section class="lg:col-span-5 rounded-3xl bg-white dark:bg-[#131518] border border-zinc-200 dark:border-[#24272F] p-5 sm:p-6 space-y-5">
-          <div>
-            <h2 class="font-display text-xl font-bold text-zinc-950 dark:text-white">Profile &amp; Biometrics</h2>
-            <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">Updates targets and allergy filters across all screens.</p>
+              </div>
+            `;
+              })
+              .join('')}
           </div>
-
-          <form id="profile-edit-form" class="space-y-4">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label for="prof-name" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Display Name</label>
-                <input id="prof-name" name="name" type="text" value="${esc(state.profile.name)}" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs text-zinc-900 dark:text-white" />
-              </div>
-              <div>
-                <label for="prof-age" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Age (yrs)</label>
-                <input id="prof-age" name="age" type="number" step="1" min="13" max="100" value="${state.profile.biometrics.age || 29}" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs font-mono-num text-zinc-900 dark:text-white" />
-              </div>
-              <div>
-                <label for="prof-weight" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Weight (kg)</label>
-                <input id="prof-weight" name="weightKg" type="number" step="0.5" min="35" max="250" value="${state.profile.biometrics.weightKg}" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs font-mono-num text-zinc-900 dark:text-white" />
-              </div>
-              <div>
-                <label for="prof-height" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Height (cm)</label>
-                <input id="prof-height" name="heightCm" type="number" step="0.5" min="110" max="230" value="${state.profile.biometrics.heightCm}" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs font-mono-num text-zinc-900 dark:text-white" />
-              </div>
-              <div>
-                <label for="prof-activity" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Activity Level</label>
-                <select id="prof-activity" name="activityLevel" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs text-zinc-900 dark:text-white">
-                  <option value="sedentary" ${state.profile.biometrics.activityLevel === 'sedentary' ? 'selected' : ''}>Sedentary</option>
-                  <option value="light" ${state.profile.biometrics.activityLevel === 'light' ? 'selected' : ''}>Lightly Active</option>
-                  <option value="moderate" ${(state.profile.biometrics.activityLevel || 'moderate') === 'moderate' ? 'selected' : ''}>Moderately Active</option>
-                  <option value="very" ${state.profile.biometrics.activityLevel === 'very' ? 'selected' : ''}>Very Active</option>
-                  <option value="athlete" ${state.profile.biometrics.activityLevel === 'athlete' ? 'selected' : ''}>Athlete</option>
-                </select>
-              </div>
-              <div>
-                <label for="prof-goal" class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1">Goal</label>
-                <select id="prof-goal" name="goal" class="w-full px-3 py-2 rounded-xl bg-zinc-50 dark:bg-[#1B1D23] border border-zinc-200 dark:border-[#2B2E36] text-xs text-zinc-900 dark:text-white">
-                  <option value="lose" ${state.profile.biometrics.goal === 'lose' ? 'selected' : ''}>Fat Loss</option>
-                  <option value="maintain" ${state.profile.biometrics.goal === 'maintain' ? 'selected' : ''}>Maintenance</option>
-                  <option value="recomp" ${state.profile.biometrics.goal === 'recomp' ? 'selected' : ''}>Body Recomp</option>
-                  <option value="gain" ${state.profile.biometrics.goal === 'gain' ? 'selected' : ''}>Lean Gain</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <span class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1.5">Health Conditions</span>
-              <div class="flex flex-wrap gap-1.5">
-                ${HEALTH_CONDITIONS.map((c) => {
-                  const active = state.profile.healthConditions.includes(c);
-                  return `
-                    <label class="cursor-pointer px-2.5 py-1 rounded-lg text-[11px] font-medium border ${
-                      active
-                        ? 'bg-[#B8F527]/15 text-[#658C0A] dark:text-[#B8F527] border-[#B8F527]/60'
-                        : 'bg-zinc-50 dark:bg-[#1B1D23] text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-[#2B2E36]'
-                    }">
-                      <input type="checkbox" name="conditions" value="${c}" ${active ? 'checked' : ''} class="sr-only" />
-                      <span>${c}</span>
-                    </label>
-                  `;
-                }).join('')}
-              </div>
-            </div>
-
-            <div>
-              <span class="block text-xs font-medium text-zinc-600 dark:text-zinc-300 mb-1.5">Allergies</span>
-              <div class="flex flex-wrap gap-1.5">
-                ${ALLERGY_OPTIONS.map((a) => {
-                  const active = state.profile.allergies.includes(a);
-                  return `
-                    <label class="cursor-pointer px-2.5 py-1 rounded-lg text-[11px] font-medium border ${
-                      active
-                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/60'
-                        : 'bg-zinc-50 dark:bg-[#1B1D23] text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-[#2B2E36]'
-                    }">
-                      <input type="checkbox" name="allergies" value="${a}" ${active ? 'checked' : ''} class="sr-only" />
-                      <span>${a}</span>
-                    </label>
-                  `;
-                }).join('')}
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              class="w-full py-2.5 rounded-full bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-bold transition-colors"
-            >Save Profile Changes</button>
-          </form>
-        </section>
-      </div>
+        `
+        }
+      </section>
     </div>
   `;
 }
@@ -1605,58 +1559,5 @@ export function bindMyFoodsViewEvents(root) {
     } else {
       showToast('No safe non-zero dishes to log', 'warning');
     }
-  });
-
-  // Instant visual toggle on checkbox labels inside profile form
-  root.querySelectorAll('#profile-edit-form input[type="checkbox"]').forEach((cb) =>
-    cb.addEventListener('change', () => {
-      const form = root.querySelector('#profile-edit-form');
-      if (!form) return;
-      const conditions = Array.from(form.querySelectorAll('input[name="conditions"]:checked')).map(
-        (i) => i.value
-      );
-      const allergies = Array.from(form.querySelectorAll('input[name="allergies"]:checked')).map(
-        (i) => i.value
-      );
-      store.saveProfileAndTargets({
-        name: form.name.value.trim() || store.getState().profile.name,
-        biometrics: {
-          age: Number(form.age?.value) || store.getState().profile.biometrics.age || 29,
-          weightKg: Number(form.weightKg.value) || store.getState().profile.biometrics.weightKg,
-          heightCm: Number(form.heightCm.value) || store.getState().profile.biometrics.heightCm,
-          activityLevel:
-            form.activityLevel?.value || store.getState().profile.biometrics.activityLevel || 'moderate',
-          goal: form.goal.value,
-        },
-        healthConditions: conditions,
-        allergies,
-      });
-      showToast('Updated profile filters & portion recommendations');
-    })
-  );
-
-  root.querySelector('#profile-edit-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const conditions = Array.from(form.querySelectorAll('input[name="conditions"]:checked')).map(
-      (i) => i.value
-    );
-    const allergies = Array.from(form.querySelectorAll('input[name="allergies"]:checked')).map(
-      (i) => i.value
-    );
-    store.saveProfileAndTargets({
-      name: form.name.value.trim() || store.getState().profile.name,
-      biometrics: {
-        age: Number(form.age?.value) || store.getState().profile.biometrics.age || 29,
-        weightKg: Number(form.weightKg.value) || 75,
-        heightCm: Number(form.heightCm.value) || 175,
-        activityLevel:
-          form.activityLevel?.value || store.getState().profile.biometrics.activityLevel || 'moderate',
-        goal: form.goal.value,
-      },
-      healthConditions: conditions,
-      allergies,
-    });
-    showToast('Saved profile & recalculated portion targets');
   });
 }
