@@ -250,6 +250,17 @@ window.addEventListener('keydown', (e) => {
       closeRecipeItemsModal();
       return;
     }
+    if (ui.plannerRag?.modalOpen) {
+      document.body.style.overflow = '';
+      store.setUI({
+        plannerRag: {
+          ...ui.plannerRag,
+          modalOpen: false,
+          modalAllergyDrawerOpen: false,
+        },
+      });
+      return;
+    }
     if (ui.logoutConfirmOpen) {
       requestCloseLogoutModal();
       return;

@@ -67,7 +67,7 @@ export function renderRecipeItemsModal(_state, ui) {
   return `
     <div
       id="recipe-items-backdrop"
-      class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 modal-backdrop-enter"
+      class="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 modal-backdrop-enter"
       role="dialog"
       aria-modal="true"
       aria-labelledby="recipe-modal-title"

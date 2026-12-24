@@ -645,6 +645,10 @@ class NutriStore {
         selectedFoodId: 'egg_curry',
         mealSlot: 'Lunch',
         allergyDrawerOpen: false,
+        modalAllergyDrawerOpen: false,
+        modalOpen: false,
+        dropdownOpen: false,
+        didYouMeanQuery: '',
       },
       myFoodsAdvisor: {
         mealSlot: 'Lunch',
