@@ -1,6 +1,7 @@
 // src/components/ragChatbot.js
 // Flagship NutriSense AI Copilot UI:
-// - 1-line glassmorphic header with live status & Export PDF dropdown
+// - Gemini-inspired collapsible Chat History Sidebar (Desktop Full-Page) & Slide-Over Drawer (Floating & Mobile)
+// - 1-line glassmorphic header with History toggle, quick New Chat, live status & Export PDF dropdown
 // - Center-stage AI Welcome Hub with ambient glow & 2x2 color-coded prompt cards
 // - Refined conversation thread with AI avatar, Copy button & action confirmation pills
 // - Elevated Floating-Pill multi-line composer
@@ -24,6 +25,12 @@ import {
   saveChatbotSize,
   shouldIgnoreChatbotDoubleClick,
 } from '../utils/chatbotLayout.js';
+import {
+  filterChatSessions,
+  groupChatSessionsByDate,
+} from '../utils/chatSessions.js';
+
+const CHAT_SIDEBAR_DESKTOP_BREAKPOINT = 900;
 
 // Preserve user's unsent text across full-app re-renders (e.g. 30s reminder timer)
 let chatInputDraft = '';
@@ -237,11 +244,15 @@ function formatChatMarkdown(rawText) {
   return htmlParts.join('');
 }
 
-function renderAiAvatar(sizeClass = 'w-8 h-8 rounded-xl', iconClass = 'w-4 h-4') {
+function renderAiAvatar(
+  sizeClass = 'w-8 h-8 rounded-xl',
+  iconClass = 'w-4 h-4',
+  displayClass = 'inline-flex'
+) {
   return `
     <span
       aria-hidden="true"
-      class="${sizeClass} bg-gradient-to-br from-emerald-500/20 via-[#B8FF2C]/25 to-sky-400/15 border border-[#658C0A]/30 dark:border-[#B8FF2C]/35 shadow-[0_0_18px_rgba(184,255,44,0.18)] text-[#4F7006] dark:text-[#B8FF2C] inline-flex items-center justify-center shrink-0"
+      class="${sizeClass} ${displayClass} bg-gradient-to-br from-emerald-500/20 via-[#B8FF2C]/25 to-sky-400/15 border border-[#658C0A]/30 dark:border-[#B8FF2C]/35 shadow-[0_0_18px_rgba(184,255,44,0.18)] text-[#4F7006] dark:text-[#B8FF2C] items-center justify-center shrink-0"
     >
       ${icon('sparkles', iconClass)}
     </span>
@@ -329,7 +340,7 @@ function renderResizeHandles() {
       aria-orientation="vertical"
       aria-label="Resize chatbot width"
       title="Drag to resize width"
-      class="hidden md:flex items-center justify-start absolute top-4 bottom-4 left-0 w-2 z-30 cursor-ew-resize group touch-none"
+      class="hidden md:flex items-center justify-start absolute top-4 bottom-4 left-0 w-2 z-40 cursor-ew-resize group touch-none"
     >
       <span class="w-[2.5px] h-14 rounded-full bg-transparent group-hover:bg-[#658C0A]/75 dark:group-hover:bg-[#B8FF2C]/80 transition-colors ml-[1px]"></span>
     </div>
@@ -340,7 +351,7 @@ function renderResizeHandles() {
       aria-orientation="horizontal"
       aria-label="Resize chatbot height"
       title="Drag to resize height"
-      class="hidden md:flex items-start justify-center absolute left-4 right-4 top-0 h-2 z-30 cursor-ns-resize group touch-none"
+      class="hidden md:flex items-start justify-center absolute left-4 right-4 top-0 h-2 z-40 cursor-ns-resize group touch-none"
     >
       <span class="h-[2.5px] w-14 rounded-full bg-transparent group-hover:bg-[#658C0A]/75 dark:group-hover:bg-[#B8FF2C]/80 transition-colors mt-[1px]"></span>
     </div>
@@ -350,13 +361,335 @@ function renderResizeHandles() {
       role="separator"
       aria-label="Drag to resize chatbot width and height"
       title="Drag to resize · Double-click panel for full screen"
-      class="hidden md:flex items-start justify-start absolute top-0 left-0 w-[18px] h-[18px] z-40 cursor-nwse-resize rounded-tl-3xl pl-[5px] pt-[5px] text-zinc-400/75 dark:text-zinc-500/80 hover:text-[#658C0A] dark:hover:text-[#B8FF2C] transition-colors group touch-none"
+      class="hidden md:flex items-start justify-start absolute top-0 left-0 w-[18px] h-[18px] z-50 cursor-nwse-resize rounded-tl-3xl pl-[5px] pt-[5px] text-zinc-400/75 dark:text-zinc-500/80 hover:text-[#658C0A] dark:hover:text-[#B8FF2C] transition-colors group touch-none"
     >
       <svg class="w-3 h-3 pointer-events-none" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
         <line x1="2" y1="8.5" x2="8.5" y2="2"></line>
         <line x1="2" y1="4.8" x2="4.8" y2="2"></line>
       </svg>
     </div>
+  `;
+}
+
+function renderChatHistoryListHtml(state, ui, queryOverride = null) {
+  const sessions = Array.isArray(state.chatSessions) ? state.chatSessions : [];
+  const activeId = state.activeChatSessionId || null;
+  const query = queryOverride !== null ? queryOverride : ui.chatSearchQuery || '';
+  const renamingId = ui.chatRenamingSessionId || null;
+  const deletingId = ui.chatDeletingSessionId || null;
+
+  if (ui.chatSessionsLoading && sessions.length === 0) {
+    return `
+      <div class="px-2 py-2 space-y-2" aria-busy="true" aria-label="Loading chat history">
+        <div class="h-3 w-16 rounded bg-zinc-200 dark:bg-white/[0.08] animate-pulse mx-2"></div>
+        <div class="h-9 rounded-xl bg-zinc-200/80 dark:bg-white/[0.06] animate-pulse"></div>
+        <div class="h-9 rounded-xl bg-zinc-200/70 dark:bg-white/[0.05] animate-pulse"></div>
+        <div class="h-9 rounded-xl bg-zinc-200/60 dark:bg-white/[0.04] animate-pulse"></div>
+      </div>
+    `;
+  }
+
+  if (sessions.length === 0) {
+    return `
+      <div class="px-4 py-8 text-center">
+        <div class="w-9 h-9 mx-auto rounded-xl bg-zinc-200/70 dark:bg-white/[0.06] text-zinc-500 dark:text-zinc-400 flex items-center justify-center mb-2.5">
+          ${icon('message', 'w-4 h-4')}
+        </div>
+        <p class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">No saved chats yet</p>
+        <p class="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
+          Send a message to start your first saved conversation.
+        </p>
+      </div>
+    `;
+  }
+
+  const filtered = filterChatSessions(sessions, query);
+  if (filtered.length === 0) {
+    return `
+      <div class="px-4 py-8 text-center">
+        <p class="text-xs font-semibold text-zinc-700 dark:text-zinc-300">No matching chats</p>
+        <p class="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1 truncate">
+          No results for “${escapeHtml(query.trim())}”
+        </p>
+      </div>
+    `;
+  }
+
+  const groups = groupChatSessionsByDate(filtered);
+
+  return groups
+    .map(
+      (group, gIdx) => `
+      <div class="${gIdx === 0 ? 'pt-0.5' : 'pt-3'}">
+        <div class="px-2.5 pb-1 text-[11px] font-semibold tracking-wide text-zinc-500 dark:text-zinc-400 select-none">
+          ${escapeHtml(group.label)}
+        </div>
+        <div class="space-y-0.5">
+          ${group.items
+            .map((session) => {
+              const sid = escapeHtml(session.id);
+              const isActive = activeId === session.id;
+              const isRenaming = renamingId === session.id;
+              const isDeleting = deletingId === session.id;
+
+              if (isRenaming) {
+                return `
+                  <div
+                    data-chat-session-row="${sid}"
+                    class="flex items-center gap-1 px-2 py-1 rounded-xl bg-white dark:bg-white/[0.08] border border-[#658C0A] dark:border-[#B8FF2C]/60 shadow-sm min-h-[40px]"
+                  >
+                    <input
+                      type="text"
+                      data-chat-rename-input="${sid}"
+                      value="${escapeHtml(session.title)}"
+                      maxlength="80"
+                      aria-label="Rename chat title"
+                      class="flex-1 min-w-0 bg-transparent text-xs font-medium text-zinc-950 dark:text-white focus:outline-none px-1 py-1"
+                    />
+                    <button
+                      type="button"
+                      data-chat-rename-save="${sid}"
+                      aria-label="Save title"
+                      title="Save (Enter)"
+                      class="w-7 h-7 rounded-lg bg-[#B8FF2C] hover:bg-[#A8E51B] text-zinc-950 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    >${icon('check', 'w-3.5 h-3.5')}</button>
+                    <button
+                      type="button"
+                      data-chat-rename-cancel
+                      aria-label="Cancel rename"
+                      title="Cancel (Esc)"
+                      class="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-white/[0.08] hover:bg-zinc-200 dark:hover:bg-white/[0.14] text-zinc-600 dark:text-zinc-300 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    >${icon('x', 'w-3.5 h-3.5')}</button>
+                  </div>
+                `;
+              }
+
+              if (isDeleting) {
+                return `
+                  <div
+                    data-chat-session-row="${sid}"
+                    class="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/30 min-h-[40px]"
+                  >
+                    <span class="text-[11.5px] font-semibold text-rose-700 dark:text-rose-300 truncate">
+                      Delete chat?
+                    </span>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        data-chat-delete-confirm="${sid}"
+                        aria-label="Confirm delete chat"
+                        title="Confirm delete"
+                        class="w-7 h-7 rounded-lg bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center cursor-pointer transition-colors"
+                      >${icon('check', 'w-3.5 h-3.5')}</button>
+                      <button
+                        type="button"
+                        data-chat-delete-cancel
+                        aria-label="Cancel delete"
+                        title="Cancel"
+                        class="w-7 h-7 rounded-lg bg-white/80 dark:bg-white/[0.08] hover:bg-zinc-200 dark:hover:bg-white/[0.14] text-zinc-700 dark:text-zinc-200 flex items-center justify-center cursor-pointer transition-colors"
+                      >${icon('x', 'w-3.5 h-3.5')}</button>
+                    </div>
+                  </div>
+                `;
+              }
+
+              const rowActiveClass = isActive
+                ? 'bg-emerald-500/[0.12] dark:bg-[#B8FF2C]/[0.12] border-emerald-600/25 dark:border-[#B8FF2C]/30 text-zinc-950 dark:text-white font-semibold'
+                : 'border-transparent text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-white/[0.06] hover:text-zinc-950 dark:hover:text-white';
+
+              const actionsVisibilityClass = isActive
+                ? 'opacity-100'
+                : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100';
+
+              return `
+                <div
+                  data-chat-session-row="${sid}"
+                  class="group relative flex items-center gap-1 rounded-xl border ${rowActiveClass} transition-colors min-h-[40px]"
+                >
+                  <button
+                    type="button"
+                    data-chat-select-session="${sid}"
+                    title="${escapeHtml(session.title)}"
+                    aria-current="${isActive ? 'true' : 'false'}"
+                    class="flex-1 min-w-0 text-left px-2.5 py-2 text-[12.5px] leading-snug truncate cursor-pointer focus:outline-none"
+                  >
+                    ${escapeHtml(session.title)}
+                  </button>
+                  <div class="flex items-center gap-0.5 pr-1 shrink-0 ${actionsVisibilityClass} transition-opacity">
+                    <button
+                      type="button"
+                      data-chat-rename-start="${sid}"
+                      aria-label="Rename chat"
+                      title="Rename"
+                      class="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-300/60 dark:hover:bg-white/[0.10] cursor-pointer transition-colors"
+                    >${icon('pencil', 'w-3.5 h-3.5')}</button>
+                    <button
+                      type="button"
+                      data-chat-delete-ask="${sid}"
+                      aria-label="Delete chat"
+                      title="Delete"
+                      class="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/12 cursor-pointer transition-colors"
+                    >${icon('trash', 'w-3.5 h-3.5')}</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `
+    )
+    .join('');
+}
+
+function renderChatHistorySidebar(state, ui, { mode = 'sidebar' } = {}) {
+  const sessions = Array.isArray(state.chatSessions) ? state.chatSessions : [];
+  const isCloud = state.chatStorageMode === 'cloud';
+  const searchOpen = Boolean(ui.chatSearchOpen);
+  const searchQuery = String(ui.chatSearchQuery || '');
+  const isDrawer = mode === 'drawer';
+
+  return `
+    <aside
+      data-chat-history-surface="true"
+      data-chat-history-mode="${mode}"
+      aria-label="Chat history"
+      class="h-full flex flex-col overflow-hidden ${
+        isDrawer
+          ? 'w-[min(276px,84%)] bg-white/95 dark:bg-[#11151E]/95 backdrop-blur-xl border-r border-zinc-200/90 dark:border-white/[0.10] shadow-[16px_0_48px_rgba(15,23,42,0.22)] dark:shadow-[20px_0_56px_rgba(0,0,0,0.72)]'
+          : 'w-[264px] shrink-0 bg-zinc-100/90 dark:bg-[#0D1017] border-r border-zinc-200/85 dark:border-white/[0.08]'
+      }"
+    >
+      <!-- Top Row: Collapse/Close Toggle + Title + Search Toggle -->
+      <div class="shrink-0 px-3 pt-3 pb-2 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            data-action="${isDrawer ? 'close-chat-drawer' : 'toggle-chat-sidebar'}"
+            aria-label="${isDrawer ? 'Close chat history' : 'Collapse chat history sidebar'}"
+            title="${isDrawer ? 'Close chat history' : 'Collapse sidebar'}"
+            class="w-9 h-9 rounded-xl flex items-center justify-center bg-zinc-200/70 dark:bg-white/[0.06] hover:bg-zinc-200 dark:hover:bg-white/[0.12] border border-zinc-300/70 dark:border-white/[0.08] text-zinc-700 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer shrink-0"
+          >${icon('panelLeft', 'w-4 h-4')}</button>
+          <span class="font-display text-xs font-bold tracking-tight text-zinc-900 dark:text-white truncate">
+            Chat History
+          </span>
+        </div>
+
+        <button
+          type="button"
+          data-action="toggle-chat-search"
+          aria-label="Search chats"
+          aria-pressed="${searchOpen ? 'true' : 'false'}"
+          title="Search chats"
+          class="w-9 h-9 rounded-xl flex items-center justify-center ${
+            searchOpen
+              ? 'bg-emerald-500/15 dark:bg-[#B8FF2C]/15 border-emerald-600/30 dark:border-[#B8FF2C]/35 text-emerald-700 dark:text-[#B8FF2C]'
+              : 'bg-transparent hover:bg-zinc-200/70 dark:hover:bg-white/[0.08] border-transparent text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white'
+          } border transition-colors cursor-pointer shrink-0"
+        >${icon('search', 'w-4 h-4')}</button>
+      </div>
+
+      <!-- Optional Expandable Live Search Input -->
+      ${
+        searchOpen
+          ? `
+            <div class="shrink-0 px-3 pb-2">
+              <div class="relative flex items-center">
+                <span class="pointer-events-none absolute left-2.5 text-zinc-400 dark:text-zinc-500">
+                  ${icon('search', 'w-3.5 h-3.5')}
+                </span>
+                <input
+                  type="text"
+                  data-chat-history-search="true"
+                  value="${escapeHtml(searchQuery)}"
+                  placeholder="Search chats..."
+                  aria-label="Search saved chats"
+                  class="w-full h-9 pl-8 pr-8 rounded-xl bg-white dark:bg-white/[0.06] border border-zinc-200 dark:border-white/[0.10] focus:border-[#658C0A] dark:focus:border-[#B8FF2C]/60 focus:outline-none text-xs text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
+                />
+                <button
+                  type="button"
+                  data-action="clear-chat-search"
+                  aria-label="Clear search"
+                  class="${
+                    searchQuery ? 'flex' : 'hidden'
+                  } absolute right-1.5 w-6 h-6 rounded-md items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                >${icon('x', 'w-3.5 h-3.5')}</button>
+              </div>
+            </div>
+          `
+          : ''
+      }
+
+      <!-- Primary Action: Full-Width New Chat Button -->
+      <div class="shrink-0 px-3 pb-2.5">
+        <button
+          type="button"
+          data-action="new-chat-session"
+          class="w-full min-h-[40px] px-3 rounded-xl bg-white dark:bg-white/[0.05] hover:bg-emerald-500/[0.08] dark:hover:bg-[#B8FF2C]/[0.10] border border-zinc-200/90 dark:border-white/[0.10] hover:border-emerald-600/35 dark:hover:border-[#B8FF2C]/40 text-zinc-900 dark:text-white text-xs font-semibold inline-flex items-center gap-2.5 shadow-xs dark:shadow-none transition-colors cursor-pointer"
+        >
+          <span class="text-[#587B07] dark:text-[#B8FF2C] inline-flex items-center justify-center shrink-0">
+            ${icon('squarePen', 'w-4 h-4')}
+          </span>
+          <span>New chat</span>
+        </button>
+      </div>
+
+      <!-- Scrollable Grouped Chat List -->
+      <div
+        data-chat-history-list="true"
+        class="flex-1 min-h-0 overflow-y-auto px-2.5 pb-3 scanner-thin-scroll"
+      >
+        ${renderChatHistoryListHtml(state, ui)}
+      </div>
+
+      <!-- Sidebar Footer: Clear All History + Sync Indicator -->
+      <div class="shrink-0 px-3 py-2.5 border-t border-zinc-200/80 dark:border-white/[0.08] space-y-2 bg-zinc-100/60 dark:bg-black/20">
+        ${
+          sessions.length > 0
+            ? ui.chatConfirmClearAll
+              ? `
+                <div class="p-2 rounded-xl bg-rose-500/10 border border-rose-500/30 space-y-1.5">
+                  <p class="text-[11px] font-semibold text-rose-700 dark:text-rose-300 leading-snug">
+                    Delete all ${sessions.length} saved chat${sessions.length === 1 ? '' : 's'}?
+                  </p>
+                  <div class="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-action="chat-clear-all-confirm"
+                      class="flex-1 min-h-[30px] px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold cursor-pointer transition-colors"
+                    >Delete all</button>
+                    <button
+                      type="button"
+                      data-action="chat-clear-all-cancel"
+                      class="min-h-[30px] px-2.5 rounded-lg bg-white dark:bg-white/[0.08] hover:bg-zinc-200 dark:hover:bg-white/[0.14] text-zinc-700 dark:text-zinc-200 text-[11px] font-medium cursor-pointer transition-colors"
+                    >Cancel</button>
+                  </div>
+                </div>
+              `
+              : `
+                <button
+                  type="button"
+                  data-action="chat-clear-all-ask"
+                  class="w-full min-h-[34px] px-2.5 rounded-xl hover:bg-rose-500/10 text-zinc-600 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 text-[11.5px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  ${icon('trash', 'w-3.5 h-3.5 shrink-0')}
+                  <span>Clear all history</span>
+                </button>
+              `
+            : ''
+        }
+
+        <div class="px-2 flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+          <span class="inline-flex items-center gap-1.5 min-w-0 truncate">
+            ${icon(isCloud ? 'cloud' : 'hardDrive', `w-3.5 h-3.5 shrink-0 ${isCloud ? 'text-emerald-600 dark:text-[#4ADE80]' : 'text-zinc-400 dark:text-zinc-500'}`)}
+            <span class="truncate">${isCloud ? 'Synced to Cloud' : 'Saved Locally'}</span>
+          </span>
+          <span class="tabular-nums text-[10.5px] text-zinc-400 dark:text-zinc-500 shrink-0">
+            ${sessions.length} ${sessions.length === 1 ? 'chat' : 'chats'}
+          </span>
+        </div>
+      </div>
+    </aside>
   `;
 }
 
@@ -424,6 +757,25 @@ function renderWelcomeHub(state, isFullPage) {
             </button>
           `
           ).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderSessionLoadingSkeleton(isFullPage) {
+  const wrapClass = isFullPage
+    ? 'max-w-3xl w-full mx-auto px-4 sm:px-6 py-8 space-y-5'
+    : 'w-full p-4 space-y-4';
+  return `
+    <div class="${wrapClass}" aria-busy="true" aria-label="Loading conversation">
+      <div class="flex justify-end">
+        <div class="w-2/3 h-12 rounded-2xl bg-zinc-200/80 dark:bg-white/[0.07] animate-pulse"></div>
+      </div>
+      <div class="flex items-start gap-3">
+        <div class="w-8 h-8 rounded-xl bg-zinc-200/80 dark:bg-white/[0.07] animate-pulse shrink-0"></div>
+        <div class="flex-1 space-y-2">
+          <div class="w-4/5 h-20 rounded-2xl bg-zinc-200/70 dark:bg-white/[0.06] animate-pulse"></div>
         </div>
       </div>
     </div>
@@ -517,16 +869,22 @@ function renderConversationThread(messages, ui, isFullPage) {
 
 function renderAssistantPanelHtml(state, ui) {
   const isFullPage = Boolean(ui.chatFullPage);
-  const showWelcome = isChatbotWelcomeState(state.chatHistory);
+  const sidebarOpen = Boolean(ui.chatSidebarOpen);
+  const drawerOpen = Boolean(ui.chatDrawerOpen);
+  const showWelcome = !ui.chatMessagesLoading && isChatbotWelcomeState(state.chatHistory);
   const visibleMessages = getVisibleConversationMessages(state.chatHistory);
 
   const panelOuterClass = isFullPage
-    ? '@container fixed inset-0 z-[9999] w-screen h-[100dvh] rounded-none bg-zinc-50 dark:bg-[#0B0D12] flex flex-col overflow-hidden touch-manipulation'
+    ? '@container fixed inset-0 z-[9999] w-screen h-[100dvh] rounded-none bg-zinc-50 dark:bg-[#0B0D12] flex flex-row overflow-hidden touch-manipulation'
     : '@container relative w-[calc(100vw-24px)] max-w-[calc(100vw-24px)] md:max-w-[calc(100vw-32px)] h-[min(78vh,600px)] max-h-[calc(100vh-96px)] rounded-3xl bg-zinc-50 dark:bg-[#0E1117] border border-zinc-200/90 dark:border-white/[0.10] shadow-[0_24px_70px_rgba(15,23,42,0.22)] dark:shadow-[0_28px_80px_rgba(0,0,0,0.72)] flex flex-col overflow-hidden touch-manipulation transition-[border-radius,box-shadow] duration-150';
 
   const headerInnerClass = isFullPage ? 'max-w-5xl w-full mx-auto' : 'w-full';
   const composerInnerClass = isFullPage ? 'max-w-3xl w-full mx-auto' : 'w-full';
   const hasDraft = Boolean(String(chatInputDraft || '').trim());
+
+  // On Desktop Full-Page (>= 900px) when sidebar is open, hide redundant header History & + buttons
+  const desktopSidebarOpenHideClass =
+    isFullPage && sidebarOpen ? 'min-[900px]:hidden' : '';
 
   return `
     <div
@@ -539,168 +897,308 @@ function renderAssistantPanelHtml(state, ui) {
     >
       ${isFullPage ? '' : renderResizeHandles()}
 
-      <!-- Sleek 1-Line Glassmorphic Header + Export PDF Dropdown -->
-      <div
-        class="relative z-30 shrink-0 backdrop-blur-md bg-white/85 dark:bg-[#12151D]/85 border-b border-slate-900/[0.08] dark:border-white/[0.08] ${
-          isFullPage ? 'px-4 sm:px-6 py-3' : 'pl-3.5 md:pl-5 pr-3 py-2.5'
-        }"
-        title="${isFullPage ? 'Double-click to return to previous window size' : 'Double-click to expand to full page'}"
-      >
-        <div class="${headerInnerClass} flex items-center justify-between gap-2">
-          <!-- Left Side: Glowing Emblem + Bold Title + Fast AI Live Status Pill -->
-          <div class="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 overflow-hidden">
-            ${renderAiAvatar('hidden @[400px]:inline-flex w-8 h-8 rounded-xl', 'w-4 h-4')}
-            <div class="min-w-0 flex-1 overflow-hidden">
-              <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-                <h3 class="font-display ${
-                  isFullPage ? 'text-[14.5px] sm:text-base' : 'text-[13.5px] sm:text-[14.5px]'
-                } font-bold text-zinc-950 dark:text-white leading-tight truncate max-w-full">
-                  NutriSense AI Copilot
-                </h3>
-                <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-[#4ADE80] animate-pulse" aria-hidden="true"></span>
-                  <span class="hidden @[420px]:inline">Fast AI · Live Sync</span>
-                  <span class="@[420px]:hidden">Live AI</span>
-                </span>
-              </div>
-            </div>
-          </div>
+      <!-- Desktop Full-Page Persistent Collapsible Left Sidebar (>= 900px) -->
+      ${
+        isFullPage && sidebarOpen
+          ? `<div class="hidden min-[900px]:flex h-full shrink-0">${renderChatHistorySidebar(state, ui, { mode: 'sidebar' })}</div>`
+          : ''
+      }
 
-          <!-- Right Side: Export PDF Dropdown + Expand/Minimize + Reset + Close -->
-          <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            <!-- Export PDF Dropdown -->
-            <div class="relative" data-chat-pdf-menu>
+      <!-- Slide-Over Glassmorphic Drawer (Floating Window Mode & Mobile / < 900px Full-Page) -->
+      ${
+        drawerOpen
+          ? `
+            <div
+              data-chat-history-backdrop="true"
+              class="absolute inset-0 z-40 flex ${isFullPage ? 'min-[900px]:hidden' : ''} bg-zinc-950/35 dark:bg-black/55 backdrop-blur-[2px]"
+            >
+              ${renderChatHistorySidebar(state, ui, { mode: 'drawer' })}
+              <div
+                data-action="close-chat-drawer"
+                data-chat-history-backdrop="true"
+                aria-hidden="true"
+                class="flex-1 h-full cursor-pointer"
+              ></div>
+            </div>
+          `
+          : ''
+      }
+
+      <!-- Main Workspace Column -->
+      <div class="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        <!-- Sleek 1-Line Glassmorphic Header + History Controls + Export PDF Dropdown -->
+        <div
+          class="relative z-30 shrink-0 backdrop-blur-md bg-white/85 dark:bg-[#12151D]/85 border-b border-slate-900/[0.08] dark:border-white/[0.08] ${
+            isFullPage ? 'px-3 sm:px-6 py-2.5 sm:py-3' : 'pl-3 md:pl-4 pr-2.5 sm:pr-3 py-2.5'
+          }"
+          title="${isFullPage ? 'Double-click to return to previous window size' : 'Double-click to expand to full page'}"
+        >
+          <div class="${headerInnerClass} flex items-center justify-between gap-1.5 sm:gap-2">
+            <!-- Left Side: History Toggle + Quick New Chat + Emblem + Bold Title + Live Status Pill -->
+            <div class="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
+              <!-- Chat History Sidebar / Drawer Toggle -->
               <button
                 type="button"
-                data-action="toggle-chat-pdf-menu"
-                aria-haspopup="menu"
-                aria-expanded="false"
-                aria-controls="chat-pdf-dropdown"
-                title="Export nutrition reports as A4 PDF"
-                class="min-h-[34px] sm:min-h-[36px] px-2 @[460px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.11] border border-zinc-200/80 dark:border-white/[0.08] text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1 sm:gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                ${icon('fileText', 'w-3.5 h-3.5 text-[#587B07] dark:text-[#B8FF2C] shrink-0')}
-                <span class="hidden @[500px]:inline">Export PDF</span>
-                <span class="@[500px]:hidden">PDF</span>
-                ${icon('chevronDown', 'w-3 h-3 opacity-70 shrink-0')}
-              </button>
+                data-action="toggle-chat-history"
+                aria-label="Chat history"
+                aria-expanded="${isFullPage ? (sidebarOpen ? 'true' : 'false') : (drawerOpen ? 'true' : 'false')}"
+                title="Chat history"
+                class="${desktopSidebarOpenHideClass} w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.12] border border-zinc-200/80 dark:border-white/[0.08] text-zinc-700 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer shrink-0"
+              >${icon('panelLeft', 'w-4 h-4')}</button>
 
-              <div
-                id="chat-pdf-dropdown"
-                role="menu"
-                aria-label="Export PDF options"
-                class="hidden absolute right-0 top-[calc(100%+8px)] w-64 z-50 rounded-2xl bg-white dark:bg-[#171B24] border border-zinc-200 dark:border-white/[0.12] shadow-[0_18px_48px_rgba(15,23,42,0.18)] dark:shadow-[0_20px_56px_rgba(0,0,0,0.78)] p-1.5 space-y-1"
-              >
-                <div class="px-2.5 pt-1.5 pb-1 text-[10.5px] font-semibold text-zinc-500 dark:text-zinc-400">
-                  Export A4 PDF Report
+              <!-- Quick New Chat Button (Visible when sidebar is collapsed) -->
+              <button
+                type="button"
+                data-action="new-chat-session"
+                aria-label="New chat"
+                title="New chat"
+                class="${desktopSidebarOpenHideClass} w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center bg-zinc-100 dark:bg-white/[0.06] hover:bg-emerald-500/12 dark:hover:bg-[#B8FF2C]/15 border border-zinc-200/80 dark:border-white/[0.08] hover:border-emerald-600/30 dark:hover:border-[#B8FF2C]/35 text-[#587B07] dark:text-[#B8FF2C] transition-colors cursor-pointer shrink-0"
+              >${icon('squarePen', 'w-4 h-4')}</button>
+
+              ${renderAiAvatar('w-8 h-8 rounded-xl', 'w-4 h-4', 'hidden @[430px]:inline-flex')}
+              <div class="min-w-0 flex-1 overflow-hidden">
+                <div class="flex items-center gap-2 min-w-0">
+                  <h3 class="font-display ${
+                    isFullPage ? 'text-[14px] sm:text-base' : 'text-[13px] sm:text-[14.5px]'
+                  } font-bold text-zinc-950 dark:text-white leading-tight truncate">
+                    NutriSense AI Copilot
+                  </h3>
+                  <span class="hidden @[440px]:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-[#4ADE80] animate-pulse" aria-hidden="true"></span>
+                    <span class="hidden @[500px]:inline">Fast AI · Live Sync</span>
+                    <span class="@[500px]:hidden">Live AI</span>
+                  </span>
                 </div>
-                ${EXPORT_PDF_ITEMS.map(
-                  (item) => `
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-chat-pdf="${item.reportType}"
-                    class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-white/[0.07] transition-colors flex items-start gap-2.5 cursor-pointer group"
-                  >
-                    <span class="w-7 h-7 rounded-lg border ${item.accent} flex items-center justify-center shrink-0 mt-0.5">
-                      ${icon('fileText', 'w-3.5 h-3.5')}
-                    </span>
-                    <span class="min-w-0 flex-1">
-                      <span class="block text-xs font-bold text-zinc-900 dark:text-white leading-tight">${escapeHtml(item.title)}</span>
-                      <span class="block text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug mt-0.5">${escapeHtml(item.desc)}</span>
-                    </span>
-                  </button>
-                `
-                ).join('')}
               </div>
             </div>
 
-            <!-- Expand / Minimize Full-Page Toggle -->
-            <button
-              type="button"
-              data-action="toggle-chat-expand"
-              aria-pressed="${isFullPage ? 'true' : 'false'}"
-              aria-label="${isFullPage ? 'Return to previous window size' : 'Expand to full page'}"
-              title="${isFullPage ? 'Return to previous size (or double-click)' : 'Expand to full page (or double-click)'}"
-              class="min-h-[34px] sm:min-h-[36px] px-2 @[480px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.11] border border-zinc-200/80 dark:border-white/[0.08] text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              ${icon(isFullPage ? 'minimize' : 'expand', 'w-3.5 h-3.5 shrink-0')}
-              <span class="hidden @[480px]:inline">${isFullPage ? 'Minimize' : 'Expand'}</span>
-            </button>
+            <!-- Right Side: Export PDF Dropdown + Expand/Minimize + Reset + Close -->
+            <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              <!-- Export PDF Dropdown -->
+              <div class="relative" data-chat-pdf-menu>
+                <button
+                  type="button"
+                  data-action="toggle-chat-pdf-menu"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                  aria-controls="chat-pdf-dropdown"
+                  title="Export nutrition reports as A4 PDF"
+                  class="min-h-[32px] sm:min-h-[36px] px-1.5 sm:px-2 @[520px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.11] border border-zinc-200/80 dark:border-white/[0.08] text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1 sm:gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  ${icon('fileText', 'w-3.5 h-3.5 text-[#587B07] dark:text-[#B8FF2C] shrink-0')}
+                  <span class="hidden @[540px]:inline">Export PDF</span>
+                  <span class="hidden @[380px]:inline @[540px]:hidden">PDF</span>
+                  ${icon('chevronDown', 'w-3 h-3 opacity-70 shrink-0')}
+                </button>
 
-            <!-- Reset Conversation -->
-            <button
-              type="button"
-              data-action="clear-chat"
-              aria-label="Reset conversation"
-              title="Reset conversation"
-              class="min-h-[34px] sm:min-h-[36px] px-2 @[540px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-rose-500/10 border border-zinc-200/80 dark:border-white/[0.08] hover:border-rose-500/30 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:text-rose-600 dark:hover:text-rose-400 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              ${icon('rotateCcw', 'w-3.5 h-3.5 shrink-0')}
-              <span class="hidden @[540px]:inline">Reset</span>
-            </button>
+                <div
+                  id="chat-pdf-dropdown"
+                  role="menu"
+                  aria-label="Export PDF options"
+                  class="hidden absolute right-0 top-[calc(100%+8px)] w-64 z-50 rounded-2xl bg-white dark:bg-[#171B24] border border-zinc-200 dark:border-white/[0.12] shadow-[0_18px_48px_rgba(15,23,42,0.18)] dark:shadow-[0_20px_56px_rgba(0,0,0,0.78)] p-1.5 space-y-1"
+                >
+                  <div class="px-2.5 pt-1.5 pb-1 text-[10.5px] font-semibold text-zinc-500 dark:text-zinc-400">
+                    Export A4 PDF Report
+                  </div>
+                  ${EXPORT_PDF_ITEMS.map(
+                    (item) => `
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-chat-pdf="${item.reportType}"
+                      class="w-full text-left px-2.5 py-2 rounded-xl hover:bg-zinc-100 dark:hover:bg-white/[0.07] transition-colors flex items-start gap-2.5 cursor-pointer group"
+                    >
+                      <span class="w-7 h-7 rounded-lg border ${item.accent} flex items-center justify-center shrink-0 mt-0.5">
+                        ${icon('fileText', 'w-3.5 h-3.5')}
+                      </span>
+                      <span class="min-w-0 flex-1">
+                        <span class="block text-xs font-bold text-zinc-900 dark:text-white leading-tight">${escapeHtml(item.title)}</span>
+                        <span class="block text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug mt-0.5">${escapeHtml(item.desc)}</span>
+                      </span>
+                    </button>
+                  `
+                  ).join('')}
+                </div>
+              </div>
 
-            <!-- Close Copilot -->
-            <button
-              type="button"
-              data-action="close-chat"
-              aria-label="Close AI Copilot"
-              title="Close AI Copilot"
-              class="w-[34px] h-[34px] sm:w-9 sm:h-9 rounded-xl flex items-center justify-center bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.12] border border-zinc-200/80 dark:border-white/[0.08] text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer shrink-0"
-            >${icon('x', 'w-4 h-4')}</button>
+              <!-- Expand / Minimize Full-Page Toggle -->
+              <button
+                type="button"
+                data-action="toggle-chat-expand"
+                aria-pressed="${isFullPage ? 'true' : 'false'}"
+                aria-label="${isFullPage ? 'Return to previous window size' : 'Expand to full page'}"
+                title="${isFullPage ? 'Return to previous size (or double-click)' : 'Expand to full page (or double-click)'}"
+                class="min-h-[32px] sm:min-h-[36px] px-2 @[520px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.11] border border-zinc-200/80 dark:border-white/[0.08] text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                ${icon(isFullPage ? 'minimize' : 'expand', 'w-3.5 h-3.5 shrink-0')}
+                <span class="hidden @[520px]:inline">${isFullPage ? 'Minimize' : 'Expand'}</span>
+              </button>
+
+              <!-- Reset Conversation (Returns to Welcome Hub without deleting past sessions) -->
+              <button
+                type="button"
+                data-action="clear-chat"
+                aria-label="Start fresh chat"
+                title="Start fresh chat (keeps saved history)"
+                class="hidden @[380px]:inline-flex min-h-[32px] sm:min-h-[36px] px-2 @[580px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-rose-500/10 border border-zinc-200/80 dark:border-white/[0.08] hover:border-rose-500/30 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:text-rose-600 dark:hover:text-rose-400 items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                ${icon('rotateCcw', 'w-3.5 h-3.5 shrink-0')}
+                <span class="hidden @[580px]:inline">Reset</span>
+              </button>
+
+              <!-- Close Copilot -->
+              <button
+                type="button"
+                data-action="close-chat"
+                aria-label="Close AI Copilot"
+                title="Close AI Copilot"
+                class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.12] border border-zinc-200/80 dark:border-white/[0.08] text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer shrink-0"
+              >${icon('x', 'w-4 h-4')}</button>
+            </div>
           </div>
         </div>
-      </div>
 
-      <!-- Main Scroll Canvas: Center-Stage Welcome Hub OR Refined Conversation Thread -->
-      <div id="chat-scroll-body" class="relative flex-1 min-h-0 overflow-y-auto scanner-thin-scroll">
-        ${
-          showWelcome
-            ? renderWelcomeHub(state, isFullPage)
-            : renderConversationThread(visibleMessages, ui, isFullPage)
-        }
-      </div>
+        <!-- Main Scroll Canvas: Loading Skeleton OR Center-Stage Welcome Hub OR Conversation Thread -->
+        <div id="chat-scroll-body" class="relative flex-1 min-h-0 overflow-y-auto scanner-thin-scroll">
+          ${
+            ui.chatMessagesLoading
+              ? renderSessionLoadingSkeleton(isFullPage)
+              : showWelcome
+                ? renderWelcomeHub(state, isFullPage)
+                : renderConversationThread(visibleMessages, ui, isFullPage)
+          }
+        </div>
 
-      <!-- Flagship Elevated "Floating Pill" Message Composer -->
-      <div class="shrink-0 ${isFullPage ? 'px-4 sm:px-6 pb-4 sm:pb-5 pt-2' : 'px-3.5 pb-3 pt-2'} bg-gradient-to-t from-zinc-50 via-zinc-50/95 to-transparent dark:from-[#0B0D12] dark:via-[#0B0D12]/95 dark:to-transparent">
-        <div class="${composerInnerClass}">
-          <form
-            id="assistant-form"
-            class="rounded-2xl bg-white dark:bg-[#151922]/95 border border-zinc-200/90 dark:border-white/[0.11] shadow-[0_8px_28px_rgba(15,23,42,0.08)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.48)] focus-within:border-[#658C0A] dark:focus-within:border-[#B8FF2C]/65 focus-within:ring-2 focus-within:ring-[#658C0A]/20 dark:focus-within:ring-[#B8FF2C]/20 transition-all duration-150 flex items-end gap-2 ${
-              isFullPage ? 'p-2.5 pl-4' : 'p-2 pl-3.5'
-            }"
-          >
-            <label for="assistant-input" class="sr-only">Ask NutriSense AI Copilot</label>
-            <textarea
-              id="assistant-input"
-              rows="1"
-              placeholder="Ask in বাংলা, Banglish, or English — portions, logs, or nutrition..."
-              ${ui.chatTyping ? 'disabled' : ''}
-              class="flex-1 min-w-0 min-h-[40px] bg-transparent border-0 py-2 ${
-                isFullPage ? 'text-sm sm:text-[15px]' : 'text-xs sm:text-[13.5px]'
-              } leading-snug text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none resize-none max-h-[112px] overflow-y-auto scanner-thin-scroll disabled:opacity-60"
-            >${escapeHtml(chatInputDraft)}</textarea>
-            <button
-              type="submit"
-              id="assistant-send-btn"
-              aria-label="Send message"
-              title="Send message (Enter)"
-              ${ui.chatTyping || !hasDraft ? 'disabled' : ''}
-              class="${
-                isFullPage ? 'w-10 h-10' : 'w-9 h-9'
-              } rounded-xl bg-[#B8FF2C] hover:bg-[#A8E51B] disabled:bg-zinc-200 dark:disabled:bg-white/[0.08] disabled:text-zinc-400 dark:disabled:text-zinc-500 text-zinc-950 flex items-center justify-center shrink-0 transition-all duration-150 cursor-pointer disabled:cursor-not-allowed shadow-sm disabled:shadow-none"
-            >${icon('send', 'w-4 h-4')}</button>
-          </form>
+        <!-- Flagship Elevated "Floating Pill" Message Composer -->
+        <div class="shrink-0 ${isFullPage ? 'px-4 sm:px-6 pb-4 sm:pb-5 pt-2' : 'px-3.5 pb-3 pt-2'} bg-gradient-to-t from-zinc-50 via-zinc-50/95 to-transparent dark:from-[#0B0D12] dark:via-[#0B0D12]/95 dark:to-transparent">
+          <div class="${composerInnerClass}">
+            <form
+              id="assistant-form"
+              class="rounded-2xl bg-white dark:bg-[#151922]/95 border border-zinc-200/90 dark:border-white/[0.11] shadow-[0_8px_28px_rgba(15,23,42,0.08)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.48)] focus-within:border-[#658C0A] dark:focus-within:border-[#B8FF2C]/65 focus-within:ring-2 focus-within:ring-[#658C0A]/20 dark:focus-within:ring-[#B8FF2C]/20 transition-all duration-150 flex items-end gap-2 ${
+                isFullPage ? 'p-2.5 pl-4' : 'p-2 pl-3.5'
+              }"
+            >
+              <label for="assistant-input" class="sr-only">Ask NutriSense AI Copilot</label>
+              <textarea
+                id="assistant-input"
+                rows="1"
+                placeholder="Ask in বাংলা, Banglish, or English — portions, logs, or nutrition..."
+                ${ui.chatTyping ? 'disabled' : ''}
+                class="flex-1 min-w-0 min-h-[40px] bg-transparent border-0 py-2 ${
+                  isFullPage ? 'text-sm sm:text-[15px]' : 'text-xs sm:text-[13.5px]'
+                } leading-snug text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none resize-none max-h-[112px] overflow-y-auto scanner-thin-scroll disabled:opacity-60"
+              >${escapeHtml(chatInputDraft)}</textarea>
+              <button
+                type="submit"
+                id="assistant-send-btn"
+                aria-label="Send message"
+                title="Send message (Enter)"
+                ${ui.chatTyping || !hasDraft ? 'disabled' : ''}
+                class="${
+                  isFullPage ? 'w-10 h-10' : 'w-9 h-9'
+                } rounded-xl bg-[#B8FF2C] hover:bg-[#A8E51B] disabled:bg-zinc-200 dark:disabled:bg-white/[0.08] disabled:text-zinc-400 dark:disabled:text-zinc-500 text-zinc-950 flex items-center justify-center shrink-0 transition-all duration-150 cursor-pointer disabled:cursor-not-allowed shadow-sm disabled:shadow-none"
+              >${icon('send', 'w-4 h-4')}</button>
+            </form>
 
-          <p class="${
-            isFullPage ? 'block mt-2.5' : 'hidden @[400px]:block mt-2'
-          } text-center text-[11px] text-zinc-400 dark:text-zinc-500 leading-tight">
-            NutriSense AI syncs live with your profile, meals &amp; hydration · Press Enter to send
-          </p>
+            <p class="${
+              isFullPage ? 'block mt-2.5' : 'hidden @[400px]:block mt-2'
+            } text-center text-[11px] text-zinc-400 dark:text-zinc-500 leading-tight">
+              NutriSense AI syncs live with your profile, meals &amp; hydration · Press Enter to send
+            </p>
+          </div>
         </div>
       </div>
     </div>
   `;
+}
+
+function bindChatHistoryListEvents(listContainer) {
+  if (!listContainer) return;
+
+  listContainer.querySelectorAll('[data-chat-select-session]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const sessionId = btn.getAttribute('data-chat-select-session');
+      if (sessionId) {
+        chatInputDraft = '';
+        store.selectChatSession(sessionId);
+      }
+    })
+  );
+
+  listContainer.querySelectorAll('[data-chat-rename-start]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sessionId = btn.getAttribute('data-chat-rename-start');
+      if (!sessionId) return;
+      store.setUI({
+        chatRenamingSessionId: sessionId,
+        chatDeletingSessionId: null,
+        chatConfirmClearAll: false,
+      });
+    })
+  );
+
+  listContainer.querySelectorAll('[data-chat-rename-input]').forEach((inputEl) => {
+    const sessionId = inputEl.getAttribute('data-chat-rename-input');
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        store.renameChatSession(sessionId, inputEl.value);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        store.setUI({ chatRenamingSessionId: null });
+      }
+    });
+  });
+
+  listContainer.querySelectorAll('[data-chat-rename-save]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sessionId = btn.getAttribute('data-chat-rename-save');
+      const row = btn.closest('[data-chat-session-row]');
+      const inputEl = row?.querySelector('[data-chat-rename-input]');
+      store.renameChatSession(sessionId, inputEl?.value || '');
+    })
+  );
+
+  listContainer.querySelectorAll('[data-chat-rename-cancel]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      store.setUI({ chatRenamingSessionId: null });
+    })
+  );
+
+  listContainer.querySelectorAll('[data-chat-delete-ask]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sessionId = btn.getAttribute('data-chat-delete-ask');
+      if (!sessionId) return;
+      store.setUI({
+        chatDeletingSessionId: sessionId,
+        chatRenamingSessionId: null,
+        chatConfirmClearAll: false,
+      });
+    })
+  );
+
+  listContainer.querySelectorAll('[data-chat-delete-confirm]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sessionId = btn.getAttribute('data-chat-delete-confirm');
+      if (sessionId) {
+        store.deleteChatSession(sessionId);
+      }
+    })
+  );
+
+  listContainer.querySelectorAll('[data-chat-delete-cancel]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      store.setUI({ chatDeletingSessionId: null });
+    })
+  );
 }
 
 export function renderRagChatbot(state, ui) {
@@ -775,6 +1273,7 @@ export function bindRagChatbotEvents(root) {
     store.setUI({
       chatFullPage: nextFullPage,
       chatExpanded: nextFullPage,
+      chatDrawerOpen: false,
     });
   };
 
@@ -787,7 +1286,11 @@ export function bindRagChatbotEvents(root) {
     store.setUI({
       chatOpen: nextOpen,
       chatFullPage: nextOpen ? Boolean(latest.chatFullPage) : false,
+      chatDrawerOpen: false,
     });
+    if (nextOpen) {
+      store.loadChatSessions();
+    }
   });
 
   root.querySelector('[data-action="close-chat"]')?.addEventListener('click', () => {
@@ -796,12 +1299,150 @@ export function bindRagChatbotEvents(root) {
       chatOpen: false,
       chatFullPage: false,
       chatExpanded: false,
+      chatDrawerOpen: false,
+      chatRenamingSessionId: null,
+      chatDeletingSessionId: null,
+      chatConfirmClearAll: false,
     });
   });
 
   root.querySelector('[data-action="toggle-chat-expand"]')?.addEventListener('click', () => {
     toggleFullPageMode();
   });
+
+  // Header History Toggle: persistent sidebar on desktop full-page (>=900px), slide-over drawer elsewhere
+  root.querySelector('[data-action="toggle-chat-history"]')?.addEventListener('click', () => {
+    const latest = store.getUI();
+    const desktopFull =
+      Boolean(latest.chatFullPage) &&
+      typeof window !== 'undefined' &&
+      window.innerWidth >= CHAT_SIDEBAR_DESKTOP_BREAKPOINT;
+
+    store.loadChatSessions();
+    if (desktopFull) {
+      store.setChatSidebarOpen(!latest.chatSidebarOpen);
+    } else {
+      store.setChatDrawerOpen(!latest.chatDrawerOpen);
+    }
+  });
+
+  root.querySelectorAll('[data-action="toggle-chat-sidebar"]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      store.setChatSidebarOpen(!store.getUI().chatSidebarOpen);
+    })
+  );
+
+  root.querySelectorAll('[data-action="close-chat-drawer"]').forEach((el) =>
+    el.addEventListener('click', () => {
+      store.setChatDrawerOpen(false);
+    })
+  );
+
+  root.querySelectorAll('[data-action="new-chat-session"]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      chatInputDraft = '';
+      store.startNewChatSession();
+    })
+  );
+
+  // Live Sidebar Search Toggle & In-Place Filtering (preserves input focus & cursor position)
+  root.querySelectorAll('[data-action="toggle-chat-search"]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const latest = store.getUI();
+      const willOpen = !latest.chatSearchOpen;
+      store.setUI({
+        chatSearchOpen: willOpen,
+        ...(willOpen ? {} : { chatSearchQuery: '' }),
+      });
+      if (willOpen) {
+        requestAnimationFrame(() => {
+          const searchEl = document.querySelector('[data-chat-history-search]');
+          searchEl?.focus();
+        });
+      }
+    })
+  );
+
+  root.querySelectorAll('[data-chat-history-search]').forEach((searchInput) => {
+    const surface = searchInput.closest('[data-chat-history-surface]');
+    const clearBtn = surface?.querySelector('[data-action="clear-chat-search"]');
+
+    const applyLiveFilter = (rawVal) => {
+      const val = String(rawVal || '');
+      store.getUI().chatSearchQuery = val;
+      if (clearBtn) {
+        clearBtn.classList.toggle('hidden', !val);
+        clearBtn.classList.toggle('flex', Boolean(val));
+      }
+      const listEl = surface?.querySelector('[data-chat-history-list]');
+      if (listEl) {
+        listEl.innerHTML = renderChatHistoryListHtml(store.getState(), store.getUI(), val);
+        bindChatHistoryListEvents(listEl);
+      }
+    };
+
+    searchInput.addEventListener('input', (e) => {
+      applyLiveFilter(e.target.value);
+    });
+
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        store.setUI({ chatSearchOpen: false, chatSearchQuery: '' });
+      }
+    });
+
+    clearBtn?.addEventListener('click', () => {
+      searchInput.value = '';
+      applyLiveFilter('');
+      searchInput.focus();
+    });
+  });
+
+  // Bind session list actions (Select, Rename, Delete) inside both sidebar and drawer if rendered
+  root.querySelectorAll('[data-chat-history-list]').forEach((listEl) => {
+    bindChatHistoryListEvents(listEl);
+  });
+
+  // Auto-focus inline rename input when active
+  if (ui.chatRenamingSessionId) {
+    const renameInput = root.querySelector(
+      `[data-chat-rename-input="${CSS.escape ? CSS.escape(ui.chatRenamingSessionId) : ui.chatRenamingSessionId}"]`
+    );
+    if (renameInput) {
+      requestAnimationFrame(() => {
+        if (renameInput.isConnected) {
+          renameInput.focus();
+          renameInput.select();
+        }
+      });
+    }
+  }
+
+  // Clear All History (Inline Confirmation)
+  root.querySelectorAll('[data-action="chat-clear-all-ask"]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      store.setUI({
+        chatConfirmClearAll: true,
+        chatDeletingSessionId: null,
+        chatRenamingSessionId: null,
+      });
+    })
+  );
+
+  root.querySelectorAll('[data-action="chat-clear-all-cancel"]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      store.setUI({ chatConfirmClearAll: false });
+    })
+  );
+
+  root.querySelectorAll('[data-action="chat-clear-all-confirm"]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      chatInputDraft = '';
+      store.clearAllChatSessions();
+    })
+  );
 
   // Export PDF Dropdown Toggle
   const pdfToggleBtn = root.querySelector('[data-action="toggle-chat-pdf-menu"]');
@@ -814,7 +1455,7 @@ export function bindRagChatbotEvents(root) {
     pdfToggleBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
   });
 
-  // Double-click anywhere on the chatbot panel (guarded against interactive controls) toggles Full-Page mode
+  // Double-click anywhere on the chatbot panel (guarded against interactive controls & history surfaces) toggles Full-Page mode
   if (panel) {
     panel.addEventListener('dblclick', (e) => {
       if (shouldIgnoreChatbotDoubleClick(e.target)) return;
@@ -942,7 +1583,7 @@ export function bindRagChatbotEvents(root) {
   root.querySelector('[data-action="clear-chat"]')?.addEventListener('click', () => {
     chatInputDraft = '';
     store.clearChatHistory();
-    showToast('Chat conversation reset');
+    showToast('Started a fresh chat');
   });
 
   // Export PDF triggers (both inside Header Dropdown and inside AI message cards)

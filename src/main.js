@@ -274,6 +274,18 @@ window.addEventListener('keydown', (e) => {
       store.dismissProfileSetupModal();
     }
     if (ui.chatOpen) {
+      if (ui.chatRenamingSessionId || ui.chatDeletingSessionId || ui.chatConfirmClearAll) {
+        store.setUI({
+          chatRenamingSessionId: null,
+          chatDeletingSessionId: null,
+          chatConfirmClearAll: false,
+        });
+        return;
+      }
+      if (ui.chatDrawerOpen) {
+        store.setChatDrawerOpen(false);
+        return;
+      }
       const pdfDropdown = document.getElementById('chat-pdf-dropdown');
       if (pdfDropdown && !pdfDropdown.classList.contains('hidden')) {
         pdfDropdown.classList.add('hidden');
@@ -288,6 +300,7 @@ window.addEventListener('keydown', (e) => {
       store.setUI({
         chatFullPage: false,
         chatExpanded: false,
+        chatDrawerOpen: false,
       });
       return;
     }
@@ -302,6 +315,7 @@ window.addEventListener('keydown', (e) => {
         notificationsOpen: false,
         chatOpen: false,
         chatFullPage: false,
+        chatDrawerOpen: false,
       });
       if (window.location.pathname === '/login') {
         window.history.replaceState(null, '', '/');

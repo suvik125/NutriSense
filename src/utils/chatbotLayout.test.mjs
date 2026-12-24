@@ -94,13 +94,15 @@ test('computeResizedChatbotSize resizes left edge, top edge, and top-left corner
   assert.deepEqual(clampedMin, { width: CHAT_MIN_WIDTH, height: CHAT_MIN_HEIGHT });
 });
 
-test('shouldIgnoreChatbotDoubleClick ignores interactive controls, dropdown menus, and resize handles', () => {
+test('shouldIgnoreChatbotDoubleClick ignores interactive controls, dropdown menus, chat history surfaces, and resize handles', () => {
   const makeNode = (matches) => ({ closest: (sel) => (matches.some((m) => sel.includes(m)) ? {} : null) });
 
   assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['button'])), true);
   assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['textarea'])), true);
   assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['[data-resize-handle]'])), true);
   assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['[data-chat-pdf-menu]'])), true);
+  assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['[data-chat-history-surface]'])), true);
+  assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['[data-chat-history-backdrop]'])), true);
   assert.equal(shouldIgnoreChatbotDoubleClick(makeNode([])), false);
   assert.equal(shouldIgnoreChatbotDoubleClick({ tagName: 'DIV' }), false);
   assert.equal(shouldIgnoreChatbotDoubleClick({ tagName: 'BUTTON' }), true);

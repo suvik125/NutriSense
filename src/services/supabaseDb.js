@@ -3,6 +3,7 @@ import {
   deriveInitials,
   isHealthProfileCompleted,
   mapChatRowToState,
+  mapChatSessionRowToState,
   mapFoodLogRowToState,
   mapFoodLogToRow,
   mapHealthProfileToRow,
@@ -18,6 +19,10 @@ import {
 } from '../utils/dbMappers.js';
 import { calculateNutritionPlan } from '../utils/nutrition.js';
 import { resolveRealTimePlannerDay } from '../utils/dateTime.js';
+import {
+  isMissingChatSessionsSchemaError,
+  MAX_CLOUD_CHAT_SESSIONS,
+} from '../utils/chatSessions.js';
 
 function assertNoError(error, context) {
   if (!error) return;
@@ -47,7 +52,6 @@ export async function fetchUserWorkspace(user, defaults) {
     foodLogsRes,
     prefsRes,
     notifsRes,
-    chatRes,
   ] = await Promise.all([
     supabase.from('user_profiles').select('*').eq('user_id', userId).maybeSingle(),
     supabase.from('user_health_profiles').select('*').eq('user_id', userId).maybeSingle(),
@@ -66,11 +70,6 @@ export async function fetchUserWorkspace(user, defaults) {
       .eq('user_id', userId)
       .order('created_at', { ascending: false })
       .limit(20),
-    supabase
-      .from('ai_chat_messages')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: true }),
   ]);
 
   assertNoError(profileRes.error, 'Failed to load user profile');
@@ -80,7 +79,6 @@ export async function fetchUserWorkspace(user, defaults) {
   assertNoError(foodLogsRes.error, 'Failed to load food logs');
   assertNoError(prefsRes.error, 'Failed to load notification preferences');
   assertNoError(notifsRes.error, 'Failed to load notifications');
-  assertNoError(chatRes.error, 'Failed to load AI chat history');
 
   // 1. User Profile
   let profileRow = profileRes.data;
@@ -192,20 +190,7 @@ export async function fetchUserWorkspace(user, defaults) {
     notifRows = notifRows.map(mapNotificationRowToState);
   }
 
-  // 7. Welcome AI Chat Message (only if conversation is empty)
-  let chatRows = chatRes.data || [];
-  if (chatRows.length === 0) {
-    const initialChat = defaults.chatHistory[0] || {
-      role: 'assistant',
-      text: 'Hello! I am **NutriSense AI Copilot** (RAG + System Control). Ask me about Bangladeshi/global food nutrition, control your meal plan, log water or meals, activate illness recovery mode, or export your data as an **A4 PDF**.',
-      timeLabel: 'Now',
-    };
-    const savedMsg = await insertChatMessage(userId, initialChat);
-    chatRows = [savedMsg];
-  } else {
-    chatRows = chatRows.map(mapChatRowToState);
-  }
-
+  // 7. AI Copilot sessions & messages are lazy-loaded on demand (never seed junk welcome rows into DB)
   const mealPlan = mapMealPlanRowsToState(planRow, planItemRows);
 
   return {
@@ -230,7 +215,7 @@ export async function fetchUserWorkspace(user, defaults) {
     foodLogs: (foodLogsRes.data || []).map(mapFoodLogRowToState),
     notificationPrefs: mapNotifPrefsRowToState(prefsRow),
     notifications: notifRows,
-    chatHistory: chatRows,
+    chatHistory: defaults.chatHistory,
   };
 }
 
@@ -483,19 +468,274 @@ export async function clearNotificationRows(userId) {
   assertNoError(error, 'Failed to clear notifications');
 }
 
-export async function insertChatMessage(userId, msg) {
+export async function fetchChatSessions(userId, limit = MAX_CLOUD_CHAT_SESSIONS) {
+  if (!userId) return { ok: false, schemaMissing: false, sessions: [] };
+  const safeLimit = Math.max(1, Math.min(50, Number(limit) || MAX_CLOUD_CHAT_SESSIONS));
+  try {
+    const { data, error } = await supabase
+      .from('ai_chat_sessions')
+      .select('id, title, created_at, updated_at')
+      .eq('user_id', userId)
+      .order('updated_at', { ascending: false })
+      .limit(safeLimit);
+
+    if (error) {
+      if (isMissingChatSessionsSchemaError(error)) {
+        return { ok: false, schemaMissing: true, sessions: [], error: error.message };
+      }
+      return { ok: false, schemaMissing: false, sessions: [], error: error.message };
+    }
+
+    return {
+      ok: true,
+      schemaMissing: false,
+      sessions: (data || []).map(mapChatSessionRowToState),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      schemaMissing: isMissingChatSessionsSchemaError(err),
+      sessions: [],
+      error: err?.message || 'Unable to load chat sessions',
+    };
+  }
+}
+
+export async function createChatSessionRow(userId, title = 'New Chat') {
+  if (!userId) return { ok: false, schemaMissing: false, session: null };
+  const nowIso = new Date().toISOString();
+  try {
+    const { data, error } = await supabase
+      .from('ai_chat_sessions')
+      .insert({
+        user_id: userId,
+        title: String(title || 'New Chat').trim().slice(0, 80) || 'New Chat',
+        created_at: nowIso,
+        updated_at: nowIso,
+      })
+      .select('id, title, created_at, updated_at')
+      .single();
+
+    if (error) {
+      if (isMissingChatSessionsSchemaError(error)) {
+        return { ok: false, schemaMissing: true, session: null, error: error.message };
+      }
+      return { ok: false, schemaMissing: false, session: null, error: error.message };
+    }
+
+    return {
+      ok: true,
+      schemaMissing: false,
+      session: mapChatSessionRowToState(data),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      schemaMissing: isMissingChatSessionsSchemaError(err),
+      session: null,
+      error: err?.message || 'Unable to create chat session',
+    };
+  }
+}
+
+export async function fetchChatSessionMessages(userId, sessionId) {
+  if (!userId || !sessionId) return { ok: false, schemaMissing: false, messages: [] };
+  try {
+    const { data, error } = await supabase
+      .from('ai_chat_messages')
+      .select('id, session_id, role, message_text, time_label, created_at')
+      .eq('user_id', userId)
+      .eq('session_id', sessionId)
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      if (isMissingChatSessionsSchemaError(error)) {
+        return { ok: false, schemaMissing: true, messages: [], error: error.message };
+      }
+      return { ok: false, schemaMissing: false, messages: [], error: error.message };
+    }
+
+    return {
+      ok: true,
+      schemaMissing: false,
+      messages: (data || []).map(mapChatRowToState),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      schemaMissing: isMissingChatSessionsSchemaError(err),
+      messages: [],
+      error: err?.message || 'Unable to load session messages',
+    };
+  }
+}
+
+export async function insertChatMessage(userId, msg, sessionId = null) {
+  const payload = {
+    user_id: userId,
+    role: msg.role === 'user' ? 'user' : 'assistant',
+    message_text: msg.text,
+    time_label: msg.timeLabel || 'Now',
+    ...(sessionId ? { session_id: sessionId } : {}),
+  };
   const { data, error } = await supabase
     .from('ai_chat_messages')
-    .insert({
-      user_id: userId,
-      role: msg.role === 'user' ? 'user' : 'assistant',
-      message_text: msg.text,
-      time_label: msg.timeLabel || 'Now',
-    })
+    .insert(payload)
     .select()
     .single();
   assertNoError(error, 'Failed to save chat message');
   return mapChatRowToState(data);
+}
+
+export async function insertChatMessageInSession(userId, sessionId, msg) {
+  if (!userId || !sessionId || !msg?.text) {
+    return { ok: false, schemaMissing: false, message: null };
+  }
+  try {
+    const { data, error } = await supabase
+      .from('ai_chat_messages')
+      .insert({
+        user_id: userId,
+        session_id: sessionId,
+        role: msg.role === 'user' ? 'user' : 'assistant',
+        message_text: msg.text,
+        time_label: msg.timeLabel || 'Now',
+      })
+      .select('id, session_id, role, message_text, time_label, created_at')
+      .single();
+
+    if (error) {
+      if (isMissingChatSessionsSchemaError(error)) {
+        return { ok: false, schemaMissing: true, message: null, error: error.message };
+      }
+      return { ok: false, schemaMissing: false, message: null, error: error.message };
+    }
+
+    return {
+      ok: true,
+      schemaMissing: false,
+      message: mapChatRowToState(data),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      schemaMissing: isMissingChatSessionsSchemaError(err),
+      message: null,
+      error: err?.message || 'Unable to save chat message',
+    };
+  }
+}
+
+export async function touchChatSessionUpdatedAt(userId, sessionId) {
+  if (!userId || !sessionId) return { ok: false, schemaMissing: false };
+  try {
+    const { error } = await supabase
+      .from('ai_chat_sessions')
+      .update({ updated_at: new Date().toISOString() })
+      .eq('id', sessionId)
+      .eq('user_id', userId);
+
+    if (error) {
+      return {
+        ok: false,
+        schemaMissing: isMissingChatSessionsSchemaError(error),
+        error: error.message,
+      };
+    }
+    return { ok: true, schemaMissing: false };
+  } catch (err) {
+    return {
+      ok: false,
+      schemaMissing: isMissingChatSessionsSchemaError(err),
+      error: err?.message || 'Unable to update session timestamp',
+    };
+  }
+}
+
+export async function renameChatSessionRow(userId, sessionId, title) {
+  if (!userId || !sessionId) return { ok: false, schemaMissing: false, session: null };
+  const cleanTitle = String(title || '').trim().slice(0, 80);
+  if (!cleanTitle) return { ok: false, schemaMissing: false, session: null };
+  try {
+    const { data, error } = await supabase
+      .from('ai_chat_sessions')
+      .update({ title: cleanTitle })
+      .eq('id', sessionId)
+      .eq('user_id', userId)
+      .select('id, title, created_at, updated_at')
+      .single();
+
+    if (error) {
+      return {
+        ok: false,
+        schemaMissing: isMissingChatSessionsSchemaError(error),
+        session: null,
+        error: error.message,
+      };
+    }
+    return { ok: true, schemaMissing: false, session: mapChatSessionRowToState(data) };
+  } catch (err) {
+    return {
+      ok: false,
+      schemaMissing: isMissingChatSessionsSchemaError(err),
+      session: null,
+      error: err?.message || 'Unable to rename chat session',
+    };
+  }
+}
+
+export async function deleteChatSessionRow(userId, sessionId) {
+  if (!userId || !sessionId) return { ok: false, schemaMissing: false };
+  try {
+    const { error } = await supabase
+      .from('ai_chat_sessions')
+      .delete()
+      .eq('id', sessionId)
+      .eq('user_id', userId);
+
+    if (error) {
+      return {
+        ok: false,
+        schemaMissing: isMissingChatSessionsSchemaError(error),
+        error: error.message,
+      };
+    }
+    return { ok: true, schemaMissing: false };
+  } catch (err) {
+    return {
+      ok: false,
+      schemaMissing: isMissingChatSessionsSchemaError(err),
+      error: err?.message || 'Unable to delete chat session',
+    };
+  }
+}
+
+export async function clearAllChatSessionRows(userId) {
+  if (!userId) return { ok: false, schemaMissing: false };
+  try {
+    const { error: sessErr } = await supabase
+      .from('ai_chat_sessions')
+      .delete()
+      .eq('user_id', userId);
+
+    if (sessErr && isMissingChatSessionsSchemaError(sessErr)) {
+      return { ok: false, schemaMissing: true, error: sessErr.message };
+    }
+
+    // Also clear any orphaned legacy messages owned by this user
+    await supabase.from('ai_chat_messages').delete().eq('user_id', userId);
+
+    if (sessErr) {
+      return { ok: false, schemaMissing: false, error: sessErr.message };
+    }
+    return { ok: true, schemaMissing: false };
+  } catch (err) {
+    return {
+      ok: false,
+      schemaMissing: isMissingChatSessionsSchemaError(err),
+      error: err?.message || 'Unable to clear chat sessions',
+    };
+  }
 }
 
 export async function clearChatMessageRows(userId) {

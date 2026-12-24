@@ -20,16 +20,22 @@ import {
 } from '../data/catalog.js';
 import { supabase } from '../supabaseClient.js';
 import {
-  clearChatMessageRows,
+  clearAllChatSessionRows,
   clearNotificationRows,
+  createChatSessionRow,
+  deleteChatSessionRow,
   deleteFoodLogRow,
   deleteNotificationRow,
+  fetchChatSessionMessages,
+  fetchChatSessions,
   fetchUserWorkspace,
-  insertChatMessage,
+  insertChatMessageInSession,
   insertFoodLog,
   insertNotification,
   markAllNotificationsReadRows,
   removeUserAvatarFromStorage,
+  renameChatSessionRow,
+  touchChatSessionUpdatedAt,
   updateUserAvatarUrl,
   updateUserProfileFields,
   uploadUserAvatarToStorage,
@@ -39,6 +45,19 @@ import {
   upsertProfileHealthAndTargets,
   upsertSingleMealPlanItem,
 } from '../services/supabaseDb.js';
+import {
+  MAX_CLOUD_CHAT_SESSIONS,
+  appendLocalChatMessages,
+  clearLocalChatSessions,
+  deleteLocalChatSession,
+  generateChatSessionTitle,
+  loadLocalChatSessions,
+  loadSidebarOpenPref,
+  renameLocalChatSession,
+  sanitizeSessionTitle,
+  saveSidebarOpenPref,
+  upsertLocalChatSession,
+} from '../utils/chatSessions.js';
 import { isSafeAvatarUrl } from '../utils/avatar.js';
 import { processRagChatMessage } from '../services/ragChatbotService.js';
 import { showToast } from '../components/toast.js';
@@ -472,6 +491,9 @@ export function createInitialState(preservedTheme = readStoredTheme()) {
     },
     hydration: buildDefaultHydration(today),
     chatHistory: [createWelcomeChatMessage()],
+    activeChatSessionId: null,
+    chatSessions: [],
+    chatStorageMode: 'local',
     fitjourney: loadLocalFitJourneyState(),
   };
 }
@@ -508,7 +530,15 @@ function mergeNotificationStateFromLocalStorage(baseState) {
 }
 
 function loadDemoOrPublicState() {
-  const fallback = mergeNotificationStateFromLocalStorage(createInitialState());
+  const localSessions = loadLocalChatSessions();
+  const baseWithSessions = {
+    ...mergeNotificationStateFromLocalStorage(createInitialState()),
+    chatHistory: [createWelcomeChatMessage()],
+    activeChatSessionId: null,
+    chatSessions: localSessions,
+    chatStorageMode: 'local',
+  };
+  const fallback = baseWithSessions;
   if (typeof localStorage === 'undefined') return fallback;
   try {
     localStorage.removeItem(LEGACY_STORAGE_KEY);
@@ -546,6 +576,10 @@ function loadDemoOrPublicState() {
       ...fallback,
       ...parsed,
       authUserId: null,
+      chatHistory: [createWelcomeChatMessage()],
+      activeChatSessionId: null,
+      chatSessions: localSessions,
+      chatStorageMode: 'local',
       selectedPlannerDay: resolvedDemo.selectedPlannerDay,
       selectedPlannerDate: resolvedDemo.selectedPlannerDate,
       selectedDashboardDay: getLocalDateKey(),
@@ -596,6 +630,10 @@ class NutriStore {
     this._dismissedProfileSetupUsers = new Set();
     this._signOutPromise = null;
     this._lastKnownLocalDate = getLocalDateKey();
+    this._chatSessionsLoadedOwner = null;
+    this._chatSessionMessagesCache = new Map();
+    this._chatSessionRequestSeq = 0;
+    const savedSidebarPref = loadSidebarOpenPref();
     this.ui = {
       authModalOpen: false,
       authModalTab: 'login',
@@ -611,6 +649,15 @@ class NutriStore {
       chatFullPage: false,
       chatSize: null,
       chatTyping: false,
+      chatSidebarOpen: savedSidebarPref !== null ? savedSidebarPref : true,
+      chatDrawerOpen: false,
+      chatSessionsLoading: false,
+      chatMessagesLoading: false,
+      chatSearchOpen: false,
+      chatSearchQuery: '',
+      chatRenamingSessionId: null,
+      chatDeletingSessionId: null,
+      chatConfirmClearAll: false,
       simulatedError: false,
       syncError: '',
       isLoadingDashboard: false,
@@ -789,8 +836,17 @@ class NutriStore {
           resolvedPlanner.selectedPlannerDay,
           resolvedPlanner.selectedPlannerDate
         );
-        this.setState({
+        const isNewAuthUser = this._chatSessionsLoadedOwner !== user.id;
+        if (isNewAuthUser) {
+          this._chatSessionsLoadedOwner = null;
+          this._chatSessionMessagesCache.clear();
+        }
+        this.setState((prev) => ({
           ...workspaceState,
+          chatHistory: isNewAuthUser ? [createWelcomeChatMessage()] : prev.chatHistory,
+          activeChatSessionId: isNewAuthUser ? null : prev.activeChatSessionId,
+          chatSessions: isNewAuthUser ? [] : prev.chatSessions,
+          chatStorageMode: isNewAuthUser ? 'cloud' : prev.chatStorageMode,
           profile: {
             ...workspaceState.profile,
             avatarUrl: resolvedAvatarUrl,
@@ -808,7 +864,7 @@ class NutriStore {
           authUserId: user.id,
           isAuthenticated: true,
           isDemoMode: false,
-        });
+        }));
         // Keep public.user_profiles.selected_planner_day aligned with today's real-time local weekday
         if (storedPlannerDay !== realTodayShort) {
           updateUserProfileFields(user.id, { selected_planner_day: realTodayShort }).catch(() => {});
@@ -821,6 +877,9 @@ class NutriStore {
           authSuccessMessage: '',
           profileSetupModalOpen: shouldShowProfileSetup,
         });
+        if (this.ui.chatOpen) {
+          this.loadChatSessions({ force: isNewAuthUser });
+        }
         return this.state;
       } catch (err) {
         const message = err?.message || 'Unable to load your Supabase workspace.';
@@ -1120,17 +1179,29 @@ class NutriStore {
       await this.hydrateFromSupabase(session.user);
     } else if (!this.state.isDemoMode && (this.state.isAuthenticated || this.state.authUserId)) {
       this._hydratedUserId = null;
+      this._chatSessionsLoadedOwner = null;
+      this._chatSessionMessagesCache.clear();
       const fresh = createInitialState(this.state.theme);
       this.setState({
         ...fresh,
+        chatSessions: loadLocalChatSessions(),
+        chatStorageMode: 'local',
         activeView: PRIVATE_VIEWS.has(this.state.activeView) ? 'home' : this.state.activeView,
       });
-      this.setUI({ profileSetupModalOpen: false });
+      this.setUI({
+        profileSetupModalOpen: false,
+        chatDrawerOpen: false,
+        chatRenamingSessionId: null,
+        chatDeletingSessionId: null,
+        chatConfirmClearAll: false,
+      });
     }
   }
 
   demoSignIn({ name = 'Alex Mercer', email = 'alex.mercer@nutrisense.demo' } = {}) {
     this._hydratedUserId = null;
+    this._chatSessionsLoadedOwner = null;
+    this._chatSessionMessagesCache.clear();
     const cleanName = name.trim();
     const initials =
       cleanName
@@ -1144,10 +1215,15 @@ class NutriStore {
     const realTodayShort = getRealTimeTodayShort();
     this._lastKnownLocalDate = todayKey;
     writeStoredPlannerDaySession('demo', realTodayShort, todayKey);
+    const localSessions = loadLocalChatSessions();
     this.setState((prev) => ({
       authUserId: null,
       isAuthenticated: true,
       isDemoMode: true,
+      activeChatSessionId: null,
+      chatHistory: [createWelcomeChatMessage()],
+      chatSessions: localSessions,
+      chatStorageMode: 'local',
       selectedPlannerDay: realTodayShort,
       selectedPlannerDate: todayKey,
       profile: {
@@ -1166,6 +1242,10 @@ class NutriStore {
       authSuccessMessage: '',
       profileSetupModalOpen: false,
       syncError: '',
+      chatDrawerOpen: false,
+      chatRenamingSessionId: null,
+      chatDeletingSessionId: null,
+      chatConfirmClearAll: false,
     });
     this.addNotification({
       title: `Signed in as ${cleanName}`,
@@ -1225,10 +1305,14 @@ class NutriStore {
 
       const wasPrivate = PRIVATE_VIEWS.has(this.state.activeView);
       this._hydratedUserId = null;
+      this._chatSessionsLoadedOwner = null;
+      this._chatSessionMessagesCache.clear();
       this._dismissedProfileSetupUsers.clear();
       const fresh = createInitialState(this.state.theme);
       this.setState({
         ...fresh,
+        chatSessions: loadLocalChatSessions(),
+        chatStorageMode: 'local',
         activeView: wasPrivate ? 'home' : this.state.activeView,
       });
       this.setUI({
@@ -1237,6 +1321,12 @@ class NutriStore {
         logoutConfirmOpen: false,
         isLoggingOut: false,
         logoutError: '',
+        chatDrawerOpen: false,
+        chatSearchOpen: false,
+        chatSearchQuery: '',
+        chatRenamingSessionId: null,
+        chatDeletingSessionId: null,
+        chatConfirmClearAll: false,
       });
       try {
         localStorage.removeItem(DEMO_STORAGE_KEY);
@@ -1942,85 +2032,514 @@ class NutriStore {
     }
   }
 
-  async clearChatHistory() {
-    const welcomeMsg = createWelcomeChatMessage();
-    this.setState({ chatHistory: [welcomeMsg] });
-    if (this.isSupabaseUser()) {
-      const userId = this.state.authUserId;
-      await this.runDbSync(async () => {
-        await clearChatMessageRows(userId);
-        await insertChatMessage(userId, welcomeMsg);
-      });
+  setChatSidebarOpen(isOpen) {
+    const next = Boolean(isOpen);
+    saveSidebarOpenPref(next);
+    this.setUI({
+      chatSidebarOpen: next,
+      ...(next
+        ? {}
+        : {
+            chatRenamingSessionId: null,
+            chatDeletingSessionId: null,
+            chatConfirmClearAll: false,
+          }),
+    });
+  }
+
+  setChatDrawerOpen(isOpen) {
+    const next = Boolean(isOpen);
+    this.setUI({
+      chatDrawerOpen: next,
+      ...(next
+        ? {}
+        : {
+            chatRenamingSessionId: null,
+            chatDeletingSessionId: null,
+            chatConfirmClearAll: false,
+          }),
+    });
+  }
+
+  async loadChatSessions({ force = false } = {}) {
+    const isCloudEligible = this.isSupabaseUser();
+    const ownerKey = isCloudEligible ? this.state.authUserId : 'local';
+
+    if (!force && this._chatSessionsLoadedOwner === ownerKey) {
+      return this.state.chatSessions;
     }
+
+    if (!isCloudEligible) {
+      const localSessions = loadLocalChatSessions();
+      localSessions.forEach((s) => {
+        if (Array.isArray(s.messages)) {
+          this._chatSessionMessagesCache.set(s.id, s.messages);
+        }
+      });
+      this._chatSessionsLoadedOwner = 'local';
+      this.setState({
+        chatSessions: localSessions,
+        chatStorageMode: 'local',
+      });
+      return localSessions;
+    }
+
+    const userId = this.state.authUserId;
+    this.setUI({ chatSessionsLoading: true });
+    try {
+      const res = await fetchChatSessions(userId, MAX_CLOUD_CHAT_SESSIONS);
+      if (this.state.authUserId !== userId) return this.state.chatSessions;
+
+      if (res.ok) {
+        this._chatSessionsLoadedOwner = userId;
+        this.setState({
+          chatSessions: res.sessions,
+          chatStorageMode: 'cloud',
+        });
+        return res.sessions;
+      }
+
+      // Graceful zero-crash fallback when SQL migration has not been run yet or DB is offline
+      const localSessions = loadLocalChatSessions();
+      localSessions.forEach((s) => {
+        if (Array.isArray(s.messages)) {
+          this._chatSessionMessagesCache.set(s.id, s.messages);
+        }
+      });
+      this._chatSessionsLoadedOwner = userId;
+      this.setState({
+        chatSessions: localSessions,
+        chatStorageMode: 'local',
+      });
+      return localSessions;
+    } finally {
+      this.setUI({ chatSessionsLoading: false });
+    }
+  }
+
+  startNewChatSession() {
+    this._chatSessionRequestSeq += 1;
+    this.setState({
+      activeChatSessionId: null,
+      chatHistory: [createWelcomeChatMessage()],
+    });
+    this.setUI({
+      chatDrawerOpen: false,
+      chatMessagesLoading: false,
+      chatTyping: false,
+      chatRenamingSessionId: null,
+      chatDeletingSessionId: null,
+      chatConfirmClearAll: false,
+    });
+  }
+
+  clearChatHistory() {
+    // Non-destructive reset: returns to a fresh AI Welcome Hub without deleting saved sessions
+    this.startNewChatSession();
+  }
+
+  async selectChatSession(sessionId) {
+    if (!sessionId) return;
+    const targetSession = (this.state.chatSessions || []).find((s) => s.id === sessionId);
+    if (!targetSession) return;
+
+    const reqSeq = ++this._chatSessionRequestSeq;
+    const isLocalId = String(sessionId).startsWith('local-chat-');
+    const cachedMsgs = this._chatSessionMessagesCache.get(sessionId);
+
+    this.setUI({
+      chatDrawerOpen: false,
+      chatRenamingSessionId: null,
+      chatDeletingSessionId: null,
+      chatConfirmClearAll: false,
+      chatMessagesLoading:
+        this.state.chatStorageMode === 'cloud' && !isLocalId && !Array.isArray(cachedMsgs),
+    });
+
+    if (this.state.chatStorageMode === 'cloud' && this.isSupabaseUser() && !isLocalId) {
+      if (Array.isArray(cachedMsgs) && cachedMsgs.length > 0) {
+        this.setState({
+          activeChatSessionId: sessionId,
+          chatHistory: cachedMsgs,
+        });
+      } else {
+        this.setState({
+          activeChatSessionId: sessionId,
+          chatHistory: [],
+        });
+      }
+
+      const userId = this.state.authUserId;
+      const res = await fetchChatSessionMessages(userId, sessionId);
+      if (reqSeq !== this._chatSessionRequestSeq) return;
+
+      this.setUI({ chatMessagesLoading: false });
+      if (res.ok) {
+        const msgs = res.messages.length > 0 ? res.messages : [createWelcomeChatMessage()];
+        this._chatSessionMessagesCache.set(sessionId, res.messages);
+        this.setState({
+          activeChatSessionId: sessionId,
+          chatHistory: msgs,
+        });
+        return;
+      }
+
+      if (res.schemaMissing) {
+        this.setState({ chatStorageMode: 'local' });
+      }
+      const fallbackLocal = loadLocalChatSessions().find((s) => s.id === sessionId);
+      const fallbackMsgs =
+        fallbackLocal?.messages?.length > 0
+          ? fallbackLocal.messages
+          : cachedMsgs?.length > 0
+            ? cachedMsgs
+            : [createWelcomeChatMessage()];
+      this.setState({
+        activeChatSessionId: sessionId,
+        chatHistory: fallbackMsgs,
+      });
+      return;
+    }
+
+    // LocalStorage mode
+    const localMatch = loadLocalChatSessions().find((s) => s.id === sessionId);
+    const messages =
+      localMatch?.messages?.length > 0
+        ? localMatch.messages
+        : Array.isArray(cachedMsgs) && cachedMsgs.length > 0
+          ? cachedMsgs
+          : [createWelcomeChatMessage()];
+    this._chatSessionMessagesCache.set(sessionId, messages);
+    this.setState({
+      activeChatSessionId: sessionId,
+      chatHistory: messages,
+    });
+  }
+
+  async renameChatSession(sessionId, rawTitle) {
+    const cleanTitle = sanitizeSessionTitle(rawTitle, 80);
+    this.setUI({ chatRenamingSessionId: null });
+    if (!sessionId || !cleanTitle) return false;
+
+    const existing = (this.state.chatSessions || []).find((s) => s.id === sessionId);
+    if (!existing || existing.title === cleanTitle) return false;
+
+    this.setState((prev) => ({
+      chatSessions: (prev.chatSessions || []).map((s) =>
+        s.id === sessionId ? { ...s, title: cleanTitle } : s
+      ),
+    }));
+
+    const isLocalId = String(sessionId).startsWith('local-chat-');
+    if (this.state.chatStorageMode === 'cloud' && this.isSupabaseUser() && !isLocalId) {
+      const res = await renameChatSessionRow(this.state.authUserId, sessionId, cleanTitle);
+      if (res.schemaMissing) {
+        this.setState({ chatStorageMode: 'local' });
+        renameLocalChatSession(sessionId, cleanTitle);
+      }
+    } else {
+      renameLocalChatSession(sessionId, cleanTitle);
+    }
+
+    showToast('Chat renamed');
+    return true;
+  }
+
+  async deleteChatSession(sessionId) {
+    if (!sessionId) return;
+    const wasActive = this.state.activeChatSessionId === sessionId;
+    this._chatSessionMessagesCache.delete(sessionId);
+
+    this.setState((prev) => ({
+      chatSessions: (prev.chatSessions || []).filter((s) => s.id !== sessionId),
+      ...(wasActive
+        ? {
+            activeChatSessionId: null,
+            chatHistory: [createWelcomeChatMessage()],
+          }
+        : {}),
+    }));
+    this.setUI({
+      chatDeletingSessionId: null,
+      ...(this.ui.chatRenamingSessionId === sessionId ? { chatRenamingSessionId: null } : {}),
+    });
+
+    const isLocalId = String(sessionId).startsWith('local-chat-');
+    if (this.state.chatStorageMode === 'cloud' && this.isSupabaseUser() && !isLocalId) {
+      const res = await deleteChatSessionRow(this.state.authUserId, sessionId);
+      if (res.schemaMissing) {
+        this.setState({ chatStorageMode: 'local' });
+      }
+    }
+    if (isLocalId || this.state.chatStorageMode === 'local') {
+      deleteLocalChatSession(sessionId);
+    }
+
+    showToast('Chat deleted');
+  }
+
+  async clearAllChatSessions() {
+    this._chatSessionRequestSeq += 1;
+    this._chatSessionMessagesCache.clear();
+    clearLocalChatSessions();
+
+    const shouldClearCloud = this.state.chatStorageMode === 'cloud' && this.isSupabaseUser();
+    const userId = this.state.authUserId;
+
+    this.setState({
+      chatSessions: [],
+      activeChatSessionId: null,
+      chatHistory: [createWelcomeChatMessage()],
+    });
+    this.setUI({
+      chatConfirmClearAll: false,
+      chatDeletingSessionId: null,
+      chatRenamingSessionId: null,
+      chatDrawerOpen: false,
+      chatSearchQuery: '',
+      chatSearchOpen: false,
+    });
+
+    if (shouldClearCloud && userId) {
+      await clearAllChatSessionRows(userId);
+    }
+
+    showToast('Chat history cleared');
+  }
+
+  _bumpChatSessionInList(sessionId, { title = null, updatedAt = new Date().toISOString() } = {}) {
+    this.setState((prev) => {
+      const list = Array.isArray(prev.chatSessions) ? prev.chatSessions : [];
+      const existing = list.find((s) => s.id === sessionId);
+      const nextSession = existing
+        ? { ...existing, ...(title ? { title } : {}), updatedAt }
+        : {
+            id: sessionId,
+            title: title || 'New Chat',
+            createdAt: updatedAt,
+            updatedAt,
+          };
+      const rest = list.filter((s) => s.id !== sessionId);
+      return {
+        chatSessions: [nextSession, ...rest].slice(0, MAX_CLOUD_CHAT_SESSIONS),
+      };
+    });
   }
 
   async sendChatMessage(text) {
     const trimmed = String(text || '').trim();
     if (!trimmed || this.ui.chatTyping) return;
 
+    const nowIso = new Date().toISOString();
     const nowLabel = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-    const userMsg = { id: `chat-u-${Date.now()}`, role: 'user', text: trimmed, timeLabel: nowLabel };
+    const userMsg = {
+      id: `chat-u-${Date.now()}`,
+      role: 'user',
+      text: trimmed,
+      timeLabel: nowLabel,
+      createdAt: nowIso,
+    };
 
-    this.setState((prev) => ({
-      chatHistory: [...prev.chatHistory, userMsg],
-    }));
-    this.setUI({ chatTyping: true });
+    const isCloudCandidate =
+      this.isSupabaseUser() && this.state.chatStorageMode !== 'local';
+    let sessionId = this.state.activeChatSessionId;
+    let isBrandNewSession = !sessionId;
+    let useCloudForTurn = isCloudCandidate;
+    const autoTitle = isBrandNewSession ? generateChatSessionTitle(trimmed, 42) : null;
 
-    if (this.isSupabaseUser()) {
-      const userId = this.state.authUserId;
-      insertChatMessage(userId, userMsg)
-        .then((saved) => {
-          this.setState((prev) => ({
-            chatHistory: prev.chatHistory.map((m) => (m.id === userMsg.id ? saved : m)),
-          }));
-        })
-        .catch((err) => {
-          this.setUI({ syncError: err?.message || 'Failed to save chat message.' });
-        });
+    if (isBrandNewSession) {
+      // Create an immediate optimistic session id so the sidebar reflects the new chat immediately
+      const tempSessionId = `local-chat-${Date.now()}`;
+      sessionId = tempSessionId;
+      const optimisticSession = {
+        id: tempSessionId,
+        title: autoTitle,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      this._chatSessionMessagesCache.set(tempSessionId, [userMsg]);
+      this.setState((prev) => ({
+        activeChatSessionId: tempSessionId,
+        chatHistory: [userMsg],
+        chatSessions: [optimisticSession, ...(prev.chatSessions || [])].slice(
+          0,
+          MAX_CLOUD_CHAT_SESSIONS
+        ),
+      }));
+    } else {
+      const existingVisible = (this.state.chatHistory || []).filter((m) => m.id !== 'chat-welcome');
+      const nextMsgs = [...existingVisible, userMsg];
+      this._chatSessionMessagesCache.set(sessionId, nextMsgs);
+      this.setState({
+        chatHistory: nextMsgs,
+      });
+      this._bumpChatSessionInList(sessionId, { updatedAt: nowIso });
     }
 
+    this.setUI({
+      chatTyping: true,
+      chatDrawerOpen: false,
+      chatDeletingSessionId: null,
+      chatConfirmClearAll: false,
+    });
+
+    const userId = this.state.authUserId;
+    const initialSessionId = sessionId;
+
+    // 1. Lazily create cloud session (only on first real user message) & save user message
+    if (useCloudForTurn && userId) {
+      if (isBrandNewSession) {
+        const created = await createChatSessionRow(userId, autoTitle);
+        if (created.ok && created.session?.id) {
+          const cloudId = created.session.id;
+          const cachedMsgs = this._chatSessionMessagesCache.get(initialSessionId) || [userMsg];
+          this._chatSessionMessagesCache.delete(initialSessionId);
+          this._chatSessionMessagesCache.set(cloudId, cachedMsgs);
+          sessionId = cloudId;
+          this.setState((prev) => ({
+            activeChatSessionId:
+              prev.activeChatSessionId === initialSessionId ? cloudId : prev.activeChatSessionId,
+            chatSessions: (prev.chatSessions || []).map((s) =>
+              s.id === initialSessionId ? created.session : s
+            ),
+            chatStorageMode: 'cloud',
+          }));
+        } else {
+          // Schema missing or DB error -> smooth fallback to localStorage without crashing
+          useCloudForTurn = false;
+          this.setState({ chatStorageMode: 'local' });
+        }
+      } else if (String(sessionId).startsWith('local-chat-')) {
+        useCloudForTurn = false;
+      }
+    }
+
+    if (useCloudForTurn && userId && !String(sessionId).startsWith('local-chat-')) {
+      const savedUserRes = await insertChatMessageInSession(userId, sessionId, userMsg);
+      if (savedUserRes.ok && savedUserRes.message) {
+        const savedUser = savedUserRes.message;
+        const cached = this._chatSessionMessagesCache.get(sessionId) || [];
+        const updatedCache = cached.map((m) => (m.id === userMsg.id ? savedUser : m));
+        this._chatSessionMessagesCache.set(sessionId, updatedCache);
+        if (this.state.activeChatSessionId === sessionId) {
+          this.setState((prev) => ({
+            chatHistory: prev.chatHistory.map((m) => (m.id === userMsg.id ? savedUser : m)),
+          }));
+        }
+        touchChatSessionUpdatedAt(userId, sessionId).catch(() => {});
+      } else if (savedUserRes.schemaMissing) {
+        useCloudForTurn = false;
+        this.setState({ chatStorageMode: 'local' });
+      }
+    }
+
+    if (!useCloudForTurn) {
+      // Persist to localStorage cleanly (capped at 25 sessions)
+      const currentMeta = (this.state.chatSessions || []).find((s) => s.id === sessionId);
+      const localCached = this._chatSessionMessagesCache.get(sessionId) || [userMsg];
+      if (isBrandNewSession) {
+        const nextLocal = upsertLocalChatSession({
+          id: sessionId,
+          title: currentMeta?.title || autoTitle || 'New Chat',
+          createdAt: currentMeta?.createdAt || nowIso,
+          updatedAt: nowIso,
+          messages: localCached,
+        });
+        this.setState({ chatSessions: nextLocal, chatStorageMode: 'local' });
+      } else {
+        const nextLocal = appendLocalChatMessages(sessionId, [userMsg]);
+        if (nextLocal.length > 0) {
+          this.setState({ chatSessions: nextLocal });
+        }
+      }
+    }
+
+    // 2. Generate AI Copilot reply & persist assistant row into the exact same session
     try {
       const result = await processRagChatMessage(trimmed, this);
-      const replyTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+      const replyIso = new Date().toISOString();
+      const replyTime = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
       const assistantMsg = {
         id: `chat-a-${Date.now()}`,
         role: 'assistant',
         text: result.text,
         timeLabel: replyTime,
+        createdAt: replyIso,
         meta: result.meta || null,
       };
 
-      this.setState((prev) => ({
-        chatHistory: [...prev.chatHistory, assistantMsg],
-      }));
+      const prevCached = this._chatSessionMessagesCache.get(sessionId) || [];
+      const nextCached = [...prevCached, assistantMsg];
+      this._chatSessionMessagesCache.set(sessionId, nextCached);
 
-      if (this.isSupabaseUser()) {
-        const userId = this.state.authUserId;
-        insertChatMessage(userId, assistantMsg)
-          .then((saved) => {
+      if (this.state.activeChatSessionId === sessionId) {
+        this.setState((prev) => ({
+          chatHistory: [...prev.chatHistory, assistantMsg],
+        }));
+      }
+      this._bumpChatSessionInList(sessionId, { updatedAt: replyIso });
+
+      if (useCloudForTurn && userId && !String(sessionId).startsWith('local-chat-')) {
+        const savedAsstRes = await insertChatMessageInSession(userId, sessionId, assistantMsg);
+        if (savedAsstRes.ok && savedAsstRes.message) {
+          const savedAsst = { ...savedAsstRes.message, meta: assistantMsg.meta };
+          const cacheAfter = (this._chatSessionMessagesCache.get(sessionId) || []).map((m) =>
+            m.id === assistantMsg.id ? savedAsst : m
+          );
+          this._chatSessionMessagesCache.set(sessionId, cacheAfter);
+          if (this.state.activeChatSessionId === sessionId) {
             this.setState((prev) => ({
               chatHistory: prev.chatHistory.map((m) =>
-                m.id === assistantMsg.id ? { ...saved, meta: assistantMsg.meta } : m
+                m.id === assistantMsg.id ? savedAsst : m
               ),
             }));
-          })
-          .catch((err) => {
-            this.setUI({ syncError: err?.message || 'Failed to save assistant reply.' });
+          }
+          touchChatSessionUpdatedAt(userId, sessionId).catch(() => {});
+        } else if (savedAsstRes.schemaMissing) {
+          const fallbackLocal = upsertLocalChatSession({
+            id: sessionId,
+            title:
+              (this.state.chatSessions || []).find((s) => s.id === sessionId)?.title ||
+              autoTitle ||
+              'New Chat',
+            createdAt: nowIso,
+            updatedAt: replyIso,
+            messages: nextCached,
           });
+          this.setState({ chatSessions: fallbackLocal, chatStorageMode: 'local' });
+        }
+      } else {
+        const nextLocal = appendLocalChatMessages(sessionId, [assistantMsg]);
+        if (nextLocal.length > 0) {
+          this.setState({ chatSessions: nextLocal });
+        }
       }
     } catch {
-      const replyTime = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-      this.setState((prev) => ({
-        chatHistory: [
-          ...prev.chatHistory,
-          {
-            id: `chat-err-${Date.now()}`,
-            role: 'assistant',
-            text: 'Sorry, I encountered an unexpected issue while processing that request. Please try again.',
-            timeLabel: replyTime,
-          },
-        ],
-      }));
+      const replyIso = new Date().toISOString();
+      const replyTime = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const errMsg = {
+        id: `chat-err-${Date.now()}`,
+        role: 'assistant',
+        text: 'Sorry, I encountered an unexpected issue while processing that request. Please try again.',
+        timeLabel: replyTime,
+        createdAt: replyIso,
+      };
+      const prevCached = this._chatSessionMessagesCache.get(sessionId) || [];
+      this._chatSessionMessagesCache.set(sessionId, [...prevCached, errMsg]);
+      if (this.state.activeChatSessionId === sessionId) {
+        this.setState((prev) => ({
+          chatHistory: [...prev.chatHistory, errMsg],
+        }));
+      }
+      if (!useCloudForTurn) {
+        appendLocalChatMessages(sessionId, [errMsg]);
+      }
     } finally {
       this.setUI({ chatTyping: false });
     }

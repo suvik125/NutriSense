@@ -25,6 +25,8 @@ const INTERACTIVE_SELECTOR = [
   '[data-chat-pdf-menu]',
   '[data-copy-msg]',
   '[data-quick-reply]',
+  '[data-chat-history-surface]',
+  '[data-chat-history-backdrop]',
   '[role="button"]',
   '[role="menu"]',
   '[role="menuitem"]',
@@ -118,7 +120,13 @@ export function shouldIgnoreChatbotDoubleClick(target) {
   if (['button', 'input', 'textarea', 'select', 'option', 'a', 'label', 'summary'].includes(tag)) {
     return true;
   }
-  if (target.dataset?.resizeHandle || target.dataset?.chatPdfMenu || target.dataset?.copyMsg) {
+  if (
+    target.dataset?.resizeHandle ||
+    target.dataset?.chatPdfMenu ||
+    target.dataset?.copyMsg ||
+    target.dataset?.chatHistorySurface ||
+    target.dataset?.chatHistoryBackdrop
+  ) {
     return true;
   }
   return false;

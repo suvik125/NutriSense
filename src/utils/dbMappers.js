@@ -264,11 +264,22 @@ export function mapNotificationRowToState(row) {
   };
 }
 
+export function mapChatSessionRowToState(row) {
+  return {
+    id: row.id,
+    title: row.title || 'New Chat',
+    createdAt: row.created_at || new Date().toISOString(),
+    updatedAt: row.updated_at || row.created_at || new Date().toISOString(),
+  };
+}
+
 export function mapChatRowToState(row) {
   return {
     id: row.id,
+    sessionId: row.session_id || null,
     role: row.role,
     text: row.message_text,
     timeLabel: row.time_label || 'Now',
+    createdAt: row.created_at || null,
   };
 }
