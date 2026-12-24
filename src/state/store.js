@@ -608,6 +608,8 @@ class NutriStore {
       notificationsOpen: false,
       chatOpen: false,
       chatExpanded: false,
+      chatFullPage: false,
+      chatSize: null,
       chatTyping: false,
       simulatedError: false,
       syncError: '',

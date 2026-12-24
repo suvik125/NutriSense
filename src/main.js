@@ -273,13 +273,25 @@ window.addEventListener('keydown', (e) => {
     if (ui.profileSetupModalOpen) {
       store.dismissProfileSetupModal();
     }
+    if (ui.chatOpen && ui.chatFullPage) {
+      document.body.style.overflow = '';
+      store.setUI({
+        chatFullPage: false,
+        chatExpanded: false,
+      });
+      return;
+    }
     if (ui.authModalOpen || ui.notificationsOpen || ui.chatOpen) {
+      if (ui.chatOpen) {
+        document.body.style.overflow = '';
+      }
       store.setUI({
         authModalOpen: false,
         authPrefillEmail: '',
         authSuccessMessage: '',
         notificationsOpen: false,
         chatOpen: false,
+        chatFullPage: false,
       });
       if (window.location.pathname === '/login') {
         window.history.replaceState(null, '', '/');
