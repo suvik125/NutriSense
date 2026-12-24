@@ -8,6 +8,7 @@
 
 export const CHAT_SESSIONS_STORAGE_KEY = 'nutrisense_ai_chat_sessions_v1';
 export const CHAT_SIDEBAR_PREF_KEY = 'nutrisense_ai_chat_sidebar_open_v1';
+export const PINNED_CHAT_IDS_STORAGE_KEY = 'nutrisense_pinned_chat_ids_v1';
 export const MAX_LOCAL_CHAT_SESSIONS = 25;
 export const MAX_CLOUD_CHAT_SESSIONS = 30;
 
@@ -288,4 +289,93 @@ export function saveSidebarOpenPref(isOpen, storage) {
   } catch {
     return false;
   }
+}
+
+export function loadPinnedChatIds(storage) {
+  try {
+    const storeRef = resolveStorage(storage);
+    if (!storeRef) return [];
+    const raw = storeRef.getItem(PINNED_CHAT_IDS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const seen = new Set();
+    const clean = [];
+    parsed.forEach((id) => {
+      const str = String(id || '').trim();
+      if (str && !seen.has(str)) {
+        seen.add(str);
+        clean.push(str);
+      }
+    });
+    return clean;
+  } catch {
+    return [];
+  }
+}
+
+export function savePinnedChatIds(ids = [], storage) {
+  try {
+    const storeRef = resolveStorage(storage);
+    if (!storeRef) return false;
+    const seen = new Set();
+    const clean = [];
+    (Array.isArray(ids) ? ids : []).forEach((id) => {
+      const str = String(id || '').trim();
+      if (str && !seen.has(str)) {
+        seen.add(str);
+        clean.push(str);
+      }
+    });
+    storeRef.setItem(PINNED_CHAT_IDS_STORAGE_KEY, JSON.stringify(clean));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function togglePinnedChatId(sessionId, currentIds = [], storage) {
+  const sid = String(sessionId || '').trim();
+  const base = Array.isArray(currentIds) ? currentIds.map((id) => String(id || '').trim()).filter(Boolean) : [];
+  if (!sid) return { ids: base, pinned: false };
+
+  const exists = base.includes(sid);
+  const nextIds = exists ? base.filter((id) => id !== sid) : [sid, ...base];
+  savePinnedChatIds(nextIds, storage);
+  return { ids: nextIds, pinned: !exists };
+}
+
+export function removePinnedChatId(sessionId, currentIds = [], storage) {
+  const sid = String(sessionId || '').trim();
+  const base = Array.isArray(currentIds) ? currentIds : [];
+  const nextIds = base.filter((id) => id !== sid);
+  savePinnedChatIds(nextIds, storage);
+  return nextIds;
+}
+
+export function splitPinnedAndRecentSessions(sessions = [], pinnedIds = []) {
+  if (!Array.isArray(sessions) || sessions.length === 0) {
+    return { pinned: [], recent: [] };
+  }
+  const pinnedSet = new Set(Array.isArray(pinnedIds) ? pinnedIds : []);
+  const pinnedMap = new Map();
+  const recent = [];
+
+  sessions.forEach((session) => {
+    if (!session?.id) return;
+    if (pinnedSet.has(session.id)) {
+      pinnedMap.set(session.id, session);
+    } else {
+      recent.push(session);
+    }
+  });
+
+  // Preserve pin order (most recently pinned first), falling back to recency
+  const pinned = [];
+  (Array.isArray(pinnedIds) ? pinnedIds : []).forEach((id) => {
+    const match = pinnedMap.get(id);
+    if (match) pinned.push(match);
+  });
+
+  return { pinned, recent };
 }

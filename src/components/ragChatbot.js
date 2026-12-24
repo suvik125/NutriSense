@@ -1,9 +1,12 @@
 // src/components/ragChatbot.js
 // Flagship NutriSense AI Copilot UI:
-// - Gemini-inspired collapsible Chat History Sidebar (Desktop Full-Page) & Slide-Over Drawer (Floating & Mobile)
-// - 1-line glassmorphic header with History toggle, quick New Chat, live status & Export PDF dropdown
+// - Exact custom circular NutriSense logo emblem with seamless Neon Lime + Electric Cyan glow
+// - Full-Screen ONLY ChatGPT-style Auto-Open Left History Sidebar & Collapsible Mini Icon Rail
+//   (completely hidden in floating window mode for an ultra-clean compact surface)
+// - Pinned & Recent (Today / Yesterday / Previous 7 Days / Older) sections with live search, pin, rename & delete
+// - 1-line glassmorphic header with Export PDF dropdown
 // - Center-stage AI Welcome Hub with ambient glow & 2x2 color-coded prompt cards
-// - Refined conversation thread with AI avatar, Copy button & action confirmation pills
+// - Refined conversation thread with custom circular logo avatars, Copy button & action pills
 // - Elevated Floating-Pill multi-line composer
 // - Free pointer drag-to-resize (left, top, top-left) & double-click Full-Page mode
 
@@ -28,9 +31,12 @@ import {
 import {
   filterChatSessions,
   groupChatSessionsByDate,
+  splitPinnedAndRecentSessions,
 } from '../utils/chatSessions.js';
 
-const CHAT_SIDEBAR_DESKTOP_BREAKPOINT = 900;
+const CHAT_SIDEBAR_DESKTOP_BREAKPOINT = 768;
+const CUSTOM_COPILOT_LOGO_SRC =
+  '/assets/aistudio/nutrisense-copilot-logo-cropped.png';
 
 // Preserve user's unsent text across full-app re-renders (e.g. 30s reminder timer)
 let chatInputDraft = '';
@@ -42,6 +48,23 @@ let chatPreviousBodyOverflow = '';
 // Guard global listeners once
 let chatViewportResizeBound = false;
 let chatPdfMenuClickBound = false;
+let chatSectionFocusTimer = null;
+
+function pulseSidebarSectionFocus(sectionName) {
+  if (chatSectionFocusTimer) {
+    clearTimeout(chatSectionFocusTimer);
+    chatSectionFocusTimer = null;
+  }
+  store.setUI({ chatSidebarSectionFocus: sectionName });
+  if (sectionName) {
+    chatSectionFocusTimer = setTimeout(() => {
+      chatSectionFocusTimer = null;
+      if (store.getUI().chatSidebarSectionFocus === sectionName) {
+        store.setUI({ chatSidebarSectionFocus: null });
+      }
+    }, 1600);
+  }
+}
 
 const WELCOME_PROMPT_CARDS = [
   {
@@ -244,17 +267,88 @@ function formatChatMarkdown(rawText) {
   return htmlParts.join('');
 }
 
-function renderAiAvatar(
-  sizeClass = 'w-8 h-8 rounded-xl',
-  iconClass = 'w-4 h-4',
-  displayClass = 'inline-flex'
-) {
+/**
+ * Renders the user's exact custom NutriSense circular logo with seamless Neon Lime + Electric Cyan lighting.
+ * Variants: 'hero' | 'sidebar' | 'rail' | 'header' | 'message'
+ */
+function renderCopilotLogo({
+  variant = 'header',
+  sizeClass = '',
+  extraClass = '',
+} = {}) {
+  if (variant === 'hero') {
+    const dim = sizeClass || 'w-[88px] h-[88px] sm:w-[92px] sm:h-[92px]';
+    return `
+      <div class="relative isolate inline-flex items-center justify-center group bg-transparent border-0 outline-none ${extraClass}">
+        <div
+          aria-hidden="true"
+          class="pointer-events-none absolute -inset-5 -z-10 rounded-full bg-[radial-gradient(circle,rgba(184,255,44,0.34)_0%,rgba(56,189,248,0.22)_42%,transparent_72%)] dark:bg-[radial-gradient(circle,rgba(184,255,44,0.32)_0%,rgba(56,189,248,0.20)_42%,transparent_72%)] blur-2xl group-hover:scale-110 transition-transform duration-300"
+        ></div>
+        <span
+          class="relative ${dim} rounded-full overflow-hidden bg-transparent border-0 outline-none shadow-[0_0_14px_rgba(101,140,10,0.26),0_0_26px_rgba(14,165,233,0.18)] dark:shadow-[0_0_18px_rgba(184,255,44,0.38),0_0_36px_rgba(56,189,248,0.24)] group-hover:shadow-[0_0_18px_rgba(101,140,10,0.34),0_0_32px_rgba(14,165,233,0.24)] dark:group-hover:shadow-[0_0_22px_rgba(184,255,44,0.48),0_0_42px_rgba(56,189,248,0.32)] inline-flex items-center justify-center shrink-0 transition-shadow duration-300"
+        >
+          <img
+            src="${CUSTOM_COPILOT_LOGO_SRC}"
+            alt="NutriSense AI Copilot"
+            width="92"
+            height="92"
+            decoding="async"
+            referrerpolicy="no-referrer"
+            class="w-full h-full object-cover rounded-full bg-transparent border-0 outline-none [filter:contrast(1.06)_saturate(1.08)] select-none pointer-events-none"
+            onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
+          />
+          <span
+            style="display:none;"
+            class="absolute inset-0 items-center justify-center bg-transparent text-[#B8FF2C] font-display font-bold text-lg"
+          >NS</span>
+        </span>
+      </div>
+    `;
+  }
+
+  const presetSizes = {
+    sidebar: 'w-8 h-8',
+    rail: 'w-8 h-8',
+    header: 'w-8 h-8',
+    message: 'w-7 h-7',
+  };
+  const dim = sizeClass || presetSizes[variant] || 'w-8 h-8';
+  const pxDim = variant === 'message' ? 28 : 32;
+  const auraClass =
+    variant === 'message'
+      ? '-inset-1.5 bg-[radial-gradient(circle,rgba(184,255,44,0.30)_0%,rgba(56,189,248,0.18)_44%,transparent_72%)] blur-md'
+      : '-inset-2 bg-[radial-gradient(circle,rgba(184,255,44,0.32)_0%,rgba(56,189,248,0.20)_44%,transparent_72%)] blur-lg';
+  const edgeGlowClass =
+    variant === 'message'
+      ? 'shadow-[0_0_8px_rgba(101,140,10,0.22),0_0_16px_rgba(14,165,233,0.14)] dark:shadow-[0_0_12px_rgba(184,255,44,0.36),0_0_22px_rgba(56,189,248,0.22)]'
+      : 'shadow-[0_0_10px_rgba(101,140,10,0.24),0_0_18px_rgba(14,165,233,0.16)] dark:shadow-[0_0_14px_rgba(184,255,44,0.38),0_0_26px_rgba(56,189,248,0.24)]';
+
   return `
     <span
-      aria-hidden="true"
-      class="${sizeClass} ${displayClass} bg-gradient-to-br from-emerald-500/20 via-[#B8FF2C]/25 to-sky-400/15 border border-[#658C0A]/30 dark:border-[#B8FF2C]/35 shadow-[0_0_18px_rgba(184,255,44,0.18)] text-[#4F7006] dark:text-[#B8FF2C] items-center justify-center shrink-0"
+      class="relative isolate ${dim} bg-transparent border-0 outline-none inline-flex items-center justify-center shrink-0 ${extraClass}"
     >
-      ${icon('sparkles', iconClass)}
+      <span
+        aria-hidden="true"
+        class="pointer-events-none absolute ${auraClass} -z-10 rounded-full"
+      ></span>
+      <span
+        class="relative w-full h-full rounded-full overflow-hidden bg-transparent border-0 outline-none ${edgeGlowClass} inline-flex items-center justify-center"
+      >
+        <img
+          src="${CUSTOM_COPILOT_LOGO_SRC}"
+          alt="NutriSense AI Copilot"
+          width="${pxDim}"
+          height="${pxDim}"
+          decoding="async"
+          referrerpolicy="no-referrer"
+          class="w-full h-full object-cover rounded-full bg-transparent border-0 outline-none [filter:contrast(1.06)_saturate(1.08)] select-none pointer-events-none"
+          onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
+        />
+        <span
+          style="display:none;"
+          class="absolute inset-0 items-center justify-center bg-transparent text-[#B8FF2C] font-display font-bold text-[10px]"
+        >NS</span>
+      </span>
     </span>
   `;
 }
@@ -371,12 +465,136 @@ function renderResizeHandles() {
   `;
 }
 
+function renderSessionRowHtml(session, { activeId, renamingId, deletingId, isPinned }) {
+  const sid = escapeHtml(session.id);
+  const isActive = activeId === session.id;
+  const isRenaming = renamingId === session.id;
+  const isDeleting = deletingId === session.id;
+
+  if (isRenaming) {
+    return `
+      <div
+        data-chat-session-row="${sid}"
+        class="flex items-center gap-1 px-2 py-1 rounded-xl bg-white dark:bg-white/[0.08] border border-[#658C0A] dark:border-[#B8FF2C]/60 shadow-sm min-h-[40px]"
+      >
+        <input
+          type="text"
+          data-chat-rename-input="${sid}"
+          value="${escapeHtml(session.title)}"
+          maxlength="80"
+          aria-label="Rename chat title"
+          class="flex-1 min-w-0 bg-transparent text-xs font-medium text-zinc-950 dark:text-white focus:outline-none px-1 py-1"
+        />
+        <button
+          type="button"
+          data-chat-rename-save="${sid}"
+          aria-label="Save title"
+          title="Save (Enter)"
+          class="w-7 h-7 rounded-lg bg-[#B8FF2C] hover:bg-[#A8E51B] text-zinc-950 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+        >${icon('check', 'w-3.5 h-3.5')}</button>
+        <button
+          type="button"
+          data-chat-rename-cancel
+          aria-label="Cancel rename"
+          title="Cancel (Esc)"
+          class="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-white/[0.08] hover:bg-zinc-200 dark:hover:bg-white/[0.14] text-zinc-600 dark:text-zinc-300 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+        >${icon('x', 'w-3.5 h-3.5')}</button>
+      </div>
+    `;
+  }
+
+  if (isDeleting) {
+    return `
+      <div
+        data-chat-session-row="${sid}"
+        class="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/30 min-h-[40px]"
+      >
+        <span class="text-[11.5px] font-semibold text-rose-700 dark:text-rose-300 truncate">
+          Delete chat?
+        </span>
+        <div class="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            data-chat-delete-confirm="${sid}"
+            aria-label="Confirm delete chat"
+            title="Confirm delete"
+            class="w-7 h-7 rounded-lg bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center cursor-pointer transition-colors"
+          >${icon('check', 'w-3.5 h-3.5')}</button>
+          <button
+            type="button"
+            data-chat-delete-cancel
+            aria-label="Cancel delete"
+            title="Cancel"
+            class="w-7 h-7 rounded-lg bg-white/80 dark:bg-white/[0.08] hover:bg-zinc-200 dark:hover:bg-white/[0.14] text-zinc-700 dark:text-zinc-200 flex items-center justify-center cursor-pointer transition-colors"
+          >${icon('x', 'w-3.5 h-3.5')}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  const rowActiveClass = isActive
+    ? 'bg-emerald-500/[0.12] dark:bg-[#B8FF2C]/[0.12] border-emerald-600/25 dark:border-[#B8FF2C]/30 text-zinc-950 dark:text-white font-semibold'
+    : 'border-transparent text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-white/[0.06] hover:text-zinc-950 dark:hover:text-white';
+
+  const actionsVisibilityClass = isActive
+    ? 'opacity-100'
+    : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100';
+
+  return `
+    <div
+      data-chat-session-row="${sid}"
+      data-pinned="${isPinned ? 'true' : 'false'}"
+      class="group relative flex items-center gap-0.5 rounded-xl border ${rowActiveClass} transition-colors min-h-[40px]"
+    >
+      <button
+        type="button"
+        data-chat-select-session="${sid}"
+        title="${escapeHtml(session.title)}"
+        aria-current="${isActive ? 'true' : 'false'}"
+        class="flex-1 min-w-0 text-left px-2.5 py-2 text-[12.5px] leading-snug truncate cursor-pointer focus:outline-none"
+      >
+        ${escapeHtml(session.title)}
+      </button>
+      <div class="flex items-center gap-0.5 pr-1 shrink-0 ${actionsVisibilityClass} transition-opacity">
+        <button
+          type="button"
+          data-chat-pin-toggle="${sid}"
+          aria-label="${isPinned ? 'Unpin chat' : 'Pin chat'}"
+          aria-pressed="${isPinned ? 'true' : 'false'}"
+          title="${isPinned ? 'Unpin chat' : 'Pin chat'}"
+          class="w-7 h-7 rounded-lg flex items-center justify-center ${
+            isPinned
+              ? 'text-[#587B07] dark:text-[#B8FF2C] bg-[#B8FF2C]/15 hover:bg-[#B8FF2C]/25'
+              : 'text-zinc-500 dark:text-zinc-400 hover:text-[#587B07] dark:hover:text-[#B8FF2C] hover:bg-zinc-300/60 dark:hover:bg-white/[0.10]'
+          } cursor-pointer transition-colors"
+        >${icon('pin', 'w-3.5 h-3.5')}</button>
+        <button
+          type="button"
+          data-chat-rename-start="${sid}"
+          aria-label="Rename chat"
+          title="Rename"
+          class="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-300/60 dark:hover:bg-white/[0.10] cursor-pointer transition-colors"
+        >${icon('pencil', 'w-3.5 h-3.5')}</button>
+        <button
+          type="button"
+          data-chat-delete-ask="${sid}"
+          aria-label="Delete chat"
+          title="Delete"
+          class="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/12 cursor-pointer transition-colors"
+        >${icon('trash', 'w-3.5 h-3.5')}</button>
+      </div>
+    </div>
+  `;
+}
+
 function renderChatHistoryListHtml(state, ui, queryOverride = null) {
   const sessions = Array.isArray(state.chatSessions) ? state.chatSessions : [];
+  const pinnedIds = Array.isArray(state.pinnedChatIds) ? state.pinnedChatIds : [];
   const activeId = state.activeChatSessionId || null;
   const query = queryOverride !== null ? queryOverride : ui.chatSearchQuery || '';
   const renamingId = ui.chatRenamingSessionId || null;
   const deletingId = ui.chatDeletingSessionId || null;
+  const focusedSection = ui.chatSidebarSectionFocus || null;
 
   if (ui.chatSessionsLoading && sessions.length === 0) {
     return `
@@ -415,137 +633,192 @@ function renderChatHistoryListHtml(state, ui, queryOverride = null) {
     `;
   }
 
-  const groups = groupChatSessionsByDate(filtered);
+  const { pinned, recent } = splitPinnedAndRecentSessions(filtered, pinnedIds);
+  const recentGroups = groupChatSessionsByDate(recent);
+  const showPinnedSection = pinned.length > 0 || focusedSection === 'pinned';
 
-  return groups
-    .map(
-      (group, gIdx) => `
-      <div class="${gIdx === 0 ? 'pt-0.5' : 'pt-3'}">
-        <div class="px-2.5 pb-1 text-[11px] font-semibold tracking-wide text-zinc-500 dark:text-zinc-400 select-none">
-          ${escapeHtml(group.label)}
+  const pinnedSectionHtml = showPinnedSection
+    ? `
+      <section
+        data-chat-section="pinned"
+        class="pb-2.5 mb-2 border-b border-zinc-200/75 dark:border-white/[0.07] ${
+          focusedSection === 'pinned'
+            ? 'rounded-xl bg-emerald-500/[0.06] dark:bg-[#B8FF2C]/[0.05] p-1.5 -mx-1'
+            : ''
+        }"
+      >
+        <div class="px-2 py-1 flex items-center justify-between gap-2 text-[11px] font-semibold tracking-wide text-zinc-600 dark:text-zinc-300 select-none">
+          <span class="inline-flex items-center gap-1.5">
+            <span class="text-[#587B07] dark:text-[#B8FF2C]">${icon('pin', 'w-3.5 h-3.5')}</span>
+            <span>Pinned</span>
+          </span>
+          <span class="tabular-nums text-[10.5px] text-zinc-400 dark:text-zinc-500">${pinned.length}</span>
         </div>
-        <div class="space-y-0.5">
-          ${group.items
-            .map((session) => {
-              const sid = escapeHtml(session.id);
-              const isActive = activeId === session.id;
-              const isRenaming = renamingId === session.id;
-              const isDeleting = deletingId === session.id;
+        ${
+          pinned.length > 0
+            ? `<div class="mt-0.5 space-y-0.5">
+                ${pinned
+                  .map((session) =>
+                    renderSessionRowHtml(session, {
+                      activeId,
+                      renamingId,
+                      deletingId,
+                      isPinned: true,
+                    })
+                  )
+                  .join('')}
+              </div>`
+            : `<p class="px-2 py-2 text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                Hover any chat and click the pin icon to keep your favorite plans here.
+              </p>`
+        }
+      </section>
+    `
+    : '';
 
-              if (isRenaming) {
-                return `
-                  <div
-                    data-chat-session-row="${sid}"
-                    class="flex items-center gap-1 px-2 py-1 rounded-xl bg-white dark:bg-white/[0.08] border border-[#658C0A] dark:border-[#B8FF2C]/60 shadow-sm min-h-[40px]"
-                  >
-                    <input
-                      type="text"
-                      data-chat-rename-input="${sid}"
-                      value="${escapeHtml(session.title)}"
-                      maxlength="80"
-                      aria-label="Rename chat title"
-                      class="flex-1 min-w-0 bg-transparent text-xs font-medium text-zinc-950 dark:text-white focus:outline-none px-1 py-1"
-                    />
-                    <button
-                      type="button"
-                      data-chat-rename-save="${sid}"
-                      aria-label="Save title"
-                      title="Save (Enter)"
-                      class="w-7 h-7 rounded-lg bg-[#B8FF2C] hover:bg-[#A8E51B] text-zinc-950 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                    >${icon('check', 'w-3.5 h-3.5')}</button>
-                    <button
-                      type="button"
-                      data-chat-rename-cancel
-                      aria-label="Cancel rename"
-                      title="Cancel (Esc)"
-                      class="w-7 h-7 rounded-lg bg-zinc-100 dark:bg-white/[0.08] hover:bg-zinc-200 dark:hover:bg-white/[0.14] text-zinc-600 dark:text-zinc-300 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                    >${icon('x', 'w-3.5 h-3.5')}</button>
+  const recentSectionHtml = `
+    <section
+      data-chat-section="recent"
+      class="${
+        focusedSection === 'recent'
+          ? 'rounded-xl bg-zinc-200/45 dark:bg-white/[0.03] p-1.5 -mx-1'
+          : ''
+      }"
+    >
+      <div class="px-2 py-1 flex items-center justify-between gap-2 text-[11px] font-semibold tracking-wide text-zinc-600 dark:text-zinc-300 select-none">
+        <span class="inline-flex items-center gap-1.5">
+          <span class="text-zinc-500 dark:text-zinc-400">${icon('message', 'w-3.5 h-3.5')}</span>
+          <span>Recent</span>
+        </span>
+        <span class="tabular-nums text-[10.5px] text-zinc-400 dark:text-zinc-500">${recent.length}</span>
+      </div>
+      ${
+        recentGroups.length > 0
+          ? recentGroups
+              .map(
+                (group, gIdx) => `
+                <div class="${gIdx === 0 ? 'pt-1' : 'pt-2.5'}">
+                  <div class="px-2.5 pb-1 text-[10.5px] font-medium text-zinc-500 dark:text-zinc-400 select-none">
+                    ${escapeHtml(group.label)}
                   </div>
-                `;
-              }
-
-              if (isDeleting) {
-                return `
-                  <div
-                    data-chat-session-row="${sid}"
-                    class="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/30 min-h-[40px]"
-                  >
-                    <span class="text-[11.5px] font-semibold text-rose-700 dark:text-rose-300 truncate">
-                      Delete chat?
-                    </span>
-                    <div class="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        data-chat-delete-confirm="${sid}"
-                        aria-label="Confirm delete chat"
-                        title="Confirm delete"
-                        class="w-7 h-7 rounded-lg bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center cursor-pointer transition-colors"
-                      >${icon('check', 'w-3.5 h-3.5')}</button>
-                      <button
-                        type="button"
-                        data-chat-delete-cancel
-                        aria-label="Cancel delete"
-                        title="Cancel"
-                        class="w-7 h-7 rounded-lg bg-white/80 dark:bg-white/[0.08] hover:bg-zinc-200 dark:hover:bg-white/[0.14] text-zinc-700 dark:text-zinc-200 flex items-center justify-center cursor-pointer transition-colors"
-                      >${icon('x', 'w-3.5 h-3.5')}</button>
-                    </div>
-                  </div>
-                `;
-              }
-
-              const rowActiveClass = isActive
-                ? 'bg-emerald-500/[0.12] dark:bg-[#B8FF2C]/[0.12] border-emerald-600/25 dark:border-[#B8FF2C]/30 text-zinc-950 dark:text-white font-semibold'
-                : 'border-transparent text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-white/[0.06] hover:text-zinc-950 dark:hover:text-white';
-
-              const actionsVisibilityClass = isActive
-                ? 'opacity-100'
-                : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100';
-
-              return `
-                <div
-                  data-chat-session-row="${sid}"
-                  class="group relative flex items-center gap-1 rounded-xl border ${rowActiveClass} transition-colors min-h-[40px]"
-                >
-                  <button
-                    type="button"
-                    data-chat-select-session="${sid}"
-                    title="${escapeHtml(session.title)}"
-                    aria-current="${isActive ? 'true' : 'false'}"
-                    class="flex-1 min-w-0 text-left px-2.5 py-2 text-[12.5px] leading-snug truncate cursor-pointer focus:outline-none"
-                  >
-                    ${escapeHtml(session.title)}
-                  </button>
-                  <div class="flex items-center gap-0.5 pr-1 shrink-0 ${actionsVisibilityClass} transition-opacity">
-                    <button
-                      type="button"
-                      data-chat-rename-start="${sid}"
-                      aria-label="Rename chat"
-                      title="Rename"
-                      class="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-300/60 dark:hover:bg-white/[0.10] cursor-pointer transition-colors"
-                    >${icon('pencil', 'w-3.5 h-3.5')}</button>
-                    <button
-                      type="button"
-                      data-chat-delete-ask="${sid}"
-                      aria-label="Delete chat"
-                      title="Delete"
-                      class="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-500/12 cursor-pointer transition-colors"
-                    >${icon('trash', 'w-3.5 h-3.5')}</button>
+                  <div class="space-y-0.5">
+                    ${group.items
+                      .map((session) =>
+                        renderSessionRowHtml(session, {
+                          activeId,
+                          renamingId,
+                          deletingId,
+                          isPinned: false,
+                        })
+                      )
+                      .join('')}
                   </div>
                 </div>
-              `;
-            })
-            .join('')}
-        </div>
-      </div>
-    `
-    )
-    .join('');
+              `
+              )
+              .join('')
+          : `<p class="px-2.5 py-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+              All saved conversations are pinned above.
+            </p>`
+      }
+    </section>
+  `;
+
+  return `${pinnedSectionHtml}${recentSectionHtml}`;
 }
 
+/**
+ * Rule D: Collapsed ChatGPT-Style Mini Icon Rail (~56px wide, Desktop Full-Screen ONLY)
+ * Exact 5 stacked icon buttons with crisp right-aligned dark pill tooltips on hover.
+ */
+function renderMiniIconRail() {
+  const tooltipBase =
+    'pointer-events-none absolute left-[calc(100%+10px)] top-1/2 -translate-y-1/2 z-50 px-2.5 py-1.5 rounded-lg bg-zinc-900 dark:bg-[#1A1F2B] text-white border border-white/[0.12] shadow-xl text-[11.5px] font-medium whitespace-nowrap opacity-0 translate-x-[-4px] group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 transition-all duration-150 flex items-center gap-2';
+
+  const railBtnClass =
+    'group relative w-10 h-10 rounded-xl flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200/80 dark:hover:bg-white/[0.09] transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#658C0A] dark:focus-visible:ring-[#B8FF2C]';
+
+  return `
+    <aside
+      data-chat-history-surface="true"
+      data-chat-history-mode="rail"
+      aria-label="Collapsed chat history rail"
+      class="hidden md:flex flex-col items-center w-[56px] shrink-0 h-full py-3 gap-2 relative z-40 overflow-visible bg-zinc-100/95 dark:bg-[#0D1017] border-r border-zinc-200/85 dark:border-white/[0.08]"
+    >
+      <!-- 1. Top Icon: Custom NutriSense Logo -> Smooth Hover Swap to Toggle Sidebar (PanelLeft) -->
+      <button
+        type="button"
+        data-action="rail-expand-sidebar"
+        aria-label="Toggle sidebar (Ctrl+Shift+S)"
+        class="group relative w-10 h-10 rounded-xl flex items-center justify-center hover:bg-zinc-200/80 dark:hover:bg-white/[0.09] transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#658C0A] dark:focus-visible:ring-[#B8FF2C]"
+      >
+        <span class="transition-opacity duration-150 opacity-100 group-hover:opacity-0 group-focus-visible:opacity-0 inline-flex items-center justify-center">
+          ${renderCopilotLogo({ variant: 'rail' })}
+        </span>
+        <span class="absolute inset-0 flex items-center justify-center text-zinc-700 dark:text-zinc-100 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150">
+          ${icon('panelLeft', 'w-[18px] h-[18px]')}
+        </span>
+        <span role="tooltip" class="${tooltipBase}">
+          <span>Toggle sidebar</span>
+          <kbd class="px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-mono text-zinc-300">Ctrl+Shift+S</kbd>
+        </span>
+      </button>
+
+      <div class="w-6 h-px bg-zinc-200/90 dark:bg-white/[0.08] my-0.5"></div>
+
+      <!-- 2. New Chat -->
+      <button
+        type="button"
+        data-action="new-chat-session"
+        aria-label="New chat"
+        class="${railBtnClass} text-[#587B07] dark:text-[#B8FF2C]"
+      >
+        ${icon('squarePen', 'w-[18px] h-[18px]')}
+        <span role="tooltip" class="${tooltipBase}">New chat</span>
+      </button>
+
+      <!-- 3. Search Chats -->
+      <button
+        type="button"
+        data-action="rail-open-search"
+        aria-label="Search chats"
+        class="${railBtnClass}"
+      >
+        ${icon('search', 'w-[18px] h-[18px]')}
+        <span role="tooltip" class="${tooltipBase}">Search chats</span>
+      </button>
+
+      <!-- 4. Pinned Chats -->
+      <button
+        type="button"
+        data-action="rail-open-pinned"
+        aria-label="Pinned chats"
+        class="${railBtnClass}"
+      >
+        ${icon('pin', 'w-[18px] h-[18px]')}
+        <span role="tooltip" class="${tooltipBase}">Pinned chats</span>
+      </button>
+
+      <!-- 5. Recent Chats -->
+      <button
+        type="button"
+        data-action="rail-open-recent"
+        aria-label="Recent chats"
+        class="${railBtnClass}"
+      >
+        ${icon('message', 'w-[18px] h-[18px]')}
+        <span role="tooltip" class="${tooltipBase}">Recent chats</span>
+      </button>
+    </aside>
+  `;
+}
+
+/**
+ * Rule C: Expanded ChatGPT-Style Left History Sidebar (~264px Desktop Full-Screen, or Slide-Over Drawer on Mobile < 768px)
+ */
 function renderChatHistorySidebar(state, ui, { mode = 'sidebar' } = {}) {
   const sessions = Array.isArray(state.chatSessions) ? state.chatSessions : [];
   const isCloud = state.chatStorageMode === 'cloud';
-  const searchOpen = Boolean(ui.chatSearchOpen);
   const searchQuery = String(ui.chatSearchQuery || '');
   const isDrawer = mode === 'drawer';
 
@@ -556,72 +829,35 @@ function renderChatHistorySidebar(state, ui, { mode = 'sidebar' } = {}) {
       aria-label="Chat history"
       class="h-full flex flex-col overflow-hidden ${
         isDrawer
-          ? 'w-[min(276px,84%)] bg-white/95 dark:bg-[#11151E]/95 backdrop-blur-xl border-r border-zinc-200/90 dark:border-white/[0.10] shadow-[16px_0_48px_rgba(15,23,42,0.22)] dark:shadow-[20px_0_56px_rgba(0,0,0,0.72)]'
-          : 'w-[264px] shrink-0 bg-zinc-100/90 dark:bg-[#0D1017] border-r border-zinc-200/85 dark:border-white/[0.08]'
+          ? 'w-[min(280px,85%)] bg-white/95 dark:bg-[#11151E]/95 backdrop-blur-xl border-r border-zinc-200/90 dark:border-white/[0.10] shadow-[16px_0_48px_rgba(15,23,42,0.22)] dark:shadow-[20px_0_56px_rgba(0,0,0,0.72)]'
+          : 'w-[264px] shrink-0 bg-zinc-100/95 dark:bg-[#0D1017] border-r border-zinc-200/85 dark:border-white/[0.08]'
       }"
     >
-      <!-- Top Row: Collapse/Close Toggle + Title + Search Toggle -->
-      <div class="shrink-0 px-3 pt-3 pb-2 flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            data-action="${isDrawer ? 'close-chat-drawer' : 'toggle-chat-sidebar'}"
-            aria-label="${isDrawer ? 'Close chat history' : 'Collapse chat history sidebar'}"
-            title="${isDrawer ? 'Close chat history' : 'Collapse sidebar'}"
-            class="w-9 h-9 rounded-xl flex items-center justify-center bg-zinc-200/70 dark:bg-white/[0.06] hover:bg-zinc-200 dark:hover:bg-white/[0.12] border border-zinc-300/70 dark:border-white/[0.08] text-zinc-700 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer shrink-0"
-          >${icon('panelLeft', 'w-4 h-4')}</button>
-          <span class="font-display text-xs font-bold tracking-tight text-zinc-900 dark:text-white truncate">
-            Chat History
-          </span>
+      <!-- Top Row: Custom NutriSense Logo on Left + Toggle Sidebar Button on Right -->
+      <div class="shrink-0 px-3 pt-3 pb-2.5 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          ${renderCopilotLogo({ variant: 'sidebar' })}
+          <div class="min-w-0">
+            <span class="block font-display text-[13px] font-bold tracking-tight text-zinc-950 dark:text-white leading-tight truncate">
+              NutriSense AI
+            </span>
+            <span class="block text-[10.5px] text-zinc-500 dark:text-zinc-400 leading-tight truncate">
+              Chat History
+            </span>
+          </div>
         </div>
 
         <button
           type="button"
-          data-action="toggle-chat-search"
-          aria-label="Search chats"
-          aria-pressed="${searchOpen ? 'true' : 'false'}"
-          title="Search chats"
-          class="w-9 h-9 rounded-xl flex items-center justify-center ${
-            searchOpen
-              ? 'bg-emerald-500/15 dark:bg-[#B8FF2C]/15 border-emerald-600/30 dark:border-[#B8FF2C]/35 text-emerald-700 dark:text-[#B8FF2C]'
-              : 'bg-transparent hover:bg-zinc-200/70 dark:hover:bg-white/[0.08] border-transparent text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white'
-          } border transition-colors cursor-pointer shrink-0"
-        >${icon('search', 'w-4 h-4')}</button>
+          data-action="${isDrawer ? 'close-chat-drawer' : 'toggle-chat-sidebar'}"
+          aria-label="${isDrawer ? 'Close chat history' : 'Toggle sidebar (Ctrl+Shift+S)'}"
+          title="${isDrawer ? 'Close chat history' : 'Toggle sidebar (Ctrl+Shift+S)'}"
+          class="w-9 h-9 rounded-xl flex items-center justify-center bg-zinc-200/70 dark:bg-white/[0.06] hover:bg-zinc-200 dark:hover:bg-white/[0.12] border border-zinc-300/70 dark:border-white/[0.08] text-zinc-700 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer shrink-0"
+        >${icon('panelLeft', 'w-4 h-4')}</button>
       </div>
 
-      <!-- Optional Expandable Live Search Input -->
-      ${
-        searchOpen
-          ? `
-            <div class="shrink-0 px-3 pb-2">
-              <div class="relative flex items-center">
-                <span class="pointer-events-none absolute left-2.5 text-zinc-400 dark:text-zinc-500">
-                  ${icon('search', 'w-3.5 h-3.5')}
-                </span>
-                <input
-                  type="text"
-                  data-chat-history-search="true"
-                  value="${escapeHtml(searchQuery)}"
-                  placeholder="Search chats..."
-                  aria-label="Search saved chats"
-                  class="w-full h-9 pl-8 pr-8 rounded-xl bg-white dark:bg-white/[0.06] border border-zinc-200 dark:border-white/[0.10] focus:border-[#658C0A] dark:focus:border-[#B8FF2C]/60 focus:outline-none text-xs text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
-                />
-                <button
-                  type="button"
-                  data-action="clear-chat-search"
-                  aria-label="Clear search"
-                  class="${
-                    searchQuery ? 'flex' : 'hidden'
-                  } absolute right-1.5 w-6 h-6 rounded-md items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
-                >${icon('x', 'w-3.5 h-3.5')}</button>
-              </div>
-            </div>
-          `
-          : ''
-      }
-
-      <!-- Primary Action: Full-Width New Chat Button -->
-      <div class="shrink-0 px-3 pb-2.5">
+      <!-- Primary Controls: New Chat + Inline Search Chats -->
+      <div class="shrink-0 px-3 pb-2.5 space-y-2">
         <button
           type="button"
           data-action="new-chat-session"
@@ -632,9 +868,31 @@ function renderChatHistorySidebar(state, ui, { mode = 'sidebar' } = {}) {
           </span>
           <span>New chat</span>
         </button>
+
+        <div class="relative flex items-center">
+          <span class="pointer-events-none absolute left-2.5 text-zinc-400 dark:text-zinc-500">
+            ${icon('search', 'w-3.5 h-3.5')}
+          </span>
+          <input
+            type="text"
+            data-chat-history-search="true"
+            value="${escapeHtml(searchQuery)}"
+            placeholder="Search chats..."
+            aria-label="Search chats"
+            class="w-full h-9 pl-8 pr-8 rounded-xl bg-white dark:bg-white/[0.05] border border-zinc-200/90 dark:border-white/[0.09] focus:border-[#658C0A] dark:focus:border-[#B8FF2C]/60 focus:outline-none text-xs text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500"
+          />
+          <button
+            type="button"
+            data-action="clear-chat-search"
+            aria-label="Clear search"
+            class="${
+              searchQuery ? 'flex' : 'hidden'
+            } absolute right-1.5 w-6 h-6 rounded-md items-center justify-center text-zinc-400 hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+          >${icon('x', 'w-3.5 h-3.5')}</button>
+        </div>
       </div>
 
-      <!-- Scrollable Grouped Chat List -->
+      <!-- Scrollable Structured History (Pinned + Recent Grouped by Date) -->
       <div
         data-chat-history-list="true"
         class="flex-1 min-h-0 overflow-y-auto px-2.5 pb-3 scanner-thin-scroll"
@@ -642,7 +900,7 @@ function renderChatHistorySidebar(state, ui, { mode = 'sidebar' } = {}) {
         ${renderChatHistoryListHtml(state, ui)}
       </div>
 
-      <!-- Sidebar Footer: Clear All History + Sync Indicator -->
+      <!-- Sidebar Footer: Clear All History + Cloud/Local Sync Indicator -->
       <div class="shrink-0 px-3 py-2.5 border-t border-zinc-200/80 dark:border-white/[0.08] space-y-2 bg-zinc-100/60 dark:bg-black/20">
         ${
           sessions.length > 0
@@ -705,16 +963,19 @@ function renderWelcomeHub(state, isFullPage) {
     }">
       <!-- Subtle Ambient Radial Glows -->
       <div aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden">
-        <div class="absolute top-6 left-1/2 -translate-x-1/2 w-72 h-72 sm:w-96 sm:h-72 rounded-full bg-[#B8FF2C]/[0.14] dark:bg-[#B8FF2C]/[0.07] blur-3xl"></div>
+        <div class="absolute top-6 left-1/2 -translate-x-1/2 w-72 h-72 sm:w-96 sm:h-72 rounded-full bg-[#B8FF2C]/[0.13] dark:bg-[#B8FF2C]/[0.07] blur-3xl"></div>
         <div class="absolute bottom-4 right-1/4 w-60 h-60 sm:w-80 sm:h-64 rounded-full bg-[#38BDF8]/[0.11] dark:bg-[#38BDF8]/[0.06] blur-3xl"></div>
       </div>
 
       <div class="relative z-10 w-full flex flex-col items-center">
-        <!-- Hero Emblem -->
-        ${renderAiAvatar(
-          isFullPage ? 'w-14 h-14 rounded-2xl mb-5' : 'w-11 h-11 rounded-2xl mb-3.5',
-          isFullPage ? 'w-7 h-7' : 'w-5 h-5'
-        )}
+        <!-- Hero Centerpiece: Exact Custom Circular NutriSense Logo -->
+        ${renderCopilotLogo({
+          variant: 'hero',
+          sizeClass: isFullPage
+            ? 'w-[88px] h-[88px] sm:w-[92px] sm:h-[92px]'
+            : 'w-[84px] h-[84px]',
+          extraClass: isFullPage ? 'mb-5' : 'mb-4',
+        })}
 
         <!-- Personalized Greeting -->
         <h2 class="font-display font-bold text-center text-zinc-950 dark:text-white text-balance tracking-tight ${
@@ -773,7 +1034,7 @@ function renderSessionLoadingSkeleton(isFullPage) {
         <div class="w-2/3 h-12 rounded-2xl bg-zinc-200/80 dark:bg-white/[0.07] animate-pulse"></div>
       </div>
       <div class="flex items-start gap-3">
-        <div class="w-8 h-8 rounded-xl bg-zinc-200/80 dark:bg-white/[0.07] animate-pulse shrink-0"></div>
+        <div class="w-8 h-8 rounded-full bg-zinc-200/80 dark:bg-white/[0.07] animate-pulse shrink-0"></div>
         <div class="flex-1 space-y-2">
           <div class="w-4/5 h-20 rounded-2xl bg-zinc-200/70 dark:bg-white/[0.06] animate-pulse"></div>
         </div>
@@ -811,10 +1072,10 @@ function renderConversationThread(messages, ui, isFullPage) {
 
       return `
         <div class="flex items-start gap-2.5 sm:gap-3">
-          ${renderAiAvatar(
-            isFullPage ? 'w-8 h-8 rounded-xl mt-0.5' : 'w-7 h-7 rounded-xl mt-0.5',
-            isFullPage ? 'w-4 h-4' : 'w-3.5 h-3.5'
-          )}
+          ${renderCopilotLogo({
+            variant: 'message',
+            sizeClass: 'w-7 h-7 mt-0.5',
+          })}
           <div class="min-w-0 flex-1 flex flex-col items-start">
             <div class="w-full max-w-[94%] sm:max-w-[90%] ${
               isFullPage ? 'px-4 py-3.5 sm:px-5 sm:py-4' : 'px-3.5 py-3'
@@ -843,10 +1104,10 @@ function renderConversationThread(messages, ui, isFullPage) {
   const typingHtml = ui.chatTyping
     ? `
       <div class="flex items-start gap-2.5 sm:gap-3">
-        ${renderAiAvatar(
-          isFullPage ? 'w-8 h-8 rounded-xl mt-0.5' : 'w-7 h-7 rounded-xl mt-0.5',
-          isFullPage ? 'w-4 h-4' : 'w-3.5 h-3.5'
-        )}
+        ${renderCopilotLogo({
+          variant: 'message',
+          sizeClass: 'w-7 h-7 mt-0.5',
+        })}
         <div class="px-4 py-3 rounded-2xl rounded-tl-sm bg-white dark:bg-white/[0.035] border border-zinc-200/85 dark:border-white/[0.08] text-zinc-500 dark:text-zinc-400 text-xs sm:text-sm inline-flex items-center gap-2.5 shadow-sm dark:shadow-none">
           <span class="inline-flex gap-1">
             <span class="w-1.5 h-1.5 rounded-full bg-[#658C0A] dark:bg-[#B8FF2C] animate-bounce"></span>
@@ -882,9 +1143,30 @@ function renderAssistantPanelHtml(state, ui) {
   const composerInnerClass = isFullPage ? 'max-w-3xl w-full mx-auto' : 'w-full';
   const hasDraft = Boolean(String(chatInputDraft || '').trim());
 
-  // On Desktop Full-Page (>= 900px) when sidebar is open, hide redundant header History & + buttons
-  const desktopSidebarOpenHideClass =
-    isFullPage && sidebarOpen ? 'min-[900px]:hidden' : '';
+  // Rule A: History Sidebar, Mini Icon Rail, and Slide-Over Drawer exist STRICTLY in 100% Full-Screen mode
+  const desktopHistoryRailOrSidebarHtml = isFullPage
+    ? sidebarOpen
+      ? `<div class="hidden md:flex h-full shrink-0 relative z-20">${renderChatHistorySidebar(state, ui, { mode: 'sidebar' })}</div>`
+      : renderMiniIconRail()
+    : '';
+
+  const mobileFullPageDrawerHtml =
+    isFullPage && drawerOpen
+      ? `
+        <div
+          data-chat-history-backdrop="true"
+          class="md:hidden absolute inset-0 z-50 flex bg-zinc-950/40 dark:bg-black/60 backdrop-blur-[2px]"
+        >
+          ${renderChatHistorySidebar(state, ui, { mode: 'drawer' })}
+          <div
+            data-action="close-chat-drawer"
+            data-chat-history-backdrop="true"
+            aria-hidden="true"
+            class="flex-1 h-full cursor-pointer"
+          ></div>
+        </div>
+      `
+      : '';
 
   return `
     <div
@@ -897,76 +1179,53 @@ function renderAssistantPanelHtml(state, ui) {
     >
       ${isFullPage ? '' : renderResizeHandles()}
 
-      <!-- Desktop Full-Page Persistent Collapsible Left Sidebar (>= 900px) -->
-      ${
-        isFullPage && sidebarOpen
-          ? `<div class="hidden min-[900px]:flex h-full shrink-0">${renderChatHistorySidebar(state, ui, { mode: 'sidebar' })}</div>`
-          : ''
-      }
-
-      <!-- Slide-Over Glassmorphic Drawer (Floating Window Mode & Mobile / < 900px Full-Page) -->
-      ${
-        drawerOpen
-          ? `
-            <div
-              data-chat-history-backdrop="true"
-              class="absolute inset-0 z-40 flex ${isFullPage ? 'min-[900px]:hidden' : ''} bg-zinc-950/35 dark:bg-black/55 backdrop-blur-[2px]"
-            >
-              ${renderChatHistorySidebar(state, ui, { mode: 'drawer' })}
-              <div
-                data-action="close-chat-drawer"
-                data-chat-history-backdrop="true"
-                aria-hidden="true"
-                class="flex-1 h-full cursor-pointer"
-              ></div>
-            </div>
-          `
-          : ''
-      }
+      ${desktopHistoryRailOrSidebarHtml}
+      ${mobileFullPageDrawerHtml}
 
       <!-- Main Workspace Column -->
       <div class="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-        <!-- Sleek 1-Line Glassmorphic Header + History Controls + Export PDF Dropdown -->
+        <!-- Sleek 1-Line Glassmorphic Header + Export PDF Dropdown -->
         <div
           class="relative z-30 shrink-0 backdrop-blur-md bg-white/85 dark:bg-[#12151D]/85 border-b border-slate-900/[0.08] dark:border-white/[0.08] ${
             isFullPage ? 'px-3 sm:px-6 py-2.5 sm:py-3' : 'pl-3 md:pl-4 pr-2.5 sm:pr-3 py-2.5'
           }"
           title="${isFullPage ? 'Double-click to return to previous window size' : 'Double-click to expand to full page'}"
         >
-          <div class="${headerInnerClass} flex items-center justify-between gap-1.5 sm:gap-2">
-            <!-- Left Side: History Toggle + Quick New Chat + Emblem + Bold Title + Live Status Pill -->
-            <div class="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 overflow-hidden">
-              <!-- Chat History Sidebar / Drawer Toggle -->
-              <button
-                type="button"
-                data-action="toggle-chat-history"
-                aria-label="Chat history"
-                aria-expanded="${isFullPage ? (sidebarOpen ? 'true' : 'false') : (drawerOpen ? 'true' : 'false')}"
-                title="Chat history"
-                class="${desktopSidebarOpenHideClass} w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.12] border border-zinc-200/80 dark:border-white/[0.08] text-zinc-700 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer shrink-0"
-              >${icon('panelLeft', 'w-4 h-4')}</button>
+          <div class="${headerInnerClass} flex items-center justify-between gap-2">
+            <!-- Left Side: Mobile-only Full-Screen Drawer Toggle + Custom Logo + Title + Fast AI Live Status -->
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+              ${
+                isFullPage
+                  ? `
+                    <!-- Mobile-Only (< 768px) Full-Screen History Drawer Toggle (Desktop uses Sidebar / Mini Rail directly) -->
+                    <button
+                      type="button"
+                      data-action="toggle-mobile-history-drawer"
+                      aria-label="Open chat history"
+                      aria-expanded="${drawerOpen ? 'true' : 'false'}"
+                      title="Chat history"
+                      class="md:hidden w-8 h-8 rounded-xl flex items-center justify-center bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.12] border border-zinc-200/80 dark:border-white/[0.08] text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer shrink-0"
+                    >${icon('panelLeft', 'w-4 h-4')}</button>
+                  `
+                  : ''
+              }
 
-              <!-- Quick New Chat Button (Visible when sidebar is collapsed) -->
-              <button
-                type="button"
-                data-action="new-chat-session"
-                aria-label="New chat"
-                title="New chat"
-                class="${desktopSidebarOpenHideClass} w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center bg-zinc-100 dark:bg-white/[0.06] hover:bg-emerald-500/12 dark:hover:bg-[#B8FF2C]/15 border border-zinc-200/80 dark:border-white/[0.08] hover:border-emerald-600/30 dark:hover:border-[#B8FF2C]/35 text-[#587B07] dark:text-[#B8FF2C] transition-colors cursor-pointer shrink-0"
-              >${icon('squarePen', 'w-4 h-4')}</button>
+              ${renderCopilotLogo({
+                variant: 'header',
+                sizeClass: 'w-8 h-8',
+              })}
 
-              ${renderAiAvatar('w-8 h-8 rounded-xl', 'w-4 h-4', 'hidden @[430px]:inline-flex')}
               <div class="min-w-0 flex-1 overflow-hidden">
                 <div class="flex items-center gap-2 min-w-0">
                   <h3 class="font-display ${
-                    isFullPage ? 'text-[14px] sm:text-base' : 'text-[13px] sm:text-[14.5px]'
+                    isFullPage ? 'text-[14.5px] sm:text-base' : 'text-[13.5px] sm:text-[14.5px]'
                   } font-bold text-zinc-950 dark:text-white leading-tight truncate">
                     NutriSense AI Copilot
                   </h3>
-                  <span class="hidden @[440px]:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0">
+                  <span class="hidden @[400px]:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0">
                     <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-[#4ADE80] animate-pulse" aria-hidden="true"></span>
-                    <span class="hidden @[500px]:inline">Fast AI · Live Sync</span>
-                    <span class="@[500px]:hidden">Live AI</span>
+                    <span class="hidden @[470px]:inline">Fast AI · Live Sync</span>
+                    <span class="@[470px]:hidden">Live AI</span>
                   </span>
                 </div>
               </div>
@@ -983,11 +1242,11 @@ function renderAssistantPanelHtml(state, ui) {
                   aria-expanded="false"
                   aria-controls="chat-pdf-dropdown"
                   title="Export nutrition reports as A4 PDF"
-                  class="min-h-[32px] sm:min-h-[36px] px-1.5 sm:px-2 @[520px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.11] border border-zinc-200/80 dark:border-white/[0.08] text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1 sm:gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  class="min-h-[32px] sm:min-h-[36px] px-2 @[500px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.11] border border-zinc-200/80 dark:border-white/[0.08] text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1 sm:gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   ${icon('fileText', 'w-3.5 h-3.5 text-[#587B07] dark:text-[#B8FF2C] shrink-0')}
-                  <span class="hidden @[540px]:inline">Export PDF</span>
-                  <span class="hidden @[380px]:inline @[540px]:hidden">PDF</span>
+                  <span class="hidden @[500px]:inline">Export PDF</span>
+                  <span class="hidden @[360px]:inline @[500px]:hidden">PDF</span>
                   ${icon('chevronDown', 'w-3 h-3 opacity-70 shrink-0')}
                 </button>
 
@@ -1028,10 +1287,10 @@ function renderAssistantPanelHtml(state, ui) {
                 aria-pressed="${isFullPage ? 'true' : 'false'}"
                 aria-label="${isFullPage ? 'Return to previous window size' : 'Expand to full page'}"
                 title="${isFullPage ? 'Return to previous size (or double-click)' : 'Expand to full page (or double-click)'}"
-                class="min-h-[32px] sm:min-h-[36px] px-2 @[520px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.11] border border-zinc-200/80 dark:border-white/[0.08] text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                class="min-h-[32px] sm:min-h-[36px] px-2 @[480px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.11] border border-zinc-200/80 dark:border-white/[0.08] text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 ${icon(isFullPage ? 'minimize' : 'expand', 'w-3.5 h-3.5 shrink-0')}
-                <span class="hidden @[520px]:inline">${isFullPage ? 'Minimize' : 'Expand'}</span>
+                <span class="hidden @[480px]:inline">${isFullPage ? 'Minimize' : 'Expand'}</span>
               </button>
 
               <!-- Reset Conversation (Returns to Welcome Hub without deleting past sessions) -->
@@ -1040,10 +1299,10 @@ function renderAssistantPanelHtml(state, ui) {
                 data-action="clear-chat"
                 aria-label="Start fresh chat"
                 title="Start fresh chat (keeps saved history)"
-                class="hidden @[380px]:inline-flex min-h-[32px] sm:min-h-[36px] px-2 @[580px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-rose-500/10 border border-zinc-200/80 dark:border-white/[0.08] hover:border-rose-500/30 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:text-rose-600 dark:hover:text-rose-400 items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                class="min-h-[32px] sm:min-h-[36px] px-2 @[550px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-rose-500/10 border border-zinc-200/80 dark:border-white/[0.08] hover:border-rose-500/30 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:text-rose-600 dark:hover:text-rose-400 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 ${icon('rotateCcw', 'w-3.5 h-3.5 shrink-0')}
-                <span class="hidden @[580px]:inline">Reset</span>
+                <span class="hidden @[550px]:inline">Reset</span>
               </button>
 
               <!-- Close Copilot -->
@@ -1121,6 +1380,16 @@ function bindChatHistoryListEvents(listContainer) {
       if (sessionId) {
         chatInputDraft = '';
         store.selectChatSession(sessionId);
+      }
+    })
+  );
+
+  listContainer.querySelectorAll('[data-chat-pin-toggle]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sessionId = btn.getAttribute('data-chat-pin-toggle');
+      if (sessionId) {
+        store.togglePinChatSession(sessionId);
       }
     })
   );
@@ -1266,15 +1535,31 @@ export function bindRagChatbotEvents(root) {
     });
   }
 
+  // Rule B: Entering 100% Full-Screen automatically opens the full Left History Sidebar on desktop (>= 768px)
   const toggleFullPageMode = () => {
     const latest = store.getUI();
     const nextFullPage = !latest.chatFullPage;
     syncChatbotBodyLock(Boolean(latest.chatOpen) && nextFullPage);
-    store.setUI({
-      chatFullPage: nextFullPage,
-      chatExpanded: nextFullPage,
-      chatDrawerOpen: false,
-    });
+    if (nextFullPage) {
+      store.loadChatSessions();
+      store.setUI({
+        chatFullPage: true,
+        chatExpanded: true,
+        chatSidebarOpen: true,
+        chatDrawerOpen: false,
+        chatSidebarSectionFocus: null,
+      });
+    } else {
+      store.setUI({
+        chatFullPage: false,
+        chatExpanded: false,
+        chatDrawerOpen: false,
+        chatSidebarSectionFocus: null,
+        chatRenamingSessionId: null,
+        chatDeletingSessionId: null,
+        chatConfirmClearAll: false,
+      });
+    }
   };
 
   root.querySelector('[data-action="toggle-chat"]')?.addEventListener('click', () => {
@@ -1300,6 +1585,7 @@ export function bindRagChatbotEvents(root) {
       chatFullPage: false,
       chatExpanded: false,
       chatDrawerOpen: false,
+      chatSidebarSectionFocus: null,
       chatRenamingSessionId: null,
       chatDeletingSessionId: null,
       chatConfirmClearAll: false,
@@ -1310,27 +1596,70 @@ export function bindRagChatbotEvents(root) {
     toggleFullPageMode();
   });
 
-  // Header History Toggle: persistent sidebar on desktop full-page (>=900px), slide-over drawer elsewhere
-  root.querySelector('[data-action="toggle-chat-history"]')?.addEventListener('click', () => {
-    const latest = store.getUI();
-    const desktopFull =
-      Boolean(latest.chatFullPage) &&
-      typeof window !== 'undefined' &&
-      window.innerWidth >= CHAT_SIDEBAR_DESKTOP_BREAKPOINT;
-
+  // Mobile-only (< 768px) Full-Screen Slide-Over Drawer Toggle
+  root.querySelector('[data-action="toggle-mobile-history-drawer"]')?.addEventListener('click', () => {
     store.loadChatSessions();
-    if (desktopFull) {
-      store.setChatSidebarOpen(!latest.chatSidebarOpen);
-    } else {
-      store.setChatDrawerOpen(!latest.chatDrawerOpen);
-    }
+    store.setChatDrawerOpen(!store.getUI().chatDrawerOpen);
   });
 
+  // Expanded Sidebar Collapse Toggle -> collapses into ChatGPT-style Mini Icon Rail
   root.querySelectorAll('[data-action="toggle-chat-sidebar"]').forEach((btn) =>
     btn.addEventListener('click', () => {
+      pulseSidebarSectionFocus(null);
       store.setChatSidebarOpen(!store.getUI().chatSidebarOpen);
     })
   );
+
+  // Mini Icon Rail Actions (Rule D)
+  root.querySelector('[data-action="rail-expand-sidebar"]')?.addEventListener('click', () => {
+    store.loadChatSessions();
+    pulseSidebarSectionFocus(null);
+    store.setChatSidebarOpen(true);
+  });
+
+  root.querySelector('[data-action="rail-open-search"]')?.addEventListener('click', () => {
+    store.loadChatSessions();
+    pulseSidebarSectionFocus(null);
+    store.setChatSidebarOpen(true);
+    requestAnimationFrame(() => {
+      const searchEl = document.querySelector(
+        '[data-chat-history-mode="sidebar"] [data-chat-history-search]'
+      );
+      searchEl?.focus();
+    });
+  });
+
+  root.querySelector('[data-action="rail-open-pinned"]')?.addEventListener('click', () => {
+    store.loadChatSessions();
+    pulseSidebarSectionFocus('pinned');
+    store.setChatSidebarOpen(true);
+    requestAnimationFrame(() => {
+      const listEl = document.querySelector(
+        '[data-chat-history-mode="sidebar"] [data-chat-history-list]'
+      );
+      const section = listEl?.querySelector('[data-chat-section="pinned"]');
+      if (listEl && section) {
+        const targetTop = Math.max(0, section.offsetTop - listEl.offsetTop - 8);
+        listEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+      }
+    });
+  });
+
+  root.querySelector('[data-action="rail-open-recent"]')?.addEventListener('click', () => {
+    store.loadChatSessions();
+    pulseSidebarSectionFocus('recent');
+    store.setChatSidebarOpen(true);
+    requestAnimationFrame(() => {
+      const listEl = document.querySelector(
+        '[data-chat-history-mode="sidebar"] [data-chat-history-list]'
+      );
+      const section = listEl?.querySelector('[data-chat-section="recent"]');
+      if (listEl && section) {
+        const targetTop = Math.max(0, section.offsetTop - listEl.offsetTop - 8);
+        listEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+      }
+    });
+  });
 
   root.querySelectorAll('[data-action="close-chat-drawer"]').forEach((el) =>
     el.addEventListener('click', () => {
@@ -1345,24 +1674,7 @@ export function bindRagChatbotEvents(root) {
     })
   );
 
-  // Live Sidebar Search Toggle & In-Place Filtering (preserves input focus & cursor position)
-  root.querySelectorAll('[data-action="toggle-chat-search"]').forEach((btn) =>
-    btn.addEventListener('click', () => {
-      const latest = store.getUI();
-      const willOpen = !latest.chatSearchOpen;
-      store.setUI({
-        chatSearchOpen: willOpen,
-        ...(willOpen ? {} : { chatSearchQuery: '' }),
-      });
-      if (willOpen) {
-        requestAnimationFrame(() => {
-          const searchEl = document.querySelector('[data-chat-history-search]');
-          searchEl?.focus();
-        });
-      }
-    })
-  );
-
+  // Inline Live Search Filtering inside Expanded Sidebar & Mobile Drawer (preserves focus & cursor)
   root.querySelectorAll('[data-chat-history-search]').forEach((searchInput) => {
     const surface = searchInput.closest('[data-chat-history-surface]');
     const clearBtn = surface?.querySelector('[data-action="clear-chat-search"]');
@@ -1389,7 +1701,9 @@ export function bindRagChatbotEvents(root) {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
-        store.setUI({ chatSearchOpen: false, chatSearchQuery: '' });
+        searchInput.value = '';
+        applyLiveFilter('');
+        searchInput.blur();
       }
     });
 
@@ -1400,7 +1714,7 @@ export function bindRagChatbotEvents(root) {
     });
   });
 
-  // Bind session list actions (Select, Rename, Delete) inside both sidebar and drawer if rendered
+  // Bind session list actions (Select, Pin/Unpin, Rename, Delete)
   root.querySelectorAll('[data-chat-history-list]').forEach((listEl) => {
     bindChatHistoryListEvents(listEl);
   });
@@ -1455,7 +1769,7 @@ export function bindRagChatbotEvents(root) {
     pdfToggleBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
   });
 
-  // Double-click anywhere on the chatbot panel (guarded against interactive controls & history surfaces) toggles Full-Page mode
+  // Double-click anywhere on the chatbot panel (guarded against interactive controls, sidebar & mini rail) toggles Full-Page mode
   if (panel) {
     panel.addEventListener('dblclick', (e) => {
       if (shouldIgnoreChatbotDoubleClick(e.target)) return;

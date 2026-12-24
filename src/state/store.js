@@ -52,10 +52,14 @@ import {
   deleteLocalChatSession,
   generateChatSessionTitle,
   loadLocalChatSessions,
+  loadPinnedChatIds,
   loadSidebarOpenPref,
+  removePinnedChatId,
   renameLocalChatSession,
   sanitizeSessionTitle,
+  savePinnedChatIds,
   saveSidebarOpenPref,
+  togglePinnedChatId,
   upsertLocalChatSession,
 } from '../utils/chatSessions.js';
 import { isSafeAvatarUrl } from '../utils/avatar.js';
@@ -493,6 +497,7 @@ export function createInitialState(preservedTheme = readStoredTheme()) {
     chatHistory: [createWelcomeChatMessage()],
     activeChatSessionId: null,
     chatSessions: [],
+    pinnedChatIds: loadPinnedChatIds(),
     chatStorageMode: 'local',
     fitjourney: loadLocalFitJourneyState(),
   };
@@ -531,11 +536,13 @@ function mergeNotificationStateFromLocalStorage(baseState) {
 
 function loadDemoOrPublicState() {
   const localSessions = loadLocalChatSessions();
+  const pinnedChatIds = loadPinnedChatIds();
   const baseWithSessions = {
     ...mergeNotificationStateFromLocalStorage(createInitialState()),
     chatHistory: [createWelcomeChatMessage()],
     activeChatSessionId: null,
     chatSessions: localSessions,
+    pinnedChatIds,
     chatStorageMode: 'local',
   };
   const fallback = baseWithSessions;
@@ -579,6 +586,7 @@ function loadDemoOrPublicState() {
       chatHistory: [createWelcomeChatMessage()],
       activeChatSessionId: null,
       chatSessions: localSessions,
+      pinnedChatIds,
       chatStorageMode: 'local',
       selectedPlannerDay: resolvedDemo.selectedPlannerDay,
       selectedPlannerDate: resolvedDemo.selectedPlannerDate,
@@ -650,6 +658,7 @@ class NutriStore {
       chatSize: null,
       chatTyping: false,
       chatSidebarOpen: savedSidebarPref !== null ? savedSidebarPref : true,
+      chatSidebarSectionFocus: null,
       chatDrawerOpen: false,
       chatSessionsLoading: false,
       chatMessagesLoading: false,
@@ -2245,13 +2254,23 @@ class NutriStore {
     return true;
   }
 
+  togglePinChatSession(sessionId) {
+    if (!sessionId) return false;
+    const { ids, pinned } = togglePinnedChatId(sessionId, this.state.pinnedChatIds || []);
+    this.setState({ pinnedChatIds: ids });
+    showToast(pinned ? 'Chat pinned' : 'Chat unpinned');
+    return pinned;
+  }
+
   async deleteChatSession(sessionId) {
     if (!sessionId) return;
     const wasActive = this.state.activeChatSessionId === sessionId;
     this._chatSessionMessagesCache.delete(sessionId);
+    const nextPinnedIds = removePinnedChatId(sessionId, this.state.pinnedChatIds || []);
 
     this.setState((prev) => ({
       chatSessions: (prev.chatSessions || []).filter((s) => s.id !== sessionId),
+      pinnedChatIds: nextPinnedIds,
       ...(wasActive
         ? {
             activeChatSessionId: null,
@@ -2282,12 +2301,14 @@ class NutriStore {
     this._chatSessionRequestSeq += 1;
     this._chatSessionMessagesCache.clear();
     clearLocalChatSessions();
+    savePinnedChatIds([]);
 
     const shouldClearCloud = this.state.chatStorageMode === 'cloud' && this.isSupabaseUser();
     const userId = this.state.authUserId;
 
     this.setState({
       chatSessions: [],
+      pinnedChatIds: [],
       activeChatSessionId: null,
       chatHistory: [createWelcomeChatMessage()],
     });
@@ -2296,6 +2317,7 @@ class NutriStore {
       chatDeletingSessionId: null,
       chatRenamingSessionId: null,
       chatDrawerOpen: false,
+      chatSidebarSectionFocus: null,
       chatSearchQuery: '',
       chatSearchOpen: false,
     });

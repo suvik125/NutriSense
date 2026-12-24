@@ -243,8 +243,26 @@ window.addEventListener('popstate', () => {
   }
 });
 
-// Keyboard accessibility: Escape closes open dialogs
+// Keyboard accessibility: Ctrl+Shift+S / Cmd+Shift+S toggles Full-Screen Copilot sidebar; Escape closes open dialogs
 window.addEventListener('keydown', (e) => {
+  if (
+    e.shiftKey &&
+    (e.ctrlKey || e.metaKey) &&
+    !e.altKey &&
+    String(e.key || '').toLowerCase() === 's'
+  ) {
+    const ui = store.getUI();
+    if (ui.chatOpen && ui.chatFullPage) {
+      e.preventDefault();
+      if (window.innerWidth >= 768) {
+        store.setChatSidebarOpen(!ui.chatSidebarOpen);
+      } else {
+        store.setChatDrawerOpen(!ui.chatDrawerOpen);
+      }
+      return;
+    }
+  }
+
   if (e.key === 'Escape') {
     const ui = store.getUI();
     if (ui.mealDatePicker?.open) {

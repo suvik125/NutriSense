@@ -10,10 +10,15 @@ import {
   groupChatSessionsByDate,
   isMissingChatSessionsSchemaError,
   loadLocalChatSessions,
+  loadPinnedChatIds,
   loadSidebarOpenPref,
+  removePinnedChatId,
   renameLocalChatSession,
   sanitizeSessionTitle,
+  savePinnedChatIds,
   saveSidebarOpenPref,
+  splitPinnedAndRecentSessions,
+  togglePinnedChatId,
   upsertLocalChatSession,
 } from './chatSessions.js';
 
@@ -141,4 +146,46 @@ test('sidebar open preference persists cleanly to storage', () => {
   assert.equal(loadSidebarOpenPref(storage), false);
   saveSidebarOpenPref(true, storage);
   assert.equal(loadSidebarOpenPref(storage), true);
+});
+
+test('pinned chat IDs persist cleanly and splitPinnedAndRecentSessions separates pinned vs recent accurately', () => {
+  const storage = createMemStorage();
+  assert.deepEqual(loadPinnedChatIds(storage), []);
+
+  const t1 = togglePinnedChatId('s2', [], storage);
+  assert.equal(t1.pinned, true);
+  assert.deepEqual(t1.ids, ['s2']);
+
+  const t2 = togglePinnedChatId('s1', t1.ids, storage);
+  assert.equal(t2.pinned, true);
+  assert.deepEqual(loadPinnedChatIds(storage), ['s1', 's2']);
+
+  const sessions = [
+    { id: 's1', title: 'Lunch portions' },
+    { id: 's2', title: 'Sick-day recovery' },
+    { id: 's3', title: 'Water log' },
+  ];
+  const split = splitPinnedAndRecentSessions(sessions, t2.ids);
+  assert.deepEqual(
+    split.pinned.map((s) => s.id),
+    ['s1', 's2']
+  );
+  assert.deepEqual(
+    split.recent.map((s) => s.id),
+    ['s3']
+  );
+
+  // Unpinning s1 leaves s2 pinned
+  const t3 = togglePinnedChatId('s1', t2.ids, storage);
+  assert.equal(t3.pinned, false);
+  assert.deepEqual(loadPinnedChatIds(storage), ['s2']);
+
+  // Remove pinned id on session delete
+  const afterRemove = removePinnedChatId('s2', t3.ids, storage);
+  assert.deepEqual(afterRemove, []);
+  assert.deepEqual(loadPinnedChatIds(storage), []);
+
+  // Deduplication on save
+  savePinnedChatIds(['a', 'b', 'a', ''], storage);
+  assert.deepEqual(loadPinnedChatIds(storage), ['a', 'b']);
 });
