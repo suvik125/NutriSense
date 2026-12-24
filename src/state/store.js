@@ -634,10 +634,20 @@ class NutriStore {
       },
       recipeModal: {
         open: false,
+        mode: 'recipe', // 'recipe' | 'purchase'
         tab: 'recipe',
         mealSlot: 'Lunch',
+        dateISO: '',
+        dateScopeKey: '',
         recipe: null,
         foodTitle: '',
+      },
+      mealActionDates: {},
+      mealDatePicker: {
+        open: false,
+        scopeKey: '',
+        title: '',
+        dateISO: '',
       },
       plannerRag: {
         query: '',

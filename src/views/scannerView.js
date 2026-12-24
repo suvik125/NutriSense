@@ -30,7 +30,9 @@ import {
   getPrioritizedMenusForFood,
   resolveMealForRecipeModal,
 } from '../services/foodPriorityEngine.js';
-import { openRecipeItemsModal } from '../components/recipeItemsModal.js';
+import { openPurchaseModal, openRecipeModal } from '../components/recipeItemsModal.js';
+import { getSelectedMealDate, renderMealActionStrip } from '../components/mealActionStrip.js';
+import { formatLoggedToast, formatShortDateLabel } from '../utils/mealDateUtils.js';
 import {
   bindSmartFoodMenuEvents,
   renderPrioritizedMenuCards,
@@ -100,14 +102,14 @@ function ensureScannerModalGlobalListeners() {
   if (scannerModalGlobalListenersBound || typeof window === 'undefined') return;
   scannerModalGlobalListenersBound = true;
 
-  // Capture phase ensures nested Recipe & Items modal closes first on Escape
+  // Capture phase ensures nested Date Picker & Recipe/Purchase modals close first on Escape
   window.addEventListener(
     'keydown',
     (e) => {
       if (e.key !== 'Escape') return;
       if (store.getState().activeView !== 'scanner') return;
       const ui = store.getUI();
-      if (ui.recipeModal?.open) return;
+      if (ui.mealDatePicker?.open || ui.recipeModal?.open) return;
 
       if (ui.scannerState?.personalizedMenusModalOpen) {
         e.preventDefault();
@@ -167,7 +169,7 @@ function renderPersonalizedMenusModal({
                 Smart RAG Recipe Priority · 5+ Menus per Food
               </span>
               <span class="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-rose-500/12 border border-rose-500/35 text-[11px] font-semibold text-rose-600 dark:text-rose-300">
-                Shwapno Grocery Redirect Ready
+                Quick Grocery Links
               </span>
             </div>
 
@@ -191,7 +193,7 @@ function renderPersonalizedMenusModal({
                 Personalized Menus for <span class="text-[#587B07] dark:text-[#B8F527]">${esc(ragFoodLabel)}</span>
               </h2>
               <p class="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 max-w-3xl">
-                Ranked dynamically around your <strong>Allergy Triggers, Pressure (BP), Diabetic, Asthma, and GYM</strong> preferences. Pick any recipe to log directly, view cooking steps &amp; Shwapno items, or load macros into the Scanner calculator.
+                Ranked dynamically around your <strong>Allergy Triggers, Pressure (BP), Diabetic, Asthma, and GYM</strong> preferences. Pick any recipe to log directly, view cooking steps &amp; grocery items, or load macros into the Scanner calculator.
               </p>
             </div>
 
@@ -1530,7 +1532,7 @@ export function renderScannerView(state, ui) {
             `
             }
 
-            <!-- Bottom Logging Action Row (Meal Slot + Log Combined Meal + Recipe & Items) -->
+            <!-- Bottom Logging Action Row: Row 1 (Meal Slot + Log) | Row 2 (Recipe | Date | Purchase) -->
             <div class="space-y-2.5 pt-1">
               <div class="flex items-center gap-2.5">
                 <label for="scan-meal-type" class="sr-only">Meal slot</label>
@@ -1555,30 +1557,28 @@ export function renderScannerView(state, ui) {
                 </button>
               </div>
 
-              <div class="flex flex-col sm:flex-row gap-2">
+              ${renderMealActionStrip({
+                scopeKey: 'scanner:main',
+                recipeAttr: 'data-action="open-scanned-recipe-modal"',
+                purchaseAttr: 'data-action="open-scanned-purchase-modal"',
+                dateTitle: baseResult.name,
+                ui,
+                pillShape: true,
+              })}
+
+              ${
+                confirmedItems.length > 1
+                  ? `
                 <button
                   type="button"
-                  data-action="open-scanned-recipe-modal"
-                  class="flex-1 min-h-[44px] py-2.5 px-4 rounded-full border border-zinc-200 dark:border-[#2E3441] bg-zinc-50 dark:bg-[#191C22] hover:border-[#B8F527] text-zinc-900 dark:text-white text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  data-action="add-scanned-items-separately"
+                  class="w-full min-h-[42px] py-2 px-3.5 rounded-full border border-zinc-200 dark:border-[#2C3038] text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:border-[#B8F527] transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  ${icon('chef', 'w-4 h-4 shrink-0 text-[#658C0A] dark:text-[#B8F527]')}
-                  <span>Recipe &amp; Items</span>
+                  Log ${confirmedItems.length} Items Separately
                 </button>
-
-                ${
-                  confirmedItems.length > 1
-                    ? `
-                  <button
-                    type="button"
-                    data-action="add-scanned-items-separately"
-                    class="flex-1 min-h-[44px] py-2.5 px-3.5 rounded-full border border-zinc-200 dark:border-[#2C3038] text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:border-[#B8F527] transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    Log ${confirmedItems.length} Items Separately
-                  </button>
-                `
-                    : ''
-                }
-              </div>
+              `
+                  : ''
+              }
             </div>
           </div>
         `
@@ -2301,9 +2301,13 @@ export function bindScannerViewEvents(root) {
         ? `~${finalGrams}g (${mult}x · ${base.portion})`
         : base.portion;
 
+    const mealType = scanner.selectedMealType || base.mealType || 'Lunch';
+    const targetDateISO = getSelectedMealDate('scanner:main');
+
     const saved = await store.addFoodLog({
       name: base.name,
-      mealType: scanner.selectedMealType || base.mealType || 'Lunch',
+      mealType,
+      dateISO: targetDateISO,
       calories: Math.round((base.calories || 0) * mult),
       proteinG: Math.round((base.proteinG || 0) * mult),
       carbsG: Math.round((base.carbsG || 0) * mult),
@@ -2317,11 +2321,17 @@ export function bindScannerViewEvents(root) {
     });
 
     if (!saved) return;
-    showToast(`Added ${base.name} to My Foods`);
+    showToast(
+      formatLoggedToast({
+        name: base.name,
+        mealType,
+        dateISO: targetDateISO,
+      })
+    );
     store.setView('myfoods');
   });
 
-  // Log Multiple Items Separately
+  // Log Multiple Items Separately (Date-Aware)
   root
     .querySelector('[data-action="add-scanned-items-separately"]')
     ?.addEventListener('click', async () => {
@@ -2332,6 +2342,7 @@ export function bindScannerViewEvents(root) {
 
       const mult = scanner.portionMultiplier || 1;
       const mealType = scanner.selectedMealType || base.mealType || 'Lunch';
+      const targetDateISO = getSelectedMealDate('scanner:main');
       const image = scanner.customUpload?.dataUrl || base.image;
 
       if (!store.getState().isAuthenticated) {
@@ -2346,6 +2357,7 @@ export function bindScannerViewEvents(root) {
         const saved = await store.addFoodLog({
           name: item.name,
           mealType,
+          dateISO: targetDateISO,
           calories: Math.round((item.calories || 0) * totalMult),
           proteinG: Math.round((item.proteinG || 0) * totalMult),
           carbsG: Math.round((item.carbsG || 0) * totalMult),
@@ -2361,12 +2373,14 @@ export function bindScannerViewEvents(root) {
       }
 
       if (loggedCount > 0) {
-        showToast(`Logged ${loggedCount} items separately to My Foods`);
+        showToast(
+          `Logged ${loggedCount} items to ${formatShortDateLabel(targetDateISO)} · ${mealType}`
+        );
         store.setView('myfoods');
       }
     });
 
-  // Open Recipe & Shwapno Items Modal for currently displayed Scanner result
+  // Open Dedicated Recipe Popup for currently displayed Scanner result
   root.querySelector('[data-action="open-scanned-recipe-modal"]')?.addEventListener('click', () => {
     const scanner = store.getUI().scannerState;
     const preset =
@@ -2374,10 +2388,28 @@ export function bindScannerViewEvents(root) {
     const base = scanner.result || preset;
     const resolved = resolveMealForRecipeModal(base, store.getState().profile);
     if (resolved) {
-      openRecipeItemsModal(resolved, {
-        initialTab: 'recipe',
+      openRecipeModal(resolved, {
         mealSlot: scanner.selectedMealType || base.mealType || 'Lunch',
         foodTitle: base.name,
+        dateISO: getSelectedMealDate('scanner:main'),
+        dateScopeKey: 'scanner:main',
+      });
+    }
+  });
+
+  // Open Dedicated Purchase Popup for currently displayed Scanner result
+  root.querySelector('[data-action="open-scanned-purchase-modal"]')?.addEventListener('click', () => {
+    const scanner = store.getUI().scannerState;
+    const preset =
+      ANALYZER_PRESETS.find((p) => p.id === scanner.selectedPresetId) || ANALYZER_PRESETS[0];
+    const base = scanner.result || preset;
+    const resolved = resolveMealForRecipeModal(base, store.getState().profile);
+    if (resolved) {
+      openPurchaseModal(resolved, {
+        mealSlot: scanner.selectedMealType || base.mealType || 'Lunch',
+        foodTitle: base.name,
+        dateISO: getSelectedMealDate('scanner:main'),
+        dateScopeKey: 'scanner:main',
       });
     }
   });

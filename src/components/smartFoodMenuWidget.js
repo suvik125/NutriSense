@@ -5,7 +5,9 @@
 import { icon, renderFoodImage } from './icons.js';
 import { ALLERGY_OPTIONS } from '../data/catalog.js';
 import { getActivePriorityProfile, getPrioritizedMenusForFood } from '../services/foodPriorityEngine.js';
-import { openRecipeItemsModal, renderBadgePill } from './recipeItemsModal.js';
+import { openPurchaseModal, openRecipeModal, renderBadgePill } from './recipeItemsModal.js';
+import { getSelectedMealDate, renderMealActionStrip } from './mealActionStrip.js';
+import { formatLoggedToast } from '../utils/mealDateUtils.js';
 import { store } from '../state/store.js';
 import { showToast } from './toast.js';
 
@@ -241,27 +243,23 @@ export function renderPrioritizedMenuCards(
             }
           </div>
 
-          <!-- Action Buttons: Add to My Log + Recipe & Items Popup -->
+          <!-- Action Buttons: Row 1 (+ Add to My Log) | Row 2 (Recipe | Date | Purchase) | Row 3 (Secondary) -->
           <div class="space-y-2 pt-1">
-            <div class="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                data-${prefix}-log-menu="${esc(menu.id)}"
-                class="py-2.5 px-3 rounded-xl bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm"
-              >
-                ${icon('plus', 'w-3.5 h-3.5')}
-                <span>Add to My Log</span>
-              </button>
+            <button
+              type="button"
+              data-${prefix}-log-menu="${esc(menu.id)}"
+              class="w-full min-h-[42px] py-2.5 px-3.5 rounded-xl bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs sm:text-[13px] font-bold inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer whitespace-nowrap"
+            >
+              ${icon('plus', 'w-4 h-4 shrink-0')}
+              <span>Add to My Log</span>
+            </button>
 
-              <button
-                type="button"
-                data-${prefix}-open-recipe="${esc(menu.id)}"
-                class="py-2.5 px-3 rounded-xl border border-zinc-200 dark:border-[#2E3441] bg-zinc-50 dark:bg-[#1D212A] hover:border-[#B8F527] text-zinc-900 dark:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors"
-              >
-                ${icon('chef', 'w-3.5 h-3.5 text-[#587B07] dark:text-[#B8F527]')}
-                <span>Recipe &amp; Items</span>
-              </button>
-            </div>
+            ${renderMealActionStrip({
+              scopeKey: `${prefix}:${menu.id}`,
+              recipeAttr: `data-${prefix}-open-recipe="${esc(menu.id)}"`,
+              purchaseAttr: `data-${prefix}-open-purchase="${esc(menu.id)}"`,
+              dateTitle: menu.name,
+            })}
 
             ${
               contextMode === 'scanner'
@@ -269,7 +267,7 @@ export function renderPrioritizedMenuCards(
               <button
                 type="button"
                 data-${prefix}-use-in-scanner="${esc(menu.id)}"
-                class="w-full py-1.5 px-3 rounded-lg text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-[#B8F527] hover:bg-zinc-100 dark:hover:bg-[#1D212A] transition-colors"
+                class="w-full min-h-[38px] py-2 px-3 rounded-lg text-[11.5px] font-semibold text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-[#B8F527] hover:bg-zinc-100 dark:hover:bg-[#1D212A] transition-colors cursor-pointer"
               >
                 Load macros into Scanner portion calculator
               </button>
@@ -278,7 +276,7 @@ export function renderPrioritizedMenuCards(
               <button
                 type="button"
                 data-${prefix}-assign-plan="${esc(menu.id)}"
-                class="w-full py-1.5 px-3 rounded-lg text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-[#B8F527] hover:bg-zinc-100 dark:hover:bg-[#1D212A] transition-colors"
+                class="w-full min-h-[38px] py-2 px-3 rounded-lg text-[11.5px] font-semibold text-zinc-500 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-[#B8F527] hover:bg-zinc-100 dark:hover:bg-[#1D212A] transition-colors cursor-pointer"
               >
                 Assign to ${esc(activePlannerDay)} ${esc(selectedMealSlot)} Plan
               </button>
@@ -362,7 +360,7 @@ export function bindSmartFoodMenuEvents(
   const rankedMenus = getPrioritizedMenusForFood(foodItem, store.getState().profile);
   const findMenu = (id) => rankedMenus.find((m) => m.id === id);
 
-  // Add to My Log
+  // Add to My Log (Date-Aware)
   root.querySelectorAll(`[data-${prefix}-log-menu]`).forEach((btn) =>
     btn.addEventListener('click', async () => {
       const id = btn.getAttribute(`data-${prefix}-log-menu`);
@@ -370,6 +368,8 @@ export function bindSmartFoodMenuEvents(
       if (!menu) return;
 
       const slot = getMealSlot?.() || menu.mealType || 'Lunch';
+      const scopeKey = `${prefix}:${menu.id}`;
+      const targetDateISO = getSelectedMealDate(scopeKey);
       if (!store.getState().isAuthenticated) {
         store.demoSignIn();
       }
@@ -377,6 +377,7 @@ export function bindSmartFoodMenuEvents(
       const saved = await store.addFoodLog({
         name: menu.name,
         mealType: slot,
+        dateISO: targetDateISO,
         calories: menu.calories,
         proteinG: menu.proteinG,
         carbsG: menu.carbsG,
@@ -390,22 +391,47 @@ export function bindSmartFoodMenuEvents(
       });
 
       if (saved) {
-        showToast(`Logged ${menu.name} (${slot}) to My Foods`);
+        showToast(
+          formatLoggedToast({
+            name: menu.name,
+            mealType: slot,
+            dateISO: targetDateISO,
+          })
+        );
       }
     })
   );
 
-  // Open Recipe & Items (Shwapno Purchase) Popup Modal
+  // Open Dedicated Recipe Popup
   root.querySelectorAll(`[data-${prefix}-open-recipe]`).forEach((btn) =>
     btn.addEventListener('click', () => {
       const id = btn.getAttribute(`data-${prefix}-open-recipe`);
       const menu = findMenu(id);
       if (!menu) return;
       const slot = getMealSlot?.() || menu.mealType || 'Lunch';
-      openRecipeItemsModal(menu, {
-        initialTab: 'recipe',
+      const scopeKey = `${prefix}:${menu.id}`;
+      openRecipeModal(menu, {
         mealSlot: slot,
         foodTitle: foodItem.name,
+        dateISO: getSelectedMealDate(scopeKey),
+        dateScopeKey: scopeKey,
+      });
+    })
+  );
+
+  // Open Dedicated Purchase Popup
+  root.querySelectorAll(`[data-${prefix}-open-purchase]`).forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute(`data-${prefix}-open-purchase`);
+      const menu = findMenu(id);
+      if (!menu) return;
+      const slot = getMealSlot?.() || menu.mealType || 'Lunch';
+      const scopeKey = `${prefix}:${menu.id}`;
+      openPurchaseModal(menu, {
+        mealSlot: slot,
+        foodTitle: foodItem.name,
+        dateISO: getSelectedMealDate(scopeKey),
+        dateScopeKey: scopeKey,
       });
     })
   );

@@ -14,7 +14,9 @@ import {
 } from '../utils/fuzzyFoodSearch.js';
 import { ALLERGY_OPTIONS } from '../data/catalog.js';
 import { getActivePriorityProfile, resolveMealForRecipeModal } from '../services/foodPriorityEngine.js';
-import { openRecipeItemsModal } from '../components/recipeItemsModal.js';
+import { openPurchaseModal, openRecipeModal } from '../components/recipeItemsModal.js';
+import { getSelectedMealDate, renderMealActionStrip } from '../components/mealActionStrip.js';
+import { formatLoggedToast } from '../utils/mealDateUtils.js';
 import {
   bindSmartFoodMenuEvents,
   renderPrioritizedMenuCards,
@@ -506,7 +508,7 @@ export function renderPlannerView(state, ui = store.getUI()) {
               <button
                 type="button"
                 data-swap-meal="${slot.key}"
-                class="flex-1 py-2.5 px-3 rounded-xl border border-zinc-200 dark:border-[#2B2E36] bg-zinc-50 dark:bg-[#1B1D23] hover:border-[#B8F527] text-xs font-semibold text-zinc-900 dark:text-white inline-flex items-center justify-center gap-1.5 transition-colors"
+                class="flex-1 min-h-[42px] py-2.5 px-3 rounded-xl border border-zinc-200 dark:border-[#2B2E36] bg-zinc-50 dark:bg-[#1B1D23] hover:border-[#B8F527] text-xs font-semibold text-zinc-900 dark:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 ${icon('swap', 'w-3.5 h-3.5')}
                 <span>Swap</span>
@@ -514,20 +516,19 @@ export function renderPlannerView(state, ui = store.getUI()) {
               <button
                 type="button"
                 data-log-planned="${slot.key}"
-                class="flex-1 py-2.5 px-3 rounded-xl bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                class="flex-1 min-h-[42px] py-2.5 px-3 rounded-xl bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 ${icon('plus', 'w-3.5 h-3.5')}
                 <span>Log</span>
               </button>
             </div>
-            <button
-              type="button"
-              data-planned-recipe="${slot.key}"
-              class="w-full py-2 px-3 rounded-xl border border-zinc-200/80 dark:border-[#2A2F3A] bg-zinc-50/70 dark:bg-[#171A21] hover:border-[#B8F527] text-[11.5px] font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center justify-center gap-1.5 transition-colors"
-            >
-              ${icon('chef', 'w-3.5 h-3.5 text-[#587B07] dark:text-[#B8F527]')}
-              <span>Recipe &amp; Shwapno Items</span>
-            </button>
+            ${renderMealActionStrip({
+              scopeKey: `planner:${activeDay}:${slot.key}`,
+              recipeAttr: `data-planned-recipe="${slot.key}"`,
+              purchaseAttr: `data-planned-purchase="${slot.key}"`,
+              dateTitle: meal.name,
+              ui,
+            })}
           </div>
         </div>
       </article>
@@ -865,9 +866,12 @@ export function bindPlannerViewEvents(root) {
       const meal = store.getState().mealPlan.days?.[day]?.[slot];
       if (!meal) return;
       const slotTitle = slot.charAt(0).toUpperCase() + slot.slice(1);
+      const scopeKey = `planner:${day}:${slot}`;
+      const targetDateISO = getSelectedMealDate(scopeKey);
       const saved = await store.addFoodLog({
         name: meal.name,
         mealType: slotTitle,
+        dateISO: targetDateISO,
         calories: meal.calories,
         proteinG: meal.proteinG,
         carbsG: meal.carbsG,
@@ -879,12 +883,18 @@ export function bindPlannerViewEvents(root) {
         source: 'Meal Plan',
       });
       if (saved) {
-        showToast(`Logged ${meal.name} to My Foods`);
+        showToast(
+          formatLoggedToast({
+            name: meal.name,
+            mealType: slotTitle,
+            dateISO: targetDateISO,
+          })
+        );
       }
     })
   );
 
-  // Open Recipe & Shwapno Items Modal from any of the 4 Daily Planned Meal Cards
+  // Open Dedicated Recipe Popup from any of the 4 Daily Planned Meal Cards
   root.querySelectorAll('[data-planned-recipe]').forEach((btn) =>
     btn.addEventListener('click', () => {
       const slot = btn.getAttribute('data-planned-recipe');
@@ -892,12 +902,35 @@ export function bindPlannerViewEvents(root) {
       const meal = store.getState().mealPlan.days?.[day]?.[slot];
       if (!meal) return;
       const slotTitle = slot.charAt(0).toUpperCase() + slot.slice(1);
+      const scopeKey = `planner:${day}:${slot}`;
       const resolved = resolveMealForRecipeModal(meal, store.getState().profile);
       if (resolved) {
-        openRecipeItemsModal(resolved, {
-          initialTab: 'recipe',
+        openRecipeModal(resolved, {
           mealSlot: slotTitle,
           foodTitle: meal.name,
+          dateISO: getSelectedMealDate(scopeKey),
+          dateScopeKey: scopeKey,
+        });
+      }
+    })
+  );
+
+  // Open Dedicated Purchase Popup from any of the 4 Daily Planned Meal Cards
+  root.querySelectorAll('[data-planned-purchase]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const slot = btn.getAttribute('data-planned-purchase');
+      const day = getActivePlannerDay();
+      const meal = store.getState().mealPlan.days?.[day]?.[slot];
+      if (!meal) return;
+      const slotTitle = slot.charAt(0).toUpperCase() + slot.slice(1);
+      const scopeKey = `planner:${day}:${slot}`;
+      const resolved = resolveMealForRecipeModal(meal, store.getState().profile);
+      if (resolved) {
+        openPurchaseModal(resolved, {
+          mealSlot: slotTitle,
+          foodTitle: meal.name,
+          dateISO: getSelectedMealDate(scopeKey),
+          dateScopeKey: scopeKey,
         });
       }
     })

@@ -13,6 +13,7 @@ import {
   getTodayISO,
   summarizeDailyLogs,
 } from '../utils/nutrition.js';
+import { formatHistoryDateGroup } from '../utils/mealDateUtils.js';
 import {
   extractBaseWeightG,
   normalizeMealSlot,
@@ -178,11 +179,7 @@ export function renderMyFoodsView(state, ui) {
   }, {});
   const sortedDates = Object.keys(grouped).sort((a, b) => b.localeCompare(a));
 
-  const formatDateGroup = (iso) => {
-    if (iso === todayISO) return 'Today';
-    if (iso === yesterdayISO) return 'Yesterday';
-    return iso;
-  };
+  const formatDateGroup = (iso) => formatHistoryDateGroup(iso);
 
   // Smart Meal Builder & Personalized Portion Advisor state
   const advisorUI = ui.myFoodsAdvisor || {

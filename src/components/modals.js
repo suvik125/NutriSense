@@ -13,6 +13,7 @@ import {
 } from '../utils/notificationEffects.js';
 import { renderRagChatbot, bindRagChatbotEvents } from './ragChatbot.js';
 import { renderRecipeItemsModal, bindRecipeItemsModalEvents } from './recipeItemsModal.js';
+import { renderMealDatePickerModal, bindMealDatePickerEvents } from './mealActionStrip.js';
 
 let setupDraftBio = null;
 let setupDraftConditions = null;
@@ -62,6 +63,7 @@ export function renderModalsAndAssistant(state, ui) {
     ${renderLogoutConfirmModal(state, ui)}
     ${renderNotificationsDrawer(state, ui)}
     ${renderRecipeItemsModal(state, ui)}
+    ${renderMealDatePickerModal(ui)}
     ${renderRagChatbot(state, ui)}
   `;
 }
@@ -1004,8 +1006,11 @@ export function bindModalsAndAssistantEvents(root) {
     });
   }
 
-  // Recipe & Shwapno Items Popup Modal
+  // Dedicated Recipe & Purchase Popup Modals
   bindRecipeItemsModalEvents(root);
+
+  // Unified Date Picker Modal & Trigger Buttons
+  bindMealDatePickerEvents(root);
 
   // Agentic RAG AI Copilot
   bindRagChatbotEvents(root);
