@@ -43,6 +43,8 @@ const SYNONYM_MAP = {
   'গলা': ['sore_throat', 'throat', 'honey'],
   klanto: ['fatigue', 'energy', 'chira', 'recovery'],
   durbol: ['fatigue', 'energy', 'recovery'],
+  unwell: ['recovery', 'fever', 'porridge', 'soup', 'gentle'],
+  gentle: ['recovery', 'porridge', 'congee', 'soft', 'soup'],
   bhaat: ['rice', 'plain_rice', 'steamed'],
   vat: ['rice', 'plain_rice'],
   'ভাত': ['rice', 'plain_rice'],
@@ -591,7 +593,7 @@ export function retrieveRagContext(query, state, topK = 5) {
     rawQueryLower
   );
   const wantsIllness =
-    /\b(fever|cold|stomach|gastric|acidity|throat|fatigue|sick|ill|recovery|jor|sordi|pet|gola|klanto)\b|জ্বর|সর্দি|পেট|গলা/i.test(
+    /\b(fever|cold|stomach|gastric|acidity|throat|fatigue|sick|ill|unwell|gentle|recovery|jor|sordi|pet|gola|klanto)\b|জ্বর|সর্দি|পেট|গলা/i.test(
       rawQueryLower
     );
 
@@ -694,7 +696,7 @@ export function retrieveRagContext(query, state, topK = 5) {
       rawQueryLower
     );
 
-  const foodCandidates = rankedOthers.filter((c) => c.foodKey && c.score >= 1.8);
+  const foodCandidates = candidates.filter((c) => c.foodKey && c.score >= 1.8);
   const inferBroadRole = (doc) => {
     const t = `${doc.titleLower} ${doc.foodKey || ''}`;
     if (/biryani|tehari|polao|khichuri/.test(t)) return 'one_pot';

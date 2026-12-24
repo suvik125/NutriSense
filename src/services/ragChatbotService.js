@@ -294,7 +294,7 @@ function inferMealSlotFromText(q, fallback = 'Lunch') {
   return fallback;
 }
 
-function detectDeterministicActions(userMessage, state) {
+export function detectDeterministicActions(userMessage, state) {
   const normalizedInput = normalizeBanglaNumbers(userMessage);
   const q = normalizedInput.toLowerCase();
   const actions = [];
@@ -306,12 +306,17 @@ function detectDeterministicActions(userMessage, state) {
 
   // 1. PDF Export (English + Banglish + Bangla)
   if (/\b(pdf|download|export|print)\b|পিডিএফ|ডাউনলোড|প্রিন্ট/i.test(q)) {
+    const wantsMealPlan = /\b(meal\s*plan|weekly|diet\s*plan|routine)\b|মিল\s*প্ল্যান|রুটিন/i.test(q);
+    const wantsFoodLogs = /\b(food\s*log|history|intake|eaten|logged)\b|ফুড\s*লগ|হিস্ট্রি/i.test(q);
+    const wantsProfile = /\b(profile|target|bmi|macro|biometric)\b|প্রোফাইল/i.test(q);
+    const wantsFull = /\b(full|complete|everything|all)\b|সম্পূর্ণ|সব/i.test(q);
+
     let reportType = 'full_report';
-    if (/\b(meal\s*plan|weekly|diet\s*plan|routine)\b|মিল\s*প্ল্যান|রুটিন/i.test(q)) {
+    if (wantsMealPlan && !wantsFoodLogs && !wantsProfile && !wantsFull) {
       reportType = 'meal_plan';
-    } else if (/\b(food\s*log|history|intake|eaten|logged)\b|ফুড\s*লগ|হিস্ট্রি/i.test(q)) {
+    } else if (wantsFoodLogs && !wantsMealPlan && !wantsProfile && !wantsFull) {
       reportType = 'food_logs';
-    } else if (/\b(profile|target|bmi|macro|biometric)\b|প্রোফাইল/i.test(q)) {
+    } else if (wantsProfile && !wantsMealPlan && !wantsFoodLogs && !wantsFull) {
       reportType = 'nutrition_profile';
     }
     actions.push({ type: 'export_pdf', reportType });
@@ -328,11 +333,13 @@ function detectDeterministicActions(userMessage, state) {
 
   // 3. Illness / Recovery Mode
   const wantsIllnessChange =
-    /\b(mode|activate|set|switch|turn\s*on|have|feeling|sick|ill|recover|recovering|amar|ache|ase|asche|hoyeche|hoise|lagche)\b|আমার|আসছে|হয়েছে|হয়েছে|মনে হচ্ছে|চালু/i.test(
+    /\b(mode|activate|set|switch|turn\s*on|have|feeling|sick|ill|unwell|recover|recovering|recovery|amar|ache|ase|asche|hoyeche|hoise|lagche)\b|আমার|আসছে|হয়েছে|হয়েছে|মনে হচ্ছে|চালু/i.test(
       q
     );
   if (wantsIllnessChange && !isHypotheticalOrAdviceQuestion) {
-    if (/\b(fever|jor)\b|জ্বর/i.test(q)) {
+    if (/\b(normal\s*mode|feeling\s*great|reset\s*illness|turn\s*off\s*recovery|disable\s*recovery|healthy\s*mode|normal\s*koro)\b|সুস্থ/i.test(q)) {
+      actions.push({ type: 'set_illness_mode', illnessMode: 'none' });
+    } else if (/\b(fever|jor)\b|জ্বর/i.test(q)) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'fever' });
     } else if (/\b(cold|congestion|sordi|thanda)\b|সর্দি|ঠান্ডা/i.test(q)) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'cold' });
@@ -342,8 +349,8 @@ function detectDeterministicActions(userMessage, state) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'sore_throat' });
     } else if (/\b(fatigue|tired|exhausted|weak|klanto|durbol)\b|ক্লান্ত|দুর্বল/i.test(q)) {
       actions.push({ type: 'set_illness_mode', illnessMode: 'fatigue' });
-    } else if (/\b(normal\s*mode|feeling\s*great|reset\s*illness|turn\s*off\s*recovery|healthy\s*mode|normal\s*koro)\b|সুস্থ/i.test(q)) {
-      actions.push({ type: 'set_illness_mode', illnessMode: 'none' });
+    } else if (/\b(unwell|sick|ill|recovery\s*(?:meal\s*)?mode)\b|অসুস্থ|রিকভারি\s*মোড/i.test(q)) {
+      actions.push({ type: 'set_illness_mode', illnessMode: 'fever' });
     }
   }
 

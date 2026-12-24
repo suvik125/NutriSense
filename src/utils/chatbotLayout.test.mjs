@@ -6,8 +6,12 @@ import {
   CHAT_MIN_HEIGHT,
   CHAT_MIN_WIDTH,
   clampChatbotSize,
+  classifySystemActionPill,
   computeResizedChatbotSize,
   getChatbotBounds,
+  getChatbotWelcomeGreeting,
+  getVisibleConversationMessages,
+  isChatbotWelcomeState,
   loadSavedChatbotSize,
   saveChatbotSize,
   shouldIgnoreChatbotDoubleClick,
@@ -90,15 +94,67 @@ test('computeResizedChatbotSize resizes left edge, top edge, and top-left corner
   assert.deepEqual(clampedMin, { width: CHAT_MIN_WIDTH, height: CHAT_MIN_HEIGHT });
 });
 
-test('shouldIgnoreChatbotDoubleClick ignores interactive controls and resize handles while allowing header/background', () => {
+test('shouldIgnoreChatbotDoubleClick ignores interactive controls, dropdown menus, and resize handles', () => {
   const makeNode = (matches) => ({ closest: (sel) => (matches.some((m) => sel.includes(m)) ? {} : null) });
 
   assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['button'])), true);
-  assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['input'])), true);
+  assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['textarea'])), true);
   assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['[data-resize-handle]'])), true);
+  assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['[data-chat-pdf-menu]'])), true);
   assert.equal(shouldIgnoreChatbotDoubleClick(makeNode([])), false);
   assert.equal(shouldIgnoreChatbotDoubleClick({ tagName: 'DIV' }), false);
   assert.equal(shouldIgnoreChatbotDoubleClick({ tagName: 'BUTTON' }), true);
+});
+
+test('isChatbotWelcomeState and getVisibleConversationMessages transition cleanly on first user message', () => {
+  const initialOnly = [{ id: 'chat-welcome', role: 'assistant', text: 'Welcome' }];
+  assert.equal(isChatbotWelcomeState([]), true);
+  assert.equal(isChatbotWelcomeState(initialOnly), true);
+  assert.deepEqual(getVisibleConversationMessages(initialOnly), []);
+
+  const activeThread = [
+    { id: 'chat-welcome', role: 'assistant', text: 'Welcome' },
+    { id: 'u1', role: 'user', text: 'How many grams of rice?' },
+    { id: 'a1', role: 'assistant', text: 'Aim for 180g cooked rice.' },
+  ];
+  assert.equal(isChatbotWelcomeState(activeThread), false);
+  assert.equal(getVisibleConversationMessages(activeThread).length, 2);
+  assert.equal(getVisibleConversationMessages(activeThread)[0].id, 'u1');
+});
+
+test('getChatbotWelcomeGreeting personalizes with Title Case first name and falls back cleanly for placeholders', () => {
+  assert.equal(
+    getChatbotWelcomeGreeting({ name: 'Ronggon Sarker' }),
+    'Hi Ronggon, how can I help your nutrition today?'
+  );
+  assert.equal(
+    getChatbotWelcomeGreeting({ name: 'suvik' }),
+    'Hi Suvik, how can I help your nutrition today?'
+  );
+  assert.equal(
+    getChatbotWelcomeGreeting({ name: 'SUVIK sarker' }),
+    'Hi Suvik, how can I help your nutrition today?'
+  );
+  assert.equal(
+    getChatbotWelcomeGreeting({ name: 'jean-luc picard' }),
+    'Hi Jean-Luc, how can I help your nutrition today?'
+  );
+  assert.equal(
+    getChatbotWelcomeGreeting({ name: 'Athlete Preview' }),
+    'How can I help your nutrition today?'
+  );
+  assert.equal(
+    getChatbotWelcomeGreeting({ name: '' }),
+    'How can I help your nutrition today?'
+  );
+});
+
+test('classifySystemActionPill maps hydration, meal log, recovery, and PDF actions to semantic tones', () => {
+  assert.equal(classifySystemActionPill('Logged +2 glasses of water').tone, 'emerald');
+  assert.equal(classifySystemActionPill('Added 180g rice to Lunch log').tone, 'cyan');
+  assert.equal(classifySystemActionPill('Activated Fever recovery mode').tone, 'amber');
+  assert.equal(classifySystemActionPill('Prepared A4 PDF Meal Plan').tone, 'violet');
+  assert.equal(classifySystemActionPill('Updated daily targets').tone, 'lime');
 });
 
 test('saveChatbotSize and loadSavedChatbotSize round-trip valid sizes and safely handle corrupt data', () => {

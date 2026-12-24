@@ -273,6 +273,16 @@ window.addEventListener('keydown', (e) => {
     if (ui.profileSetupModalOpen) {
       store.dismissProfileSetupModal();
     }
+    if (ui.chatOpen) {
+      const pdfDropdown = document.getElementById('chat-pdf-dropdown');
+      if (pdfDropdown && !pdfDropdown.classList.contains('hidden')) {
+        pdfDropdown.classList.add('hidden');
+        document
+          .querySelector('[data-action="toggle-chat-pdf-menu"]')
+          ?.setAttribute('aria-expanded', 'false');
+        return;
+      }
+    }
     if (ui.chatOpen && ui.chatFullPage) {
       document.body.style.overflow = '';
       store.setUI({

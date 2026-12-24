@@ -1,9 +1,9 @@
 // src/utils/chatbotLayout.js
-// Pure sizing, clamping, pointer-drag math, interactive double-click guard, and storage helpers
-// for the floating NutriSense AI Copilot panel.
+// Pure sizing, clamping, pointer-drag math, interactive double-click guard, Welcome Hub state,
+// action confirmation classification, and storage helpers for the NutriSense AI Copilot.
 
-export const CHAT_DEFAULT_WIDTH = 420;
-export const CHAT_DEFAULT_HEIGHT = 560;
+export const CHAT_DEFAULT_WIDTH = 440;
+export const CHAT_DEFAULT_HEIGHT = 600;
 export const CHAT_MIN_WIDTH = 340;
 export const CHAT_MIN_HEIGHT = 400;
 export const CHAT_HORIZONTAL_MARGIN = 32;
@@ -22,8 +22,22 @@ const INTERACTIVE_SELECTOR = [
   'summary',
   '[contenteditable="true"]',
   '[data-resize-handle]',
+  '[data-chat-pdf-menu]',
+  '[data-copy-msg]',
+  '[data-quick-reply]',
   '[role="button"]',
+  '[role="menu"]',
+  '[role="menuitem"]',
 ].join(',');
+
+const GENERIC_PROFILE_NAMES = new Set([
+  'guest',
+  'user',
+  'athlete preview',
+  'demo user',
+  'nutrisense user',
+  'anonymous',
+]);
 
 export function getChatbotBounds(viewportWidth, viewportHeight) {
   const vw = Number.isFinite(viewportWidth) && viewportWidth > 0 ? viewportWidth : 1280;
@@ -92,7 +106,7 @@ export function computeResizedChatbotSize({
 }
 
 /**
- * Prevents double-clicking interactive controls (inputs, buttons, links, resize handles, etc.)
+ * Prevents double-clicking interactive controls (inputs, buttons, links, dropdowns, resize handles, etc.)
  * from accidentally toggling Full-Page mode.
  */
 export function shouldIgnoreChatbotDoubleClick(target) {
@@ -104,8 +118,81 @@ export function shouldIgnoreChatbotDoubleClick(target) {
   if (['button', 'input', 'textarea', 'select', 'option', 'a', 'label', 'summary'].includes(tag)) {
     return true;
   }
-  if (target.dataset?.resizeHandle) return true;
+  if (target.dataset?.resizeHandle || target.dataset?.chatPdfMenu || target.dataset?.copyMsg) {
+    return true;
+  }
   return false;
+}
+
+/**
+ * Determines whether the chatbot should display the center-stage AI Welcome Hub
+ * (i.e., before the user has sent any message in the current conversation).
+ */
+export function isChatbotWelcomeState(chatHistory = []) {
+  if (!Array.isArray(chatHistory) || chatHistory.length === 0) return true;
+  return !chatHistory.some((msg) => msg && msg.role === 'user');
+}
+
+/**
+ * Filters out the synthetic initial welcome message once a real conversation starts,
+ * so the conversation thread begins cleanly with the user's first message.
+ */
+export function getVisibleConversationMessages(chatHistory = []) {
+  if (!Array.isArray(chatHistory)) return [];
+  if (isChatbotWelcomeState(chatHistory)) return [];
+  return chatHistory.filter((msg, idx) => {
+    if (!msg) return false;
+    if (msg.id === 'chat-welcome') return false;
+    if (
+      idx === 0 &&
+      msg.role === 'assistant' &&
+      !msg.meta &&
+      /NutriSense AI Copilot|exact gram portions/i.test(String(msg.text || ''))
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * Builds the personalized Welcome Hub greeting safely from the synced user profile.
+ */
+export function getChatbotWelcomeGreeting(profile = {}) {
+  const rawName = String(profile?.name || '').trim();
+  if (!rawName || GENERIC_PROFILE_NAMES.has(rawName.toLowerCase())) {
+    return 'How can I help your nutrition today?';
+  }
+  const firstName = rawName.split(/\s+/)[0].replace(/[^A-Za-z0-9\u0980-\u09FF'-]/g, '');
+  if (!firstName || firstName.length < 2) {
+    return 'How can I help your nutrition today?';
+  }
+  const titledFirstName = firstName.replace(
+    /(^|[-'])([A-Za-z])([A-Za-z]*)/g,
+    (_, sep, head, tail) => `${sep}${head.toUpperCase()}${tail.toLowerCase()}`
+  );
+  return `Hi ${titledFirstName}, how can I help your nutrition today?`;
+}
+
+/**
+ * Classifies executed System Control actions into semantic color tones for status pills.
+ */
+export function classifySystemActionPill(actionText = '') {
+  const text = String(actionText || '').trim();
+  const lower = text.toLowerCase();
+  if (/\b(pdf|report|export|download)\b/i.test(lower)) {
+    return { tone: 'violet', label: text || 'PDF Export Ready' };
+  }
+  if (/\b(recover\w*|illness|unwell|fever|cold|stomach|sick|jor)\b/i.test(lower)) {
+    return { tone: 'amber', label: text || 'Recovery Mode Activated' };
+  }
+  if (/\b(water|hydrat\w*|glass\w*|pani)\b/i.test(lower)) {
+    return { tone: 'emerald', label: text || 'Hydration Updated' };
+  }
+  if (/\b(log\w*|meal\w*|food\w*|kcal|calori\w*|khai\w*)\b/i.test(lower)) {
+    return { tone: 'cyan', label: text || 'Meal Logged' };
+  }
+  return { tone: 'lime', label: text || 'Action Applied' };
 }
 
 export function loadSavedChatbotSize(storage) {
