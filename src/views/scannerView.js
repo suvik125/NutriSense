@@ -26,12 +26,11 @@ import {
   matchDetectedFoodToRagKb,
   searchRagFoodItems,
 } from '../data/ragFoodRecipeKb.js';
+import { getPrioritizedMenusForFood } from '../services/foodPriorityEngine.js';
 import {
-  getPrioritizedMenusForFood,
-  resolveMealForRecipeModal,
-} from '../services/foodPriorityEngine.js';
-import { openPurchaseModal, openRecipeModal } from '../components/recipeItemsModal.js';
-import { getSelectedMealDate, renderMealActionStrip } from '../components/mealActionStrip.js';
+  getSelectedMealDate,
+  renderStandaloneMealDateButton,
+} from '../components/mealActionStrip.js';
 import { formatLoggedToast, formatShortDateLabel } from '../utils/mealDateUtils.js';
 import {
   bindSmartFoodMenuEvents,
@@ -1532,7 +1531,7 @@ export function renderScannerView(state, ui) {
             `
             }
 
-            <!-- Bottom Logging Action Row: Row 1 (Meal Slot + Log) | Row 2 (Recipe | Date | Purchase) -->
+            <!-- Bottom Logging Action Row: Row 1 (Meal Slot + Log) | Row 2 (Standalone Log Date) -->
             <div class="space-y-2.5 pt-1">
               <div class="flex items-center gap-2.5">
                 <label for="scan-meal-type" class="sr-only">Meal slot</label>
@@ -1557,13 +1556,10 @@ export function renderScannerView(state, ui) {
                 </button>
               </div>
 
-              ${renderMealActionStrip({
+              ${renderStandaloneMealDateButton({
                 scopeKey: 'scanner:main',
-                recipeAttr: 'data-action="open-scanned-recipe-modal"',
-                purchaseAttr: 'data-action="open-scanned-purchase-modal"',
                 dateTitle: baseResult.name,
                 ui,
-                pillShape: true,
               })}
 
               ${
@@ -2379,40 +2375,6 @@ export function bindScannerViewEvents(root) {
         store.setView('myfoods');
       }
     });
-
-  // Open Dedicated Recipe Popup for currently displayed Scanner result
-  root.querySelector('[data-action="open-scanned-recipe-modal"]')?.addEventListener('click', () => {
-    const scanner = store.getUI().scannerState;
-    const preset =
-      ANALYZER_PRESETS.find((p) => p.id === scanner.selectedPresetId) || ANALYZER_PRESETS[0];
-    const base = scanner.result || preset;
-    const resolved = resolveMealForRecipeModal(base, store.getState().profile);
-    if (resolved) {
-      openRecipeModal(resolved, {
-        mealSlot: scanner.selectedMealType || base.mealType || 'Lunch',
-        foodTitle: base.name,
-        dateISO: getSelectedMealDate('scanner:main'),
-        dateScopeKey: 'scanner:main',
-      });
-    }
-  });
-
-  // Open Dedicated Purchase Popup for currently displayed Scanner result
-  root.querySelector('[data-action="open-scanned-purchase-modal"]')?.addEventListener('click', () => {
-    const scanner = store.getUI().scannerState;
-    const preset =
-      ANALYZER_PRESETS.find((p) => p.id === scanner.selectedPresetId) || ANALYZER_PRESETS[0];
-    const base = scanner.result || preset;
-    const resolved = resolveMealForRecipeModal(base, store.getState().profile);
-    if (resolved) {
-      openPurchaseModal(resolved, {
-        mealSlot: scanner.selectedMealType || base.mealType || 'Lunch',
-        foodTitle: base.name,
-        dateISO: getSelectedMealDate('scanner:main'),
-        dateScopeKey: 'scanner:main',
-      });
-    }
-  });
 
   // Scanner RAG Quick Search Input (preserves cursor & focus smoothly)
   const scanRagSearch = root.querySelector('#scanner-rag-search');

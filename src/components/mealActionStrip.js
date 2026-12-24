@@ -151,6 +151,59 @@ export function renderMealActionStrip({
 }
 
 /**
+ * Renders a sleek full-width pill Date button (used in Scanner Column 3 bottom action bar)
+ * with live local system date, Neon Lime highlight on non-today dates, and a 1-tap Reset to Today action.
+ */
+export function renderStandaloneMealDateButton({
+  scopeKey,
+  dateTitle = 'Choose meal log date',
+  ui = store.getUI(),
+} = {}) {
+  const selectedISO = getSelectedMealDate(scopeKey, ui);
+  const shortLabel = formatShortDateLabel(selectedISO);
+  const isCustomDate = !isTodayDateISO(selectedISO);
+
+  const btnSurfaceCls = isCustomDate
+    ? 'border-[#658C0A] dark:border-[#B8F527] bg-[#B8F527]/15 dark:bg-[#B8F527]/12 text-[#4D7C0F] dark:text-[#B8F527] shadow-[0_0_12px_rgba(184,245,39,0.16)]'
+    : 'border-zinc-200 dark:border-[#2C3038] bg-zinc-50 dark:bg-[#191C23] hover:border-[#B8F527] text-zinc-800 dark:text-zinc-200';
+
+  return `
+    <div class="flex items-center gap-2" data-standalone-meal-date="${esc(scopeKey)}">
+      <button
+        type="button"
+        data-meal-date-trigger="${esc(scopeKey)}"
+        data-meal-date-title="${esc(dateTitle)}"
+        data-selected-date="${esc(selectedISO)}"
+        aria-label="Log Date: ${esc(shortLabel)} — click to change"
+        title="${isCustomDate ? `Logging to ${esc(formatReadableDate(selectedISO))} — click to change` : `Logging to Today (${esc(shortLabel)}) — click to pick another date`}"
+        class="flex-1 min-h-[42px] py-2 px-4 rounded-full border text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8F527] ${btnSurfaceCls}"
+      >
+        ${icon('calendar', `w-3.5 h-3.5 shrink-0 ${isCustomDate ? 'text-[#587B07] dark:text-[#B8F527]' : 'text-zinc-500 dark:text-zinc-400'}`)}
+        <span>Log Date: <strong class="font-mono-num">${esc(shortLabel)}</strong></span>
+        <span class="text-[11px] font-medium ${isCustomDate ? 'text-[#587B07] dark:text-[#B8F527]/90' : 'text-zinc-500 dark:text-zinc-400'}">· ${isCustomDate ? 'Custom' : 'Change'}</span>
+      </button>
+
+      ${
+        isCustomDate
+          ? `
+        <button
+          type="button"
+          data-meal-date-reset="${esc(scopeKey)}"
+          aria-label="Reset log date to Today"
+          title="Reset to Today"
+          class="min-h-[42px] px-3.5 py-2 rounded-full border border-zinc-200 dark:border-[#2C3038] bg-zinc-50 dark:bg-[#191C23] hover:border-[#B8F527] text-[11.5px] font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        >
+          ${icon('rotateCcw', 'w-3.5 h-3.5 text-[#587B07] dark:text-[#B8F527]')}
+          <span>Reset to Today</span>
+        </button>
+      `
+          : ''
+      }
+    </div>
+  `;
+}
+
+/**
  * Lightweight, high-z-index Date Picker Dialog (z-[80]) so it never clips inside cards or scrollable modals.
  */
 export function renderMealDatePickerModal(ui) {
@@ -279,6 +332,15 @@ export function bindMealDatePickerEvents(root) {
       const title = btn.getAttribute('data-meal-date-title') || 'Select Meal Log Date';
       const selected = btn.getAttribute('data-selected-date') || getSelectedMealDate(scopeKey);
       openMealDatePicker({ scopeKey, title, dateISO: selected });
+    })
+  );
+
+  root.querySelectorAll('[data-meal-date-reset]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const scopeKey = btn.getAttribute('data-meal-date-reset');
+      if (!scopeKey) return;
+      setSelectedMealDate(scopeKey, getRealTodayISO());
     })
   );
 
