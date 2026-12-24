@@ -1139,7 +1139,6 @@ function renderAssistantPanelHtml(state, ui) {
     ? '@container fixed inset-0 z-[9999] w-screen h-[100dvh] rounded-none bg-zinc-50 dark:bg-[#0B0D12] flex flex-row overflow-hidden touch-manipulation'
     : '@container relative w-[calc(100vw-24px)] max-w-[calc(100vw-24px)] md:max-w-[calc(100vw-32px)] h-[min(78vh,600px)] max-h-[calc(100vh-96px)] rounded-3xl bg-zinc-50 dark:bg-[#0E1117] border border-zinc-200/90 dark:border-white/[0.10] shadow-[0_24px_70px_rgba(15,23,42,0.22)] dark:shadow-[0_28px_80px_rgba(0,0,0,0.72)] flex flex-col overflow-hidden touch-manipulation transition-[border-radius,box-shadow] duration-150';
 
-  const headerInnerClass = isFullPage ? 'max-w-5xl w-full mx-auto' : 'w-full';
   const composerInnerClass = isFullPage ? 'max-w-3xl w-full mx-auto' : 'w-full';
   const hasDraft = Boolean(String(chatInputDraft || '').trim());
 
@@ -1184,16 +1183,16 @@ function renderAssistantPanelHtml(state, ui) {
 
       <!-- Main Workspace Column -->
       <div class="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-        <!-- Sleek 1-Line Glassmorphic Header + Export PDF Dropdown -->
+        <!-- Sleek 1-Line Full-Width Glassmorphic Header + Export PDF Dropdown -->
         <div
           class="relative z-30 shrink-0 backdrop-blur-md bg-white/85 dark:bg-[#12151D]/85 border-b border-slate-900/[0.08] dark:border-white/[0.08] ${
-            isFullPage ? 'px-3 sm:px-6 py-2.5 sm:py-3' : 'pl-3 md:pl-4 pr-2.5 sm:pr-3 py-2.5'
+            isFullPage ? 'px-4 sm:px-6 py-2.5 sm:py-3' : 'pl-3.5 md:pl-4 pr-3 py-2.5'
           }"
           title="${isFullPage ? 'Double-click to return to previous window size' : 'Double-click to expand to full page'}"
         >
-          <div class="${headerInnerClass} flex items-center justify-between gap-2">
-            <!-- Left Side: Mobile-only Full-Screen Drawer Toggle + Custom Logo + Title + Fast AI Live Status -->
-            <div class="flex items-center gap-2 min-w-0 flex-1">
+          <div class="w-full flex items-center justify-between gap-2.5">
+            <!-- Left Side (Flush-Left): Mobile-only Full-Screen Drawer Toggle + Title + Fast AI Live Status -->
+            <div class="flex items-center justify-start gap-2.5 min-w-0 flex-1">
               ${
                 isFullPage
                   ? `
@@ -1210,15 +1209,10 @@ function renderAssistantPanelHtml(state, ui) {
                   : ''
               }
 
-              ${renderCopilotLogo({
-                variant: 'header',
-                sizeClass: 'w-8 h-8',
-              })}
-
               <div class="min-w-0 flex-1 overflow-hidden">
                 <div class="flex items-center gap-2 min-w-0">
                   <h3 class="font-display ${
-                    isFullPage ? 'text-[14.5px] sm:text-base' : 'text-[13.5px] sm:text-[14.5px]'
+                    isFullPage ? 'text-[15px] sm:text-base' : 'text-[13.5px] sm:text-[14.5px]'
                   } font-bold text-zinc-950 dark:text-white leading-tight truncate">
                     NutriSense AI Copilot
                   </h3>
@@ -1231,9 +1225,9 @@ function renderAssistantPanelHtml(state, ui) {
               </div>
             </div>
 
-            <!-- Right Side: Export PDF Dropdown + Expand/Minimize + Reset + Close -->
-            <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
-              <!-- Export PDF Dropdown -->
+            <!-- Right Side (Flush-Right): Glass-Tinted Accent Pills (Export PDF, Minimize/Expand, Reset, Close) -->
+            <div class="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
+              <!-- 1. Export PDF Dropdown (NutriSense Neon Lime Accent) -->
               <div class="relative" data-chat-pdf-menu>
                 <button
                   type="button"
@@ -1242,12 +1236,12 @@ function renderAssistantPanelHtml(state, ui) {
                   aria-expanded="false"
                   aria-controls="chat-pdf-dropdown"
                   title="Export nutrition reports as A4 PDF"
-                  class="min-h-[32px] sm:min-h-[36px] px-2 @[500px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.11] border border-zinc-200/80 dark:border-white/[0.08] text-[11px] font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1 sm:gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  class="h-8 sm:h-9 px-2.5 @[500px]:px-3 rounded-xl bg-lime-500/15 hover:bg-lime-500/25 border border-lime-600/35 hover:border-lime-600/55 text-lime-800 dark:bg-[#B8FF2C]/12 dark:hover:bg-[#B8FF2C]/20 dark:border-[#B8FF2C]/35 dark:hover:border-[#B8FF2C]/60 dark:text-[#D9FF7A] dark:hover:shadow-[0_0_12px_rgba(184,255,44,0.22)] text-[11px] font-semibold inline-flex items-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap"
                 >
-                  ${icon('fileText', 'w-3.5 h-3.5 text-[#587B07] dark:text-[#B8FF2C] shrink-0')}
+                  ${icon('fileText', 'w-3.5 h-3.5 text-lime-700 dark:text-[#B8FF2C] shrink-0')}
                   <span class="hidden @[500px]:inline">Export PDF</span>
                   <span class="hidden @[360px]:inline @[500px]:hidden">PDF</span>
-                  ${icon('chevronDown', 'w-3 h-3 opacity-70 shrink-0')}
+                  ${icon('chevronDown', 'w-3 h-3 opacity-75 shrink-0')}
                 </button>
 
                 <div
@@ -1280,39 +1274,39 @@ function renderAssistantPanelHtml(state, ui) {
                 </div>
               </div>
 
-              <!-- Expand / Minimize Full-Page Toggle -->
+              <!-- 2. Expand / Minimize Full-Page Toggle (Electric Sky Cyan Accent) -->
               <button
                 type="button"
                 data-action="toggle-chat-expand"
                 aria-pressed="${isFullPage ? 'true' : 'false'}"
                 aria-label="${isFullPage ? 'Return to previous window size' : 'Expand to full page'}"
                 title="${isFullPage ? 'Return to previous size (or double-click)' : 'Expand to full page (or double-click)'}"
-                class="min-h-[32px] sm:min-h-[36px] px-2 @[480px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.11] border border-zinc-200/80 dark:border-white/[0.08] text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:text-zinc-950 dark:hover:text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                class="h-8 sm:h-9 px-2.5 @[480px]:px-3 rounded-xl bg-sky-500/12 hover:bg-sky-500/20 border border-sky-600/30 hover:border-sky-600/50 text-sky-700 dark:bg-[#38BDF8]/10 dark:hover:bg-[#38BDF8]/20 dark:border-[#38BDF8]/30 dark:hover:border-[#38BDF8]/55 dark:text-[#7DD3FC] dark:hover:shadow-[0_0_12px_rgba(56,189,248,0.20)] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap"
               >
-                ${icon(isFullPage ? 'minimize' : 'expand', 'w-3.5 h-3.5 shrink-0')}
+                ${icon(isFullPage ? 'minimize' : 'expand', 'w-3.5 h-3.5 text-sky-600 dark:text-[#38BDF8] shrink-0')}
                 <span class="hidden @[480px]:inline">${isFullPage ? 'Minimize' : 'Expand'}</span>
               </button>
 
-              <!-- Reset Conversation (Returns to Welcome Hub without deleting past sessions) -->
+              <!-- 3. Reset Conversation (Warm Amber Accent) -->
               <button
                 type="button"
                 data-action="clear-chat"
                 aria-label="Start fresh chat"
                 title="Start fresh chat (keeps saved history)"
-                class="min-h-[32px] sm:min-h-[36px] px-2 @[550px]:px-2.5 rounded-xl bg-zinc-100 dark:bg-white/[0.06] hover:bg-rose-500/10 border border-zinc-200/80 dark:border-white/[0.08] hover:border-rose-500/30 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:text-rose-600 dark:hover:text-rose-400 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                class="h-8 sm:h-9 px-2.5 @[550px]:px-3 rounded-xl bg-amber-500/12 hover:bg-amber-500/20 border border-amber-600/30 hover:border-amber-600/50 text-amber-800 dark:bg-[#FBBF24]/10 dark:hover:bg-[#FBBF24]/20 dark:border-[#FBBF24]/30 dark:hover:border-[#FBBF24]/55 dark:text-[#FDE68A] dark:hover:shadow-[0_0_12px_rgba(251,191,36,0.20)] text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap"
               >
-                ${icon('rotateCcw', 'w-3.5 h-3.5 shrink-0')}
+                ${icon('rotateCcw', 'w-3.5 h-3.5 text-amber-700 dark:text-[#FBBF24] shrink-0')}
                 <span class="hidden @[550px]:inline">Reset</span>
               </button>
 
-              <!-- Close Copilot -->
+              <!-- 4. Close Copilot (Soft Rose / Coral Red Accent) -->
               <button
                 type="button"
                 data-action="close-chat"
                 aria-label="Close AI Copilot"
                 title="Close AI Copilot"
-                class="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center bg-zinc-100 dark:bg-white/[0.06] hover:bg-zinc-200/80 dark:hover:bg-white/[0.12] border border-zinc-200/80 dark:border-white/[0.08] text-zinc-600 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white transition-colors cursor-pointer shrink-0"
-              >${icon('x', 'w-4 h-4')}</button>
+                class="group w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center bg-rose-500/12 hover:bg-rose-500/20 border border-rose-600/30 hover:border-rose-600/50 text-rose-700 dark:bg-[#F43F5E]/10 dark:hover:bg-[#F43F5E]/22 dark:border-[#F43F5E]/30 dark:hover:border-[#F43F5E]/60 dark:text-[#FDA4AF] dark:hover:text-white dark:hover:shadow-[0_0_12px_rgba(244,63,94,0.25)] transition-all duration-150 cursor-pointer shrink-0"
+              >${icon('x', 'w-4 h-4 text-rose-600 dark:text-[#FB7185] dark:group-hover:text-white')}</button>
             </div>
           </div>
         </div>
