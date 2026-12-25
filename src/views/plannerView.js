@@ -63,7 +63,7 @@ function getPlannerWinterToggleClasses(isWinterMode) {
 
 function renderPlannerWinterAtmosphereHtml(extraOpacityClass = 'opacity-100') {
   return `
-    <div id="planner-winter-atmosphere" class="planner-winter-atmosphere pointer-events-none ${extraOpacityClass}" aria-hidden="true">
+    <div id="planner-winter-atmosphere" class="planner-winter-atmosphere absolute inset-0 overflow-hidden rounded-[inherit] pointer-events-none z-0 ${extraOpacityClass}" aria-hidden="true">
       <div class="planner-winter-frost-wash"></div>
       <canvas id="planner-winter-snowfall-canvas" data-testid="planner-winter-snowfall-canvas" class="planner-winter-canvas pointer-events-none"></canvas>
     </div>
@@ -414,11 +414,11 @@ function renderAutocompleteSuggestionsHTML(suggestions, { query = '', activeIdx 
       : `Popular Bangladeshi & daily dishes`;
 
   return `
-    <div class="px-3.5 py-2 border-b border-zinc-200/80 dark:border-[#242834] flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400 bg-zinc-50/90 dark:bg-[#161920]">
+    <div class="sticky top-0 z-10 px-3.5 py-2 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400 bg-slate-50 dark:bg-[#141923]">
       <span class="font-semibold">${esc(headerText)}</span>
       <span class="hidden sm:inline text-[11px]">↑↓ navigate · Enter to open recipes</span>
     </div>
-    <ul role="listbox" aria-label="Food suggestions" class="divide-y divide-zinc-100 dark:divide-[#20242E] max-h-80 overflow-y-auto scanner-thin-scroll">
+    <ul role="listbox" aria-label="Food suggestions" class="divide-y divide-zinc-100 dark:divide-[#20242E]">
       ${suggestions
         .map((hit, idx) => {
           const isHighlighted = idx === activeIdx;
@@ -821,14 +821,14 @@ export function renderPlannerView(state, ui = store.getUI()) {
       <section
         id="smart-recipe-finder"
         data-winter-mode="${isWinterMode ? 'true' : 'false'}"
-        class="planner-winter-card rounded-3xl bg-white dark:bg-[#131518] border p-4 sm:p-5"
+        class="planner-winter-card relative overflow-visible z-30 rounded-3xl bg-white dark:bg-[#131518] border p-4 sm:p-5"
       >
         ${isWinterMode ? renderPlannerWinterAtmosphereHtml() : ''}
 
         <!-- Part 1: Always-Visible Compact Header & Search Bar -->
-        <div class="relative z-20 space-y-3.5">
+        <div class="space-y-3.5">
           <!-- Row 1: Short Title + 1-Line Subtitle + Target Slot Selector -->
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="relative z-20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div class="min-w-0">
               <div class="flex items-center gap-2">
                 <span class="w-7 h-7 rounded-xl bg-[#B8F527]/15 border border-[#B8F527]/40 text-[#587B07] dark:text-[#B8F527] inline-flex items-center justify-center shrink-0">
@@ -864,7 +864,7 @@ export function renderPlannerView(state, ui = store.getUI()) {
           </div>
 
           <!-- Row 2: Google-Style Fuzzy Autocomplete Search Bar + Winter Snow Cap + Neon Lime Search Button -->
-          <div id="planner-rag-search-wrap" class="relative pt-1">
+          <div id="planner-rag-search-wrap" class="relative z-40 pt-1">
             <form id="planner-rag-search-form" class="flex flex-col sm:flex-row items-stretch gap-2.5" autocomplete="off">
               <div id="planner-rag-input-wrap" class="relative flex-1 min-w-0">
                 ${isWinterMode ? renderPlannerWideSnowCapHtml() : ''}
@@ -922,10 +922,10 @@ export function renderPlannerView(state, ui = store.getUI()) {
               </button>
             </form>
 
-            <!-- Floating Google-Style Fuzzy Autocomplete Dropdown (Outside overflow-hidden Atmosphere & Drawer) -->
+            <!-- Floating Google-Style Fuzzy Autocomplete Dropdown (Outside overflow-hidden Atmosphere & Above Filters/Lower Sections) -->
             <div
               id="planner-rag-dropdown"
-              class="${plannerRag.dropdownOpen ? '' : 'hidden'} absolute left-0 right-0 top-[calc(100%+6px)] z-40 rounded-2xl bg-white dark:bg-[#14171E] border border-zinc-200 dark:border-[#B8F527]/35 shadow-[0_18px_48px_rgba(0,0,0,0.22)] dark:shadow-[0_18px_52px_rgba(0,0,0,0.72)] overflow-hidden"
+              class="${plannerRag.dropdownOpen ? '' : 'hidden'} absolute left-0 right-0 top-full mt-2 z-50 rounded-2xl bg-white dark:bg-[#0F131A] border border-slate-200 dark:border-white/12 shadow-2xl dark:shadow-[0_20px_50px_rgba(0,0,0,0.85)] max-h-[360px] overflow-y-auto scanner-thin-scroll"
             >
               ${renderAutocompleteSuggestionsHTML(initialSuggestions, {
                 query: plannerRag.query || '',
@@ -942,7 +942,7 @@ export function renderPlannerView(state, ui = store.getUI()) {
           id="planner-rag-filters-drawer"
           data-expanded="${filtersExpanded ? 'true' : 'false'}"
           aria-hidden="${filtersExpanded ? 'false' : 'true'}"
-          class="relative z-20 grid transition-[grid-template-rows,opacity] duration-[220ms] ease-out ${
+          class="relative z-10 grid transition-[grid-template-rows,opacity] duration-[220ms] ease-out ${
             filtersExpanded
               ? 'grid-rows-[1fr] opacity-100'
               : 'grid-rows-[0fr] opacity-0 pointer-events-none'
