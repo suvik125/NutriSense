@@ -21,6 +21,240 @@ import {
   bindSmartFoodMenuEvents,
   renderPrioritizedMenuCards,
 } from '../components/smartFoodMenuWidget.js';
+import {
+  emitWinterModeChange,
+  loadWinterModePref,
+  WINTER_MODE_EVENT_NAME,
+} from '../utils/chatbotLayout.js';
+import {
+  WINTER_SNOW_FINDER_COUNT,
+  WinterSnowfallController,
+} from '../utils/winterSnowfall.js';
+
+const plannerSnowfallController = new WinterSnowfallController();
+let plannerWinterFadeOutTimer = null;
+let plannerWinterHeightObserver = null;
+let plannerWinterSyncBound = false;
+
+export function cleanupPlannerWinterSnowfall() {
+  if (plannerWinterFadeOutTimer) {
+    clearTimeout(plannerWinterFadeOutTimer);
+    plannerWinterFadeOutTimer = null;
+  }
+  if (plannerWinterHeightObserver) {
+    try {
+      plannerWinterHeightObserver.disconnect();
+    } catch {
+      // Ignore disconnect errors
+    }
+    plannerWinterHeightObserver = null;
+  }
+  plannerSnowfallController.stop();
+}
+
+function getPlannerWinterToggleClasses(isWinterMode) {
+  const base =
+    'h-8 w-8 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60';
+  if (isWinterMode) {
+    return `${base} bg-sky-100 text-sky-600 border border-sky-300/60 hover:bg-sky-200/75 dark:bg-sky-400/15 dark:text-sky-200 dark:border-sky-300/35 dark:hover:bg-sky-400/25 dark:shadow-[0_0_10px_rgba(186,230,253,0.28)]`;
+  }
+  return `${base} bg-transparent text-slate-400 hover:text-slate-700 hover:bg-slate-100 border border-transparent dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-white/5`;
+}
+
+function renderPlannerWinterAtmosphereHtml(extraOpacityClass = 'opacity-100') {
+  return `
+    <div id="planner-winter-atmosphere" class="planner-winter-atmosphere pointer-events-none ${extraOpacityClass}" aria-hidden="true">
+      <div class="planner-winter-frost-wash"></div>
+      <canvas id="planner-winter-snowfall-canvas" data-testid="planner-winter-snowfall-canvas" class="planner-winter-canvas pointer-events-none"></canvas>
+    </div>
+  `;
+}
+
+function renderPlannerWideSnowCapHtml(extraOpacityClass = 'opacity-100') {
+  return `
+    <div id="planner-winter-snow-cap" data-testid="planner-winter-snow-cap" class="planner-winter-snow-cap-layer pointer-events-none ${extraOpacityClass}" aria-hidden="true">
+      <svg class="planner-winter-snow-cap-svg" viewBox="0 0 1000 26" preserveAspectRatio="none" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="planner-snow-cap-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#FFFFFF" />
+            <stop offset="52%" stop-color="#EAF5FF" />
+            <stop offset="100%" stop-color="#BBD9F5" />
+          </linearGradient>
+          <linearGradient id="planner-snow-lip-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#EAF5FF" stop-opacity="0.88" />
+            <stop offset="100%" stop-color="#BBD9F5" stop-opacity="0.16" />
+          </linearGradient>
+        </defs>
+        <!-- Soft frosted underside feather along the wide top rim -->
+        <path
+          d="M 8 18.6 C 14 14.2 26 11.4 48 10.8 C 96 11.8 144 13.8 196 12.2 C 248 10.7 298 13.6 354 13.8 C 412 14.0 462 11.1 522 12.4 C 580 13.6 636 13.9 696 12.1 C 756 10.5 812 13.5 870 13.2 C 918 12.9 954 10.8 980 13.4 C 988 14.8 992 16.9 993 18.6 C 986 16.0 972 13.9 948 13.5 C 904 14.9 852 15.2 798 13.9 C 744 15.0 688 15.4 632 14.2 C 574 15.1 516 14.9 458 13.8 C 400 15.2 338 15.4 282 13.9 C 224 15.1 164 15.2 112 13.6 C 68 13.3 32 14.4 8 18.6 Z"
+          fill="url(#planner-snow-lip-grad)"
+        />
+        <!-- Main wide organic multi-drift snowbank draping naturally over left and right curved corners -->
+        <path
+          d="M 5 19.0 C 8 13.0 18 8.6 38 7.0 C 66 4.8 98 2.4 138 2.9 C 176 3.4 206 7.4 246 7.5 C 286 7.6 320 2.0 368 2.3 C 416 2.6 448 7.1 496 7.2 C 544 7.3 582 2.2 634 2.6 C 686 3.0 718 7.5 764 7.4 C 810 7.3 846 2.4 894 2.9 C 938 3.4 968 6.8 986 12.4 C 991 14.6 994 17.0 995 19.0 C 988 15.4 974 12.5 950 11.7 C 908 12.9 862 13.3 814 12.1 C 764 11.1 714 12.9 662 12.7 C 610 12.5 558 11.0 506 12.2 C 454 13.2 402 11.2 350 12.6 C 298 13.6 246 11.3 194 12.4 C 142 13.4 92 11.4 48 12.1 C 26 12.4 12 14.7 5 19.0 Z"
+          fill="url(#planner-snow-cap-grad)"
+        />
+        <!-- Crisp sunlit white crest highlight across all 6 undulating snow mounds -->
+        <path
+          d="M 32 7.6 C 64 5.2 98 2.8 138 3.3 C 176 3.8 206 7.6 246 7.7 C 286 7.8 320 2.4 368 2.7 C 416 3.0 448 7.3 496 7.4 C 544 7.5 582 2.6 634 3.0 C 686 3.4 718 7.7 764 7.6 C 810 7.5 846 2.8 894 3.3 C 932 3.7 960 6.2 978 9.6"
+          stroke="#FFFFFF"
+          stroke-opacity="0.94"
+          stroke-width="1.1"
+          stroke-linecap="round"
+        />
+      </svg>
+    </div>
+  `;
+}
+
+function renderPlannerCornerFrostHtml(extraOpacityClass = 'opacity-100') {
+  return `
+    <div id="planner-winter-corner-frost" class="winter-corner-frost pointer-events-none ${extraOpacityClass}" aria-hidden="true">
+      <svg class="absolute top-0 left-0 w-20 h-8 text-sky-200/85 dark:text-sky-100/75" viewBox="0 0 80 32" fill="currentColor">
+        <circle cx="10" cy="6.5" r="1.25" opacity="0.68" />
+        <circle cx="18" cy="5.2" r="0.9" opacity="0.55" />
+        <circle cx="7" cy="11.5" r="0.95" opacity="0.45" />
+        <circle cx="27" cy="6.2" r="0.78" opacity="0.42" />
+        <circle cx="14" cy="10.2" r="0.68" opacity="0.36" />
+        <circle cx="38" cy="5.0" r="0.72" opacity="0.32" />
+        <circle cx="48" cy="6.4" r="0.6" opacity="0.26" />
+      </svg>
+      <svg class="absolute top-0 right-0 w-20 h-8 text-sky-200/85 dark:text-sky-100/75" viewBox="0 0 80 32" fill="currentColor">
+        <circle cx="70" cy="6.5" r="1.25" opacity="0.68" />
+        <circle cx="62" cy="5.2" r="0.9" opacity="0.55" />
+        <circle cx="73" cy="11.5" r="0.95" opacity="0.45" />
+        <circle cx="53" cy="6.2" r="0.78" opacity="0.42" />
+        <circle cx="66" cy="10.2" r="0.68" opacity="0.36" />
+        <circle cx="42" cy="5.0" r="0.72" opacity="0.32" />
+        <circle cx="32" cy="6.4" r="0.6" opacity="0.26" />
+      </svg>
+    </div>
+  `;
+}
+
+function syncPlannerSnowfallCanvasHeight(cardEl, inputShellEl, canvasEl) {
+  if (!cardEl || !inputShellEl || !canvasEl) return;
+  const cardRect = cardEl.getBoundingClientRect();
+  const inputRect = inputShellEl.getBoundingClientRect();
+  const measuredHeight = Math.round(inputRect.top - cardRect.top + 6);
+  const clampedHeight = Math.max(76, Math.min(240, measuredHeight || 112));
+  if (canvasEl.style.height !== `${clampedHeight}px`) {
+    canvasEl.style.height = `${clampedHeight}px`;
+  }
+}
+
+function startPlannerSnowfallOnDom() {
+  if (typeof document === 'undefined') return;
+  const card = document.getElementById('smart-recipe-finder');
+  const inputShell = document.getElementById('planner-rag-input-shell');
+  const canvas = document.getElementById('planner-winter-snowfall-canvas');
+  if (!card || !inputShell || !canvas) {
+    cleanupPlannerWinterSnowfall();
+    return;
+  }
+
+  syncPlannerSnowfallCanvasHeight(card, inputShell, canvas);
+  plannerSnowfallController.start(canvas, {
+    count: WINTER_SNOW_FINDER_COUNT,
+    maxCrystalRadius: 6.5,
+    shimmerRadius: 1.45,
+    maxShimmers: 14,
+  });
+
+  if (plannerWinterHeightObserver) {
+    try {
+      plannerWinterHeightObserver.disconnect();
+    } catch {
+      // Ignore disconnect errors
+    }
+    plannerWinterHeightObserver = null;
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    plannerWinterHeightObserver = new ResizeObserver(() => {
+      syncPlannerSnowfallCanvasHeight(card, inputShell, canvas);
+    });
+    plannerWinterHeightObserver.observe(card);
+    plannerWinterHeightObserver.observe(inputShell);
+  }
+}
+
+function applyPlannerWinterModeState(nextWinter) {
+  if (typeof document === 'undefined') return;
+  if (plannerWinterFadeOutTimer) {
+    clearTimeout(plannerWinterFadeOutTimer);
+    plannerWinterFadeOutTimer = null;
+  }
+
+  const card = document.getElementById('smart-recipe-finder');
+  const inputWrap = document.getElementById('planner-rag-input-wrap');
+  const inputShell = document.getElementById('planner-rag-input-shell');
+  const toggleBtn = document.getElementById('planner-winter-toggle');
+
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-pressed', nextWinter ? 'true' : 'false');
+    toggleBtn.setAttribute('title', nextWinter ? 'Winter Snow: ON' : 'Winter Snow: OFF');
+    toggleBtn.className = getPlannerWinterToggleClasses(nextWinter);
+  }
+
+  if (!card) {
+    if (!nextWinter) cleanupPlannerWinterSnowfall();
+    return;
+  }
+
+  card.setAttribute('data-winter-mode', nextWinter ? 'true' : 'false');
+
+  if (nextWinter) {
+    let atmosphere = card.querySelector('#planner-winter-atmosphere');
+    if (!atmosphere) {
+      card.insertAdjacentHTML('afterbegin', renderPlannerWinterAtmosphereHtml('opacity-0'));
+      atmosphere = card.querySelector('#planner-winter-atmosphere');
+    }
+    let snowCap = inputWrap?.querySelector('#planner-winter-snow-cap');
+    if (!snowCap && inputWrap) {
+      inputWrap.insertAdjacentHTML('afterbegin', renderPlannerWideSnowCapHtml('opacity-0'));
+      snowCap = inputWrap.querySelector('#planner-winter-snow-cap');
+    }
+    let cornerFrost = inputShell?.querySelector('#planner-winter-corner-frost');
+    if (!cornerFrost && inputShell) {
+      inputShell.insertAdjacentHTML('afterbegin', renderPlannerCornerFrostHtml('opacity-0'));
+      cornerFrost = inputShell.querySelector('#planner-winter-corner-frost');
+    }
+
+    startPlannerSnowfallOnDom();
+
+    requestAnimationFrame(() => {
+      atmosphere?.classList.remove('opacity-0');
+      atmosphere?.classList.add('opacity-100');
+      snowCap?.classList.remove('opacity-0');
+      snowCap?.classList.add('opacity-100');
+      cornerFrost?.classList.remove('opacity-0');
+      cornerFrost?.classList.add('opacity-100');
+    });
+  } else {
+    cleanupPlannerWinterSnowfall();
+    const atmosphere = card.querySelector('#planner-winter-atmosphere');
+    const snowCap = inputWrap?.querySelector('#planner-winter-snow-cap');
+    const cornerFrost = inputShell?.querySelector('#planner-winter-corner-frost');
+
+    atmosphere?.classList.remove('opacity-100');
+    atmosphere?.classList.add('opacity-0');
+    snowCap?.classList.remove('opacity-100');
+    snowCap?.classList.add('opacity-0');
+    cornerFrost?.classList.remove('opacity-100');
+    cornerFrost?.classList.add('opacity-0');
+
+    plannerWinterFadeOutTimer = setTimeout(() => {
+      plannerWinterFadeOutTimer = null;
+      if (!loadWinterModePref()) {
+        atmosphere?.remove();
+        snowCap?.remove();
+        cornerFrost?.remove();
+      }
+    }, 290);
+  }
+}
 
 function esc(value) {
   return String(value ?? '')
@@ -580,13 +814,19 @@ export function renderPlannerView(state, ui = store.getUI()) {
         </div>
       </div>
 
-      <!-- Smart Recipe Finder (Directly Below Adaptive Meal Planner Header, Click-to-Expand Filters) -->
+      <!-- Smart Recipe Finder (Directly Below Adaptive Meal Planner Header, Click-to-Expand Filters + Winter Snowfall) -->
+      ${(() => {
+        const isWinterMode = loadWinterModePref();
+        return `
       <section
         id="smart-recipe-finder"
-        class="rounded-3xl bg-white dark:bg-[#131518] border border-[#658C0A]/30 dark:border-[#B8F527]/30 shadow-[0_6px_28px_rgba(0,0,0,0.06)] dark:shadow-[0_10px_32px_rgba(0,0,0,0.35)] p-4 sm:p-5"
+        data-winter-mode="${isWinterMode ? 'true' : 'false'}"
+        class="planner-winter-card rounded-3xl bg-white dark:bg-[#131518] border p-4 sm:p-5"
       >
+        ${isWinterMode ? renderPlannerWinterAtmosphereHtml() : ''}
+
         <!-- Part 1: Always-Visible Compact Header & Search Bar -->
-        <div class="space-y-3.5">
+        <div class="relative z-20 space-y-3.5">
           <!-- Row 1: Short Title + 1-Line Subtitle + Target Slot Selector -->
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div class="min-w-0">
@@ -604,14 +844,14 @@ export function renderPlannerView(state, ui = store.getUI()) {
             </div>
 
             <div class="flex items-center gap-2 shrink-0 self-start sm:self-center">
-              <span class="px-2.5 py-1 rounded-full bg-zinc-100 dark:bg-[#1C2029] border border-zinc-200 dark:border-[#2C313E] text-xs font-bold text-[#587B07] dark:text-[#B8F527] whitespace-nowrap">
+              <span class="px-2.5 py-1 rounded-full bg-zinc-100/90 dark:bg-[#1C2029]/90 border border-zinc-200 dark:border-[#2C313E] text-xs font-bold text-[#587B07] dark:text-[#B8F527] whitespace-nowrap">
                 ${esc(activeDay)} · ${esc(plannerRag.mealSlot || 'Lunch')}
               </span>
               <label for="planner-rag-slot" class="sr-only">Target Slot</label>
               <select
                 id="planner-rag-slot"
                 aria-label="Target meal slot"
-                class="min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-100 dark:bg-[#1B1F27] border border-zinc-200 dark:border-[#2E3340] text-sm font-bold text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527] cursor-pointer"
+                class="min-h-[44px] px-3.5 py-2 rounded-xl bg-zinc-100/95 dark:bg-[#1B1F27]/95 border border-zinc-200 dark:border-[#2E3340] text-sm font-bold text-zinc-950 dark:text-white focus:outline-none focus:border-[#B8F527] cursor-pointer"
               >
                 ${['Breakfast', 'Lunch', 'Snack', 'Dinner']
                   .map(
@@ -623,46 +863,66 @@ export function renderPlannerView(state, ui = store.getUI()) {
             </div>
           </div>
 
-          <!-- Row 2: Google-Style Fuzzy Autocomplete Search Bar + Neon Lime Search Button -->
-          <div id="planner-rag-search-wrap" class="relative">
+          <!-- Row 2: Google-Style Fuzzy Autocomplete Search Bar + Winter Snow Cap + Neon Lime Search Button -->
+          <div id="planner-rag-search-wrap" class="relative pt-1">
             <form id="planner-rag-search-form" class="flex flex-col sm:flex-row items-stretch gap-2.5" autocomplete="off">
-              <div class="relative flex-1">
-                <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none">
-                  ${icon('search', 'w-4 h-4')}
-                </span>
-                <input
-                  id="planner-rag-search"
-                  type="text"
-                  role="combobox"
-                  aria-autocomplete="list"
-                  aria-expanded="${Boolean(plannerRag.dropdownOpen)}"
-                  aria-controls="planner-rag-dropdown"
-                  autocomplete="off"
-                  value="${esc(plannerRag.query || '')}"
-                  placeholder="Type any food (e.g., egg, korola, hilsha, rui, shak, oats)..."
-                  class="w-full min-h-[46px] pl-10 pr-10 py-2.5 rounded-2xl bg-zinc-50 dark:bg-[#191C23] border border-zinc-300 dark:border-[#2E3442] text-sm text-zinc-950 dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus:border-[#658C0A] dark:focus:border-[#B8F527] focus:ring-2 focus:ring-[#B8F527]/25 transition-colors"
-                />
-                <button
-                  type="button"
-                  id="planner-rag-clear-btn"
-                  aria-label="Clear search query"
-                  class="${plannerRag.query ? 'flex' : 'hidden'} absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full items-center justify-center text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200/70 dark:hover:bg-[#262B37] transition-colors cursor-pointer"
+              <div id="planner-rag-input-wrap" class="relative flex-1 min-w-0">
+                ${isWinterMode ? renderPlannerWideSnowCapHtml() : ''}
+                <div
+                  id="planner-rag-input-shell"
+                  class="planner-winter-input-pill flex items-center min-h-[46px] w-full"
                 >
-                  ${icon('x', 'w-4 h-4')}
-                </button>
+                  ${isWinterMode ? renderPlannerCornerFrostHtml() : ''}
+                  <span class="relative z-10 pl-3.5 text-zinc-400 pointer-events-none shrink-0">
+                    ${icon('search', 'w-4 h-4')}
+                  </span>
+                  <input
+                    id="planner-rag-search"
+                    type="text"
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded="${Boolean(plannerRag.dropdownOpen)}"
+                    aria-controls="planner-rag-dropdown"
+                    autocomplete="off"
+                    value="${esc(plannerRag.query || '')}"
+                    placeholder="Type any food (e.g., egg, korola, hilsha, rui, shak, oats)..."
+                    class="relative z-10 flex-1 min-w-0 bg-transparent border-0 pl-2.5 pr-2 py-2.5 text-sm text-zinc-950 dark:text-white placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none"
+                  />
+                  <div class="relative z-10 flex items-center gap-1 pr-2 shrink-0">
+                    <button
+                      type="button"
+                      id="planner-rag-clear-btn"
+                      aria-label="Clear search query"
+                      class="${plannerRag.query ? 'flex' : 'hidden'} w-8 h-8 rounded-full items-center justify-center text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-200/70 dark:hover:bg-[#262B37] transition-colors cursor-pointer shrink-0"
+                    >
+                      ${icon('x', 'w-4 h-4')}
+                    </button>
+                    <button
+                      type="button"
+                      id="planner-winter-toggle"
+                      data-action="toggle-planner-winter-mode"
+                      aria-label="Toggle winter snowfall effect"
+                      aria-pressed="${isWinterMode ? 'true' : 'false'}"
+                      title="${isWinterMode ? 'Winter Snow: ON' : 'Winter Snow: OFF'}"
+                      class="${getPlannerWinterToggleClasses(isWinterMode)}"
+                    >
+                      ${icon('snowflake', 'w-4 h-4')}
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <button
                 type="submit"
                 id="planner-rag-search-btn"
-                class="min-h-[46px] px-6 py-2.5 rounded-2xl bg-[#B8F527] hover:bg-[#A8E51B] text-zinc-950 text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm transition-colors cursor-pointer shrink-0"
+                class="planner-winter-search-btn min-h-[46px] px-6 py-2.5 rounded-2xl bg-[#B8FF2C] hover:bg-[#A8E51B] text-zinc-950 text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-sm transition-all duration-200 cursor-pointer shrink-0"
               >
                 ${icon('search', 'w-4 h-4')}
                 <span>Search</span>
               </button>
             </form>
 
-            <!-- Floating Google-Style Fuzzy Autocomplete Dropdown (Outside overflow-hidden Drawer) -->
+            <!-- Floating Google-Style Fuzzy Autocomplete Dropdown (Outside overflow-hidden Atmosphere & Drawer) -->
             <div
               id="planner-rag-dropdown"
               class="${plannerRag.dropdownOpen ? '' : 'hidden'} absolute left-0 right-0 top-[calc(100%+6px)] z-40 rounded-2xl bg-white dark:bg-[#14171E] border border-zinc-200 dark:border-[#B8F527]/35 shadow-[0_18px_48px_rgba(0,0,0,0.22)] dark:shadow-[0_18px_52px_rgba(0,0,0,0.72)] overflow-hidden"
@@ -674,14 +934,15 @@ export function renderPlannerView(state, ui = store.getUI()) {
               })}
             </div>
           </div>
-        </div>
+        </div>`;
+      })()}
 
         <!-- Part 2: Click-to-Expand Lower Panel (Categories + Smart Priority Filters) -->
         <div
           id="planner-rag-filters-drawer"
           data-expanded="${filtersExpanded ? 'true' : 'false'}"
           aria-hidden="${filtersExpanded ? 'false' : 'true'}"
-          class="grid transition-[grid-template-rows,opacity] duration-[220ms] ease-out ${
+          class="relative z-20 grid transition-[grid-template-rows,opacity] duration-[220ms] ease-out ${
             filtersExpanded
               ? 'grid-rows-[1fr] opacity-100'
               : 'grid-rows-[0fr] opacity-0 pointer-events-none'
@@ -971,6 +1232,33 @@ export function bindPlannerViewEvents(root) {
   // Sync body scroll lock cleanly with modal open state
   const currentPlannerRag = store.getUI().plannerRag || {};
   syncPlannerModalBodyLock(Boolean(currentPlannerRag.modalOpen));
+
+  // Sync Smart Recipe Finder Winter Snowfall lifecycle strictly (0% CPU/GPU when OFF or away)
+  if (loadWinterModePref()) {
+    startPlannerSnowfallOnDom();
+  } else {
+    cleanupPlannerWinterSnowfall();
+  }
+
+  // Listen once for cross-surface winter toggle events from AI Copilot
+  if (!plannerWinterSyncBound && typeof window !== 'undefined') {
+    plannerWinterSyncBound = true;
+    window.addEventListener(WINTER_MODE_EVENT_NAME, (e) => {
+      if (e?.detail?.source === 'planner') return;
+      const enabled =
+        typeof e?.detail?.enabled === 'boolean' ? e.detail.enabled : loadWinterModePref();
+      applyPlannerWinterModeState(enabled);
+    });
+  }
+
+  const plannerWinterToggleBtn = root.querySelector('#planner-winter-toggle');
+  plannerWinterToggleBtn?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const nextWinter = !loadWinterModePref();
+    emitWinterModeChange(nextWinter, 'planner');
+    applyPlannerWinterModeState(nextWinter);
+  });
 
   const searchForm = root.querySelector('#planner-rag-search-form');
   const searchInput = root.querySelector('#planner-rag-search');

@@ -11,6 +11,7 @@ export const CHAT_VERTICAL_MARGIN = 96;
 export const CHAT_DESKTOP_BREAKPOINT = 768;
 export const CHAT_STORAGE_KEY = 'nutrisense_ai_copilot_size_v1';
 export const CHAT_WINTER_MODE_STORAGE_KEY = 'nutrisense_winter_mode_v1';
+export const WINTER_MODE_EVENT_NAME = 'nutrisense-winter-mode-change';
 
 const INTERACTIVE_SELECTOR = [
   'button',
@@ -271,5 +272,26 @@ export function saveWinterModePref(enabled, storage) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Persists the Winter Snowfall preference and broadcasts a lightweight window event
+ * so AI Copilot and Smart Recipe Finder stay synchronized immediately without reload.
+ */
+export function emitWinterModeChange(enabled, source = '', storage) {
+  const next = Boolean(enabled);
+  saveWinterModePref(next, storage);
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(
+        new CustomEvent(WINTER_MODE_EVENT_NAME, {
+          detail: { enabled: next, source: String(source || '') },
+        })
+      );
+    } catch {
+      // Ignore synthetic environment dispatch errors
+    }
+  }
+  return next;
 }
 

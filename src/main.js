@@ -11,7 +11,11 @@ import { closeRecipeItemsModal } from './components/recipeItemsModal.js';
 import { closeMealDatePicker } from './components/mealActionStrip.js';
 import { renderHomeView, bindHomeViewEvents } from './views/homeView.js';
 import { renderCalculatorView, bindCalculatorViewEvents } from './views/calculatorView.js';
-import { renderPlannerView, bindPlannerViewEvents } from './views/plannerView.js';
+import {
+  renderPlannerView,
+  bindPlannerViewEvents,
+  cleanupPlannerWinterSnowfall,
+} from './views/plannerView.js';
 import { renderScannerView, bindScannerViewEvents } from './views/scannerView.js';
 import { renderMyFoodsView, bindMyFoodsViewEvents } from './views/myFoodsView.js';
 import { renderProfileView, bindProfileViewEvents } from './views/profileView.js';
@@ -106,6 +110,9 @@ function renderApp() {
 
   if (state.activeView !== 'fitjourney') {
     cleanupLiveWorkoutModal({ pauseIfOpen: true, store });
+  }
+  if (state.activeView !== 'planner') {
+    cleanupPlannerWinterSnowfall();
   }
 
   switch (state.activeView) {

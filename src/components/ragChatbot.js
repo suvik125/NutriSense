@@ -21,14 +21,15 @@ import {
   clampChatbotSize,
   classifySystemActionPill,
   computeResizedChatbotSize,
+  emitWinterModeChange,
   getChatbotWelcomeGreeting,
   getVisibleConversationMessages,
   isChatbotWelcomeState,
   loadSavedChatbotSize,
   loadWinterModePref,
   saveChatbotSize,
-  saveWinterModePref,
   shouldIgnoreChatbotDoubleClick,
+  WINTER_MODE_EVENT_NAME,
 } from '../utils/chatbotLayout.js';
 import { WinterSnowfallController } from '../utils/winterSnowfall.js';
 import {
@@ -129,7 +130,89 @@ let chatPreviousBodyOverflow = '';
 // Guard global listeners once
 let chatViewportResizeBound = false;
 let chatPdfMenuClickBound = false;
+let chatWinterSyncBound = false;
 let chatSectionFocusTimer = null;
+
+function applyChatbotWinterModeState(nextWinter) {
+  if (typeof document === 'undefined') return;
+  if (winterFadeOutTimer) {
+    clearTimeout(winterFadeOutTimer);
+    winterFadeOutTimer = null;
+  }
+
+  const composerShell = document.getElementById('ai-composer-shell');
+  const winterToggleBtn = document.getElementById('assistant-winter-toggle');
+  const form = document.getElementById('assistant-form');
+
+  if (winterToggleBtn) {
+    winterToggleBtn.setAttribute('aria-pressed', nextWinter ? 'true' : 'false');
+    winterToggleBtn.setAttribute('title', nextWinter ? 'Winter Snow: ON' : 'Winter Snow: OFF');
+    winterToggleBtn.className = getWinterToggleButtonClasses(nextWinter);
+  }
+
+  if (!composerShell) {
+    if (!nextWinter) winterSnowfallController.stop();
+    return;
+  }
+
+  composerShell.setAttribute('data-winter-mode', nextWinter ? 'true' : 'false');
+
+  if (nextWinter) {
+    let snowCanvas = composerShell.querySelector('#winter-snowfall-canvas');
+    if (!snowCanvas) {
+      composerShell.insertAdjacentHTML('afterbegin', renderWinterSnowCanvasHtml('opacity-0'));
+      snowCanvas = composerShell.querySelector('#winter-snowfall-canvas');
+    }
+    let snowCap = composerShell.querySelector('#winter-snow-cap-layer');
+    if (!snowCap) {
+      if (snowCanvas) {
+        snowCanvas.insertAdjacentHTML('afterend', renderWinterSnowCapHtml('opacity-0'));
+      } else {
+        composerShell.insertAdjacentHTML('afterbegin', renderWinterSnowCapHtml('opacity-0'));
+      }
+      snowCap = composerShell.querySelector('#winter-snow-cap-layer');
+    }
+    let cornerFrost = form?.querySelector('#winter-corner-frost');
+    if (!cornerFrost && form) {
+      form.insertAdjacentHTML('afterbegin', renderWinterCornerFrostHtml('opacity-0'));
+      cornerFrost = form.querySelector('#winter-corner-frost');
+    }
+
+    if (snowCanvas) {
+      winterSnowfallController.start(snowCanvas);
+    }
+
+    requestAnimationFrame(() => {
+      snowCanvas?.classList.remove('opacity-0');
+      snowCanvas?.classList.add('opacity-100');
+      snowCap?.classList.remove('opacity-0');
+      snowCap?.classList.add('opacity-100');
+      cornerFrost?.classList.remove('opacity-0');
+      cornerFrost?.classList.add('opacity-100');
+    });
+  } else {
+    winterSnowfallController.stop();
+    const snowCanvas = composerShell.querySelector('#winter-snowfall-canvas');
+    const snowCap = composerShell.querySelector('#winter-snow-cap-layer');
+    const cornerFrost = form?.querySelector('#winter-corner-frost');
+
+    snowCanvas?.classList.remove('opacity-100');
+    snowCanvas?.classList.add('opacity-0');
+    snowCap?.classList.remove('opacity-100');
+    snowCap?.classList.add('opacity-0');
+    cornerFrost?.classList.remove('opacity-100');
+    cornerFrost?.classList.add('opacity-0');
+
+    winterFadeOutTimer = setTimeout(() => {
+      winterFadeOutTimer = null;
+      if (!loadWinterModePref()) {
+        snowCanvas?.remove();
+        snowCap?.remove();
+        cornerFrost?.remove();
+      }
+    }, 290);
+  }
+}
 
 function pulseSidebarSectionFocus(sectionName) {
   if (chatSectionFocusTimer) {
@@ -1644,6 +1727,17 @@ export function bindRagChatbotEvents(root) {
     });
   }
 
+  // Sync AI Copilot winter toggle whenever Smart Recipe Finder toggles winter mode
+  if (!chatWinterSyncBound && typeof window !== 'undefined') {
+    chatWinterSyncBound = true;
+    window.addEventListener(WINTER_MODE_EVENT_NAME, (e) => {
+      if (e?.detail?.source === 'copilot') return;
+      const enabled =
+        typeof e?.detail?.enabled === 'boolean' ? e.detail.enabled : loadWinterModePref();
+      applyChatbotWinterModeState(enabled);
+    });
+  }
+
   // Rule B: Entering 100% Full-Screen automatically opens the full Left History Sidebar on desktop (>= 768px)
   const toggleFullPageMode = () => {
     const latest = store.getUI();
@@ -2059,7 +2153,6 @@ export function bindRagChatbotEvents(root) {
   );
 
   // Multi-line Auto-Expanding Floating Pill Composer + Winter Snowfall Toggle
-  const composerShell = root.querySelector('#ai-composer-shell');
   const winterToggleBtn = root.querySelector('[data-action="toggle-winter-mode"]');
   const input = root.querySelector('#assistant-input');
   const sendBtn = root.querySelector('#assistant-send-btn');
@@ -2068,79 +2161,9 @@ export function bindRagChatbotEvents(root) {
   winterToggleBtn?.addEventListener('click', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (winterFadeOutTimer) {
-      clearTimeout(winterFadeOutTimer);
-      winterFadeOutTimer = null;
-    }
-
     const nextWinter = !loadWinterModePref();
-    saveWinterModePref(nextWinter);
-
-    winterToggleBtn.setAttribute('aria-pressed', nextWinter ? 'true' : 'false');
-    winterToggleBtn.setAttribute('title', nextWinter ? 'Winter Snow: ON' : 'Winter Snow: OFF');
-    winterToggleBtn.className = getWinterToggleButtonClasses(nextWinter);
-
-    if (composerShell) {
-      composerShell.setAttribute('data-winter-mode', nextWinter ? 'true' : 'false');
-
-      if (nextWinter) {
-        // Mount snowfall canvas, snowbank cap, and corner frost speckles with smooth fade-in
-        let snowCanvas = composerShell.querySelector('#winter-snowfall-canvas');
-        if (!snowCanvas) {
-          composerShell.insertAdjacentHTML('afterbegin', renderWinterSnowCanvasHtml('opacity-0'));
-          snowCanvas = composerShell.querySelector('#winter-snowfall-canvas');
-        }
-        let snowCap = composerShell.querySelector('#winter-snow-cap-layer');
-        if (!snowCap) {
-          if (snowCanvas) {
-            snowCanvas.insertAdjacentHTML('afterend', renderWinterSnowCapHtml('opacity-0'));
-          } else {
-            composerShell.insertAdjacentHTML('afterbegin', renderWinterSnowCapHtml('opacity-0'));
-          }
-          snowCap = composerShell.querySelector('#winter-snow-cap-layer');
-        }
-        let cornerFrost = form?.querySelector('#winter-corner-frost');
-        if (!cornerFrost && form) {
-          form.insertAdjacentHTML('afterbegin', renderWinterCornerFrostHtml('opacity-0'));
-          cornerFrost = form.querySelector('#winter-corner-frost');
-        }
-
-        if (snowCanvas) {
-          winterSnowfallController.start(snowCanvas);
-        }
-
-        requestAnimationFrame(() => {
-          snowCanvas?.classList.remove('opacity-0');
-          snowCanvas?.classList.add('opacity-100');
-          snowCap?.classList.remove('opacity-0');
-          snowCap?.classList.add('opacity-100');
-          cornerFrost?.classList.remove('opacity-0');
-          cornerFrost?.classList.add('opacity-100');
-        });
-      } else {
-        // Stop rAF loop immediately (0% CPU/GPU) and smoothly fade out & unmount snow layers
-        winterSnowfallController.stop();
-        const snowCanvas = composerShell.querySelector('#winter-snowfall-canvas');
-        const snowCap = composerShell.querySelector('#winter-snow-cap-layer');
-        const cornerFrost = form?.querySelector('#winter-corner-frost');
-
-        snowCanvas?.classList.remove('opacity-100');
-        snowCanvas?.classList.add('opacity-0');
-        snowCap?.classList.remove('opacity-100');
-        snowCap?.classList.add('opacity-0');
-        cornerFrost?.classList.remove('opacity-100');
-        cornerFrost?.classList.add('opacity-0');
-
-        winterFadeOutTimer = setTimeout(() => {
-          winterFadeOutTimer = null;
-          if (!loadWinterModePref()) {
-            snowCanvas?.remove();
-            snowCap?.remove();
-            cornerFrost?.remove();
-          }
-        }, 290);
-      }
-    }
+    emitWinterModeChange(nextWinter, 'copilot');
+    applyChatbotWinterModeState(nextWinter);
   });
 
   const syncSendButtonState = () => {

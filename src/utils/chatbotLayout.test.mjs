@@ -9,6 +9,7 @@ import {
   clampChatbotSize,
   classifySystemActionPill,
   computeResizedChatbotSize,
+  emitWinterModeChange,
   getChatbotBounds,
   getChatbotWelcomeGreeting,
   getVisibleConversationMessages,
@@ -18,11 +19,13 @@ import {
   saveChatbotSize,
   saveWinterModePref,
   shouldIgnoreChatbotDoubleClick,
+  WINTER_MODE_EVENT_NAME,
 } from './chatbotLayout.js';
 import {
   computeSnowflakeAlpha,
   createWinterSnowflakes,
   stepWinterSnowflake,
+  WINTER_SNOW_FINDER_COUNT,
 } from './winterSnowfall.js';
 
 test('getChatbotBounds enforces desktop min/max viewport margins and handles narrow viewports safely', () => {
@@ -245,5 +248,31 @@ test('createWinterSnowflakes and stepWinterSnowflake animate 3 depth layers stri
   const bottomEdgeAlpha = computeSnowflakeAlpha({ ...l2[0], y: 128 }, 130, 1.0);
   assert.ok(midAlpha > topEdgeAlpha, 'snowflake fades in near top');
   assert.ok(midAlpha > bottomEdgeAlpha, 'snowflake fades out when landing on snow cap');
+});
+
+test('wide Smart Recipe Finder snowfall generates 45-60 flakes with 6.5px hero crystals and shared sync event', () => {
+  assert.equal(WINTER_MODE_EVENT_NAME, 'nutrisense-winter-mode-change');
+  assert.ok(WINTER_SNOW_FINDER_COUNT >= 45 && WINTER_SNOW_FINDER_COUNT <= 60);
+
+  const wideFlakes = createWinterSnowflakes(WINTER_SNOW_FINDER_COUNT, 1140, 120, {
+    maxCrystalRadius: 6.5,
+  });
+  assert.equal(wideFlakes.length, WINTER_SNOW_FINDER_COUNT);
+  const crystals = wideFlakes.filter((f) => f.layer === 3);
+  assert.ok(crystals.length >= 4 && crystals.length <= 7);
+  for (const c of crystals) {
+    assert.ok(c.radius >= 4.0 && c.radius <= 6.5);
+    assert.ok(c.vy > 0);
+  }
+
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+  assert.equal(emitWinterModeChange(false, 'planner', mockStorage), false);
+  assert.equal(loadWinterModePref(mockStorage), false);
+  assert.equal(emitWinterModeChange(true, 'copilot', mockStorage), true);
+  assert.equal(loadWinterModePref(mockStorage), true);
 });
 

@@ -675,5 +675,165 @@
   box-shadow: 0 0 0 2px rgba(184, 255, 44, 0.14), 0 12px 36px rgba(0, 0, 0, 0.55);
 }
 
+/* ============================================================================
+   Meal Plan — Smart Recipe Finder Winter Snowfall & Wide Snow Cap
+   Dual-state styling synced with NutriSense AI Copilot (nutrisense_winter_mode_v1)
+   ============================================================================ */
+.planner-winter-card {
+  position: relative;
+  transition: background-color 300ms ease, border-color 300ms ease, box-shadow 300ms ease;
+}
+
+.planner-winter-card[data-winter-mode='true'] {
+  border-color: rgba(186, 230, 253, 0.85);
+  box-shadow: 0 8px 30px rgba(14, 165, 233, 0.08), 0 4px 16px rgba(15, 23, 42, 0.04);
+}
+
+.dark .planner-winter-card[data-winter-mode='true'] {
+  border-color: rgba(186, 230, 253, 0.22);
+  box-shadow: 0 0 32px rgba(186, 230, 253, 0.07), 0 12px 34px rgba(0, 0, 0, 0.42);
+}
+
+.planner-winter-card[data-winter-mode='false'] {
+  border-color: rgba(101, 140, 10, 0.3);
+  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.06);
+}
+
+.dark .planner-winter-card[data-winter-mode='false'] {
+  border-color: rgba(184, 245, 39, 0.3);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.35);
+}
+
+/* Rounded clipping shell for moonlit top glow & downward snowfall canvas (leaves autocomplete dropdown unclipped) */
+.planner-winter-atmosphere {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 10;
+  transition: opacity 280ms ease;
+}
+
+.planner-winter-frost-wash {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 150px;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    rgba(186, 230, 253, 0.36) 0%,
+    rgba(224, 242, 254, 0.12) 55%,
+    transparent 100%
+  );
+}
+
+.dark .planner-winter-frost-wash {
+  background: linear-gradient(
+    to bottom,
+    rgba(56, 189, 248, 0.07) 0%,
+    rgba(186, 230, 253, 0.025) 55%,
+    transparent 100%
+  );
+}
+
+.planner-winter-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  height: 112px;
+  pointer-events: none;
+  transition: opacity 280ms ease;
+}
+
+/* Full-width organic multi-drift snowbank resting flush along top edge of Smart Recipe Finder input */
+.planner-winter-snow-cap-layer {
+  position: absolute;
+  top: -8px;
+  left: 0;
+  right: 0;
+  height: 22px;
+  pointer-events: none;
+  z-index: 20;
+  transition: opacity 280ms ease;
+}
+
+.planner-winter-snow-cap-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 1px 2px rgba(14, 116, 144, 0.16))
+    drop-shadow(0 0 7px rgba(186, 230, 253, 0.78));
+}
+
+.dark .planner-winter-snow-cap-svg {
+  filter: drop-shadow(0 0 7px rgba(224, 242, 254, 0.72))
+    drop-shadow(0 2px 4px rgba(15, 23, 42, 0.38));
+}
+
+/* Dual-state Smart Recipe Finder Search Input Pill */
+.planner-winter-input-pill {
+  position: relative;
+  border-radius: 1rem;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  transition: background-color 300ms ease, border-color 300ms ease, box-shadow 300ms ease;
+}
+
+.planner-winter-card[data-winter-mode='true'] .planner-winter-input-pill {
+  background-color: rgba(255, 255, 255, 0.95);
+  border: 1px solid #bae6fd;
+  box-shadow: 0 4px 20px rgba(14, 165, 233, 0.1);
+}
+
+.planner-winter-card[data-winter-mode='true'] .planner-winter-input-pill:focus-within {
+  border-color: #7dd3fc;
+  box-shadow: 0 0 26px rgba(56, 189, 248, 0.22), 0 6px 22px rgba(14, 165, 233, 0.12);
+}
+
+.dark .planner-winter-card[data-winter-mode='true'] .planner-winter-input-pill {
+  background-color: rgba(18, 22, 30, 0.9);
+  border: 1px solid rgba(224, 242, 254, 0.25);
+  box-shadow: 0 0 24px rgba(186, 230, 253, 0.14), 0 8px 24px rgba(0, 0, 0, 0.42);
+}
+
+.dark .planner-winter-card[data-winter-mode='true'] .planner-winter-input-pill:focus-within {
+  border-color: rgba(186, 230, 253, 0.55);
+  box-shadow: 0 0 30px rgba(186, 230, 253, 0.26), 0 10px 28px rgba(0, 0, 0, 0.48);
+}
+
+.planner-winter-card[data-winter-mode='false'] .planner-winter-input-pill {
+  background-color: #fafafa;
+  border: 1px solid #d4d4d8;
+  box-shadow: none;
+}
+
+.planner-winter-card[data-winter-mode='false'] .planner-winter-input-pill:focus-within {
+  border-color: #658c0a;
+  box-shadow: 0 0 0 2px rgba(184, 245, 39, 0.25);
+}
+
+.dark .planner-winter-card[data-winter-mode='false'] .planner-winter-input-pill {
+  background-color: #191c23;
+  border: 1px solid #2e3442;
+  box-shadow: none;
+}
+
+.dark .planner-winter-card[data-winter-mode='false'] .planner-winter-input-pill:focus-within {
+  border-color: #b8f527;
+  box-shadow: 0 0 0 2px rgba(184, 245, 39, 0.25);
+}
+
+/* Subtle frosted white inner top-highlight glint on Search button in Winter Mode */
+.planner-winter-card[data-winter-mode='true'] .planner-winter-search-btn {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.25),
+    0 6px 18px rgba(184, 255, 44, 0.22);
+}
+
+
 
 

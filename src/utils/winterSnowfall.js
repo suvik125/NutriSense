@@ -1,26 +1,30 @@
 // src/utils/winterSnowfall.js
 // Pure winter snowfall physics + lightweight 60fps requestAnimationFrame canvas controller
-// for the NutriSense AI Copilot composer. Supports 3 depth layers (distant micro-snow,
-// midground crisp dots, hero 6-pointed frost crystals), gentle horizontal wind sway,
-// landing frost shimmer on the snow cap, prefers-reduced-motion, and strict 0% CPU cleanup.
+// shared by the NutriSense AI Copilot composer and Meal Plan Smart Recipe Finder.
+// Supports 3 depth layers (distant micro-snow, midground crisp dots, hero 6-pointed frost crystals),
+// gentle horizontal wind sway, landing frost shimmer, prefers-reduced-motion, visibilitychange
+// tab-hide auto-pause, and strict 0% CPU/GPU cleanup.
 
 export const WINTER_SNOW_DEFAULT_COUNT = 42;
+export const WINTER_SNOW_FINDER_COUNT = 54;
 export const WINTER_SNOW_CANVAS_HEIGHT = 130;
 
 /**
- * Creates a deterministic, balanced distribution of 35–48 snowflakes across 3 visual layers:
+ * Creates a deterministic, balanced distribution of 35–60 snowflakes across 3 visual layers:
  * - Layer 1 (55%): Distant micro-snow (0.8–1.6px radius, opacity 0.25–0.55, slow drift)
  * - Layer 2 (35%): Midground crisp snowflakes (1.8–2.8px radius, #FFFFFF / #E0F2FE, medium fall)
- * - Layer 3 (10%): Hero twinkling 6-pointed frost crystals (4–6px size, slow rotation & twinkle)
+ * - Layer 3 (10%): Hero twinkling 6-pointed frost crystals (4–6.5px size, slow rotation & twinkle)
  */
 export function createWinterSnowflakes(
   count = WINTER_SNOW_DEFAULT_COUNT,
   width = 640,
-  height = WINTER_SNOW_CANVAS_HEIGHT
+  height = WINTER_SNOW_CANVAS_HEIGHT,
+  options = {}
 ) {
-  const safeCount = Math.max(35, Math.min(48, Math.round(Number(count) || WINTER_SNOW_DEFAULT_COUNT)));
+  const safeCount = Math.max(35, Math.min(60, Math.round(Number(count) || WINTER_SNOW_DEFAULT_COUNT)));
   const safeWidth = Math.max(120, Number(width) || 640);
   const safeHeight = Math.max(60, Number(height) || WINTER_SNOW_CANVAS_HEIGHT);
+  const maxCrystalRadius = Math.max(5.5, Math.min(6.5, Number(options.maxCrystalRadius) || 6.0));
 
   const layer1Count = Math.round(safeCount * 0.55);
   const layer3Count = Math.max(3, Math.round(safeCount * 0.1));
@@ -86,13 +90,14 @@ export function createWinterSnowflakes(
         color: i % 2 === 0 ? '#FFFFFF' : '#E0F2FE',
       });
     } else {
+      const crystalSpan = maxCrystalRadius - 4.0;
       flakes.push({
         id: i,
         layer: 3,
         baseX,
         x: baseX,
         y,
-        radius: Number((4.0 + fC * 2.0).toFixed(2)), // 4px – 6px 6-pointed frost crystal
+        radius: Number((4.0 + fC * crystalSpan).toFixed(2)), // 4px – 6.5px 6-pointed frost crystal
         baseOpacity: Number((0.68 + fD * 0.27).toFixed(2)), // 0.68 – 0.95
         vy: Number((16 + fC * 10).toFixed(2)), // graceful floating descent (px/s)
         swayAmp: Number((10 + fA * 12).toFixed(2)),
@@ -113,7 +118,7 @@ export function createWinterSnowflakes(
 /**
  * Computes natural opacity for a flake:
  * - Smooth fade-in near the top edge of the snowfall zone
- * - Smooth landing fade-out right as it settles onto the composer snow cap
+ * - Smooth landing fade-out right as it settles onto the snow cap
  * - Subtle twinkle modulation for Layer 3 hero crystals
  */
 export function computeSnowflakeAlpha(flake, height = WINTER_SNOW_CANVAS_HEIGHT, elapsedSec = 0) {
@@ -218,8 +223,9 @@ function drawSixPointedCrystal(ctx, x, y, size, rotation, alpha, isDark) {
 }
 
 /**
- * Lightweight, self-cleaning 60fps canvas animation controller for composer snowfall.
- * Cancels requestAnimationFrame and disconnects ResizeObserver cleanly on stop().
+ * Lightweight, self-cleaning 60fps canvas animation controller for snowfall overlays.
+ * Automatically pauses when the browser tab is hidden (document.hidden) and cancels
+ * requestAnimationFrame + disconnects ResizeObserver cleanly on stop() for 0% CPU/GPU waste.
  */
 export class WinterSnowfallController {
   constructor() {
@@ -227,6 +233,7 @@ export class WinterSnowfallController {
     this.ctx = null;
     this.rafId = null;
     this.resizeObserver = null;
+    this.visibilityHandler = null;
     this.flakes = [];
     this.shimmers = [];
     this.width = 0;
@@ -234,13 +241,16 @@ export class WinterSnowfallController {
     this.lastTime = 0;
     this.elapsedSec = 0;
     this.running = false;
+    this.shimmerRadius = 1.2;
+    this.maxShimmers = 10;
+    this.tickFn = null;
   }
 
   isRunning() {
     return this.running;
   }
 
-  start(canvas) {
+  start(canvas, options = {}) {
     if (!canvas || typeof window === 'undefined') return;
     if (this.canvas === canvas && this.running) return;
 
@@ -249,8 +259,15 @@ export class WinterSnowfallController {
     this.ctx = canvas.getContext('2d');
     if (!this.ctx) return;
 
+    const flakeCount = Number(options.count) || WINTER_SNOW_DEFAULT_COUNT;
+    const maxCrystalRadius = Number(options.maxCrystalRadius) || 6.0;
+    this.shimmerRadius = Number(options.shimmerRadius) || 1.25;
+    this.maxShimmers = Number(options.maxShimmers) || 12;
+
     this._syncDimensions();
-    this.flakes = createWinterSnowflakes(WINTER_SNOW_DEFAULT_COUNT, this.width, this.height);
+    this.flakes = createWinterSnowflakes(flakeCount, this.width, this.height, {
+      maxCrystalRadius,
+    });
     this.shimmers = [];
     this.elapsedSec = 0;
     this.lastTime = performance.now();
@@ -279,6 +296,10 @@ export class WinterSnowfallController {
         this.stop();
         return;
       }
+      if (typeof document !== 'undefined' && document.hidden) {
+        this.rafId = null;
+        return;
+      }
       const dtSec = Math.min(0.05, Math.max(0, (now - this.lastTime) / 1000));
       this.lastTime = now;
       this.elapsedSec += dtSec;
@@ -286,8 +307,27 @@ export class WinterSnowfallController {
       this._renderFrame(dtSec);
       this.rafId = window.requestAnimationFrame(tick);
     };
+    this.tickFn = tick;
 
-    this.rafId = window.requestAnimationFrame(tick);
+    if (typeof document !== 'undefined') {
+      this.visibilityHandler = () => {
+        if (!this.running || !this.canvas || !this.canvas.isConnected) return;
+        if (document.hidden) {
+          if (this.rafId !== null) {
+            window.cancelAnimationFrame(this.rafId);
+            this.rafId = null;
+          }
+        } else if (this.rafId === null && this.tickFn) {
+          this.lastTime = performance.now();
+          this.rafId = window.requestAnimationFrame(this.tickFn);
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
+    }
+
+    if (typeof document === 'undefined' || !document.hidden) {
+      this.rafId = window.requestAnimationFrame(tick);
+    }
   }
 
   _syncDimensions() {
@@ -299,17 +339,20 @@ export class WinterSnowfallController {
 
     if (cssW !== this.width || cssH !== this.height) {
       const prevW = this.width || cssW;
+      const prevH = this.height || cssH;
       this.width = cssW;
       this.height = cssH;
       this.canvas.width = Math.round(cssW * dpr);
       this.canvas.height = Math.round(cssH * dpr);
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // Rescale existing flake baseX smoothly across the updated width
-      if (this.flakes.length > 0 && prevW > 0) {
+      // Rescale existing flake coordinates smoothly across the updated bounds
+      if (this.flakes.length > 0 && prevW > 0 && prevH > 0) {
         const scaleX = cssW / prevW;
+        const scaleY = cssH / prevH;
         for (let i = 0; i < this.flakes.length; i += 1) {
           this.flakes[i].baseX = Math.max(12, Math.min(cssW - 12, this.flakes[i].baseX * scaleX));
+          this.flakes[i].y = Math.max(-4, Math.min(cssH, this.flakes[i].y * scaleY));
         }
       }
     }
@@ -327,7 +370,7 @@ export class WinterSnowfallController {
       const flake = this.flakes[i];
       if (dtSec > 0) {
         const res = stepWinterSnowflake(flake, dtSec, this.width, this.height, this.elapsedSec);
-        if (res.landed && this.shimmers.length < 10) {
+        if (res.landed && this.shimmers.length < this.maxShimmers) {
           this.shimmers.push({
             x: res.landX,
             y: this.height - 4.5,
@@ -373,7 +416,7 @@ export class WinterSnowfallController {
       }
     }
 
-    // Draw subtle 1-pixel frost shimmer glints where flakes settle onto the snow cap
+    // Draw subtle 1–2px icy sparkle glints where flakes settle onto the snow cap
     for (let i = this.shimmers.length - 1; i >= 0; i -= 1) {
       const s = this.shimmers[i];
       s.age += dtSec;
@@ -383,12 +426,12 @@ export class WinterSnowfallController {
       }
       const life = Math.sin((s.age / s.maxAge) * Math.PI);
       ctx.save();
-      ctx.globalAlpha = life * (isDark ? 0.68 : 0.48);
+      ctx.globalAlpha = life * (isDark ? 0.72 : 0.5);
       ctx.fillStyle = isDark ? '#FFFFFF' : '#7DD3FC';
-      ctx.shadowColor = isDark ? 'rgba(224, 242, 254, 0.9)' : 'rgba(56, 189, 248, 0.5)';
-      ctx.shadowBlur = 4;
+      ctx.shadowColor = isDark ? 'rgba(224, 242, 254, 0.92)' : 'rgba(56, 189, 248, 0.52)';
+      ctx.shadowBlur = 5;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, 1.15, 0, Math.PI * 2);
+      ctx.arc(s.x, s.y, this.shimmerRadius, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -396,9 +439,14 @@ export class WinterSnowfallController {
 
   stop() {
     this.running = false;
+    this.tickFn = null;
     if (this.rafId !== null && typeof window !== 'undefined') {
       window.cancelAnimationFrame(this.rafId);
       this.rafId = null;
+    }
+    if (this.visibilityHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+      this.visibilityHandler = null;
     }
     if (this.resizeObserver) {
       try {
