@@ -5,18 +5,25 @@ import {
   CHAT_DEFAULT_WIDTH,
   CHAT_MIN_HEIGHT,
   CHAT_MIN_WIDTH,
+  CHAT_WINTER_MODE_STORAGE_KEY,
   clampChatbotSize,
   classifySystemActionPill,
   computeResizedChatbotSize,
-  generateComposerStardustParticles,
   getChatbotBounds,
   getChatbotWelcomeGreeting,
   getVisibleConversationMessages,
   isChatbotWelcomeState,
   loadSavedChatbotSize,
+  loadWinterModePref,
   saveChatbotSize,
+  saveWinterModePref,
   shouldIgnoreChatbotDoubleClick,
 } from './chatbotLayout.js';
+import {
+  computeSnowflakeAlpha,
+  createWinterSnowflakes,
+  stepWinterSnowflake,
+} from './winterSnowfall.js';
 
 test('getChatbotBounds enforces desktop min/max viewport margins and handles narrow viewports safely', () => {
   const desktop = getChatbotBounds(1440, 900);
@@ -104,6 +111,7 @@ test('shouldIgnoreChatbotDoubleClick ignores interactive controls, dropdown menu
   assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['[data-chat-pdf-menu]'])), true);
   assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['[data-chat-history-surface]'])), true);
   assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['[data-chat-history-backdrop]'])), true);
+  assert.equal(shouldIgnoreChatbotDoubleClick(makeNode(['[data-action="toggle-winter-mode"]'])), true);
   assert.equal(shouldIgnoreChatbotDoubleClick(makeNode([])), false);
   assert.equal(shouldIgnoreChatbotDoubleClick({ tagName: 'DIV' }), false);
   assert.equal(shouldIgnoreChatbotDoubleClick({ tagName: 'BUTTON' }), true);
@@ -175,27 +183,67 @@ test('saveChatbotSize and loadSavedChatbotSize round-trip valid sizes and safely
   assert.equal(loadSavedChatbotSize(mockStorage), null);
 });
 
-test('generateComposerStardustParticles produces 32 bounded, staggered stardust dots and micro-sparkles', () => {
-  const particles = generateComposerStardustParticles(32);
-  assert.equal(particles.length, 32);
+test('loadWinterModePref defaults to true and persists toggle changes cleanly in localStorage', () => {
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
 
-  const shapes = new Set();
-  const tones = new Set();
-  for (const p of particles) {
-    assert.ok(p.leftPct >= 2 && p.leftPct <= 98, `leftPct out of bounds: ${p.leftPct}`);
-    assert.ok(p.sizePx >= 1 && p.sizePx <= 3.5, `sizePx out of bounds: ${p.sizePx}`);
-    assert.ok(p.durationSec >= 1.8 && p.durationSec <= 3.2, `duration out of bounds: ${p.durationSec}`);
-    assert.ok(p.driftX >= -12 && p.driftX <= 12, `driftX out of bounds: ${p.driftX}`);
-    assert.ok(p.opacity >= 0.2 && p.opacity <= 0.85, `opacity out of bounds: ${p.opacity}`);
-    assert.ok(p.delaySec <= 0, `delaySec should be <= 0 for immediate fountain: ${p.delaySec}`);
-    shapes.add(p.shape);
-    tones.add(p.tone);
+  assert.equal(CHAT_WINTER_MODE_STORAGE_KEY, 'nutrisense_winter_mode_v1');
+  assert.equal(loadWinterModePref(mockStorage), true);
+
+  assert.equal(saveWinterModePref(false, mockStorage), true);
+  assert.equal(mockStorage.getItem('nutrisense_winter_mode_v1'), 'false');
+  assert.equal(loadWinterModePref(mockStorage), false);
+
+  assert.equal(saveWinterModePref(true, mockStorage), true);
+  assert.equal(mockStorage.getItem('nutrisense_winter_mode_v1'), 'true');
+  assert.equal(loadWinterModePref(mockStorage), true);
+});
+
+test('createWinterSnowflakes and stepWinterSnowflake animate 3 depth layers strictly downward with landing fade', () => {
+  const flakes = createWinterSnowflakes(42, 640, 130);
+  assert.equal(flakes.length, 42);
+
+  const l1 = flakes.filter((f) => f.layer === 1);
+  const l2 = flakes.filter((f) => f.layer === 2);
+  const l3 = flakes.filter((f) => f.layer === 3);
+
+  assert.ok(l1.length >= 20 && l1.length <= 26, `expected ~55% layer 1, got ${l1.length}`);
+  assert.ok(l2.length >= 12 && l2.length <= 18, `expected ~35% layer 2, got ${l2.length}`);
+  assert.ok(l3.length >= 3 && l3.length <= 6, `expected ~10% layer 3, got ${l3.length}`);
+
+  for (const f of l1) {
+    assert.ok(f.radius >= 0.8 && f.radius <= 1.6);
+    assert.ok(f.baseOpacity >= 0.25 && f.baseOpacity <= 0.55);
+    assert.ok(f.vy > 0);
+  }
+  for (const f of l2) {
+    assert.ok(f.radius >= 1.8 && f.radius <= 2.8);
+    assert.ok(f.color === '#FFFFFF' || f.color === '#E0F2FE');
+    assert.ok(f.vy > 0);
+  }
+  for (const f of l3) {
+    assert.ok(f.radius >= 4 && f.radius <= 6);
+    assert.ok(f.vy > 0);
   }
 
-  assert.equal(shapes.has('dot'), true);
-  assert.equal(shapes.has('sparkle'), true);
-  assert.equal(tones.has('lime'), true);
-  assert.equal(tones.has('cyan'), true);
-  assert.equal(tones.has('white'), true);
+  // Strictly downward motion
+  const sample = { ...l2[0], y: 40 };
+  const beforeY = sample.y;
+  stepWinterSnowflake(sample, 0.05, 640, 130, 1.2);
+  assert.ok(sample.y > beforeY, 'snowflake must fall strictly downward');
+
+  // Landing detection & opacity fade at top and snow cap contact
+  const landingFlake = { ...l2[0], y: 122.5, vy: 30 };
+  const landingRes = stepWinterSnowflake(landingFlake, 0.05, 640, 130, 2.0);
+  assert.equal(landingRes.landed, true);
+
+  const midAlpha = computeSnowflakeAlpha({ ...l2[0], y: 65 }, 130, 1.0);
+  const topEdgeAlpha = computeSnowflakeAlpha({ ...l2[0], y: 1 }, 130, 1.0);
+  const bottomEdgeAlpha = computeSnowflakeAlpha({ ...l2[0], y: 128 }, 130, 1.0);
+  assert.ok(midAlpha > topEdgeAlpha, 'snowflake fades in near top');
+  assert.ok(midAlpha > bottomEdgeAlpha, 'snowflake fades out when landing on snow cap');
 });
 

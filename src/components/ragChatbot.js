@@ -21,14 +21,16 @@ import {
   clampChatbotSize,
   classifySystemActionPill,
   computeResizedChatbotSize,
-  generateComposerStardustParticles,
   getChatbotWelcomeGreeting,
   getVisibleConversationMessages,
   isChatbotWelcomeState,
   loadSavedChatbotSize,
+  loadWinterModePref,
   saveChatbotSize,
+  saveWinterModePref,
   shouldIgnoreChatbotDoubleClick,
 } from '../utils/chatbotLayout.js';
+import { WinterSnowfallController } from '../utils/winterSnowfall.js';
 import {
   filterChatSessions,
   groupChatSessionsByDate,
@@ -39,15 +41,83 @@ const CHAT_SIDEBAR_DESKTOP_BREAKPOINT = 768;
 const CUSTOM_COPILOT_LOGO_SRC =
   '/assets/aistudio/nutrisense-copilot-logo-cropped.png';
 
-// Precomputed Cosmic Stardust particles (32 delicate dots & 4-pointed micro-sparkles)
-const COMPOSER_STARDUST_HTML = generateComposerStardustParticles(32)
-  .map(
-    (p) =>
-      `<span class="stardust-particle stardust-particle--${p.tone}${
-        p.shape === 'sparkle' ? ' stardust-particle--sparkle' : ''
-      }" style="--x:${p.leftPct}%;--size:${p.sizePx}px;--dur:${p.durationSec}s;--delay:${p.delaySec}s;--drift-x:${p.driftX}px;--peak-opacity:${p.opacity};"></span>`
-  )
-  .join('');
+// Dedicated 60fps canvas controller for downward winter snowfall (strictly stopped when OFF or closed)
+const winterSnowfallController = new WinterSnowfallController();
+let winterFadeOutTimer = null;
+
+function getWinterToggleButtonClasses(isWinterMode) {
+  const base =
+    'h-8 w-8 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/60';
+  if (isWinterMode) {
+    return `${base} bg-sky-100 text-sky-600 border border-sky-300/60 hover:bg-sky-200/75 dark:bg-sky-400/15 dark:text-sky-200 dark:border-sky-300/30 dark:hover:bg-sky-400/25 dark:shadow-[0_0_10px_rgba(186,230,253,0.22)]`;
+  }
+  return `${base} bg-transparent text-slate-400 hover:text-slate-700 hover:bg-slate-100 border border-transparent dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-white/5`;
+}
+
+function renderWinterSnowCapHtml(extraOpacityClass = 'opacity-100') {
+  return `
+    <div id="winter-snow-cap-layer" data-testid="winter-snow-cap" class="winter-snow-cap-layer pointer-events-none ${extraOpacityClass}" aria-hidden="true">
+      <svg class="winter-snow-cap-svg" viewBox="0 0 600 26" preserveAspectRatio="none" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="winter-snow-cap-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#FFFFFF" />
+            <stop offset="52%" stop-color="#E6F3FF" />
+            <stop offset="100%" stop-color="#BBD9F5" />
+          </linearGradient>
+          <linearGradient id="winter-snow-lip-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#E6F3FF" stop-opacity="0.88" />
+            <stop offset="100%" stop-color="#BBD9F5" stop-opacity="0.18" />
+          </linearGradient>
+        </defs>
+        <!-- Soft frosted underside feather along the upper pill rim -->
+        <path
+          d="M 10 18.8 C 14 14.5 22 11.4 36 10.6 C 64 11.6 92 13.8 124 12.2 C 154 10.8 182 13.4 218 13.6 C 254 13.8 282 11.2 318 12.4 C 352 13.5 384 13.8 418 12.1 C 452 10.6 484 13.4 518 13.1 C 546 12.8 566 10.6 582 13.2 C 587 14.8 590 16.9 591 18.8 C 586 16.2 577 14.1 564 13.5 C 538 14.9 508 15.2 478 13.8 C 446 14.9 414 15.4 382 14.2 C 348 15.1 312 14.8 278 13.7 C 244 15.3 206 15.4 172 13.9 C 138 15.1 102 15.2 70 13.6 C 46 13.4 24 14.5 10 18.8 Z"
+          fill="url(#winter-snow-lip-grad)"
+        />
+        <!-- Main organic undulating snowbank draping naturally over left and right curved shoulders -->
+        <path
+          d="M 7 19.2 C 9.5 13.2 17.5 8.8 31 7.3 C 49 5.3 69 3.0 92 3.3 C 115 3.6 133 7.5 157 7.6 C 181 7.7 201 2.2 230 2.4 C 259 2.6 278 7.1 307 7.2 C 336 7.3 360 2.7 394 3.0 C 428 3.3 447 7.5 473 7.4 C 499 7.3 520 3.2 544 3.7 C 567 4.2 581 7.6 589 12.8 C 591.5 14.8 592.6 17.1 593 19.2 C 588.5 15.6 579.5 12.7 566 11.7 C 542 12.8 516 13.3 490 12.1 C 462 11.1 434 12.9 404 12.7 C 374 12.5 344 11.0 314 12.2 C 284 13.2 252 11.2 222 12.6 C 192 13.6 162 11.3 132 12.4 C 102 13.4 72 11.4 42 12.1 C 25 12.4 13.5 14.7 7 19.2 Z"
+          fill="url(#winter-snow-cap-grad)"
+        />
+        <!-- Crisp sunlit white crest highlight along the snow mounds -->
+        <path
+          d="M 28 7.8 C 48 5.6 69 3.4 92 3.7 C 114 4.0 132 7.6 157 7.8 C 181 7.9 201 2.6 230 2.8 C 258 3.0 278 7.3 307 7.4 C 336 7.5 360 3.1 394 3.4 C 427 3.7 447 7.6 473 7.6 C 498 7.5 520 3.6 544 4.1 C 562 4.5 574 6.6 582 9.4"
+          stroke="#FFFFFF"
+          stroke-opacity="0.92"
+          stroke-width="1.05"
+          stroke-linecap="round"
+        />
+      </svg>
+    </div>
+  `;
+}
+
+function renderWinterCornerFrostHtml(extraOpacityClass = 'opacity-100') {
+  return `
+    <div id="winter-corner-frost" class="winter-corner-frost pointer-events-none ${extraOpacityClass}" aria-hidden="true">
+      <svg class="absolute top-0 left-0 w-16 h-8 text-sky-200/80 dark:text-sky-100/75" viewBox="0 0 64 32" fill="currentColor">
+        <circle cx="11" cy="7" r="1.25" opacity="0.65" />
+        <circle cx="18" cy="5.5" r="0.9" opacity="0.55" />
+        <circle cx="7.5" cy="12" r="0.95" opacity="0.45" />
+        <circle cx="25" cy="6.5" r="0.75" opacity="0.4" />
+        <circle cx="14" cy="10.5" r="0.65" opacity="0.35" />
+        <circle cx="34" cy="5.2" r="0.7" opacity="0.3" />
+      </svg>
+      <svg class="absolute top-0 right-0 w-16 h-8 text-sky-200/80 dark:text-sky-100/75" viewBox="0 0 64 32" fill="currentColor">
+        <circle cx="53" cy="7" r="1.25" opacity="0.65" />
+        <circle cx="46" cy="5.5" r="0.9" opacity="0.55" />
+        <circle cx="56.5" cy="12" r="0.95" opacity="0.45" />
+        <circle cx="39" cy="6.5" r="0.75" opacity="0.4" />
+        <circle cx="50" cy="10.5" r="0.65" opacity="0.35" />
+        <circle cx="30" cy="5.2" r="0.7" opacity="0.3" />
+      </svg>
+    </div>
+  `;
+}
+
+function renderWinterSnowCanvasHtml(extraOpacityClass = 'opacity-100') {
+  return `<canvas id="winter-snowfall-canvas" data-testid="winter-snowfall-canvas" class="winter-snowfall-canvas pointer-events-none ${extraOpacityClass}" aria-hidden="true"></canvas>`;
+}
 
 // Preserve user's unsent text across full-app re-renders (e.g. 30s reminder timer)
 let chatInputDraft = '';
@@ -1333,45 +1403,55 @@ function renderAssistantPanelHtml(state, ui) {
           }
         </div>
 
-        <!-- Cosmic Stardust & Animated Aurora Floating-Pill Message Composer -->
-        <div class="shrink-0 ${isFullPage ? 'px-4 sm:px-6 pb-4 sm:pb-5 pt-3' : 'px-3.5 pb-3 pt-3'} bg-gradient-to-t from-zinc-50 via-zinc-50/95 to-transparent dark:from-[#0B0D12] dark:via-[#0B0D12]/95 dark:to-transparent overflow-visible">
+        <!-- Cozy Winter Snowfall & Snow Cap Composer (with persisted Snowflake toggle) -->
+        ${(() => {
+          const isWinterMode = loadWinterModePref();
+          return `
+        <div class="shrink-0 ${isFullPage ? 'px-4 sm:px-6 pb-4 sm:pb-5 pt-4' : 'px-3.5 pb-3 pt-3.5'} bg-gradient-to-t from-zinc-50 via-zinc-50/95 to-transparent dark:from-[#0B0D12] dark:via-[#0B0D12]/95 dark:to-transparent overflow-visible">
           <div class="${composerInnerClass}">
-            <div class="ai-composer-wrapper">
-              <!-- Floating Cosmic Stardust / Particle Fountain (strictly pointer-events-none) -->
-              <div class="stardust-emitter pointer-events-none" aria-hidden="true">
-                ${COMPOSER_STARDUST_HTML}
-              </div>
+            <div id="ai-composer-shell" class="ai-composer-shell" data-winter-mode="${isWinterMode ? 'true' : 'false'}">
+              ${isWinterMode ? renderWinterSnowCanvasHtml() : ''}
+              ${isWinterMode ? renderWinterSnowCapHtml() : ''}
 
-              <!-- Animated Aurora Shimmer Rim -->
-              <div class="ai-composer-aurora-rim">
-                <form
-                  id="assistant-form"
-                  class="relative rounded-2xl bg-white/92 dark:bg-[#0D1117]/85 backdrop-blur-xl border border-zinc-200/75 dark:border-white/10 shadow-[0_8px_28px_rgba(15,23,42,0.08)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.52)] transition-all duration-150 flex items-end gap-2 ${
-                    isFullPage ? 'p-2.5 pl-4' : 'p-2 pl-3.5'
-                  }"
-                >
-                  <label for="assistant-input" class="sr-only">Ask NutriSense AI Copilot</label>
-                  <textarea
-                    id="assistant-input"
-                    rows="1"
-                    placeholder="Ask in বাংলা, Banglish, or English — portions, logs, or nutrition..."
-                    ${ui.chatTyping ? 'disabled' : ''}
-                    class="flex-1 min-w-0 min-h-[40px] bg-transparent border-0 py-2 ${
-                      isFullPage ? 'text-sm sm:text-[15px]' : 'text-xs sm:text-[13.5px]'
-                    } leading-snug text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none resize-none max-h-[112px] overflow-y-auto scanner-thin-scroll disabled:opacity-60"
-                  >${escapeHtml(chatInputDraft)}</textarea>
+              <form
+                id="assistant-form"
+                class="ai-composer-form flex items-end gap-2 ${
+                  isFullPage ? 'p-2 pl-4.5 pr-2.5' : 'p-1.5 pl-4 pr-2'
+                }"
+              >
+                ${isWinterMode ? renderWinterCornerFrostHtml() : ''}
+                <label for="assistant-input" class="sr-only">Ask NutriSense AI Copilot</label>
+                <textarea
+                  id="assistant-input"
+                  rows="1"
+                  placeholder="Ask in বাংলা, Banglish, or English — portions, logs, or nutrition..."
+                  ${ui.chatTyping ? 'disabled' : ''}
+                  class="relative z-10 flex-1 min-w-0 min-h-[40px] bg-transparent border-0 py-2 ${
+                    isFullPage ? 'text-sm sm:text-[15px]' : 'text-xs sm:text-[13.5px]'
+                  } leading-snug text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none resize-none max-h-[112px] overflow-y-auto scanner-thin-scroll disabled:opacity-60"
+                >${escapeHtml(chatInputDraft)}</textarea>
+                <div class="relative z-10 flex items-center gap-1.5 shrink-0 pb-0.5">
+                  <button
+                    type="button"
+                    id="assistant-winter-toggle"
+                    data-action="toggle-winter-mode"
+                    aria-label="Toggle winter snowfall effect"
+                    aria-pressed="${isWinterMode ? 'true' : 'false'}"
+                    title="${isWinterMode ? 'Winter Snow: ON' : 'Winter Snow: OFF'}"
+                    class="${getWinterToggleButtonClasses(isWinterMode)}"
+                  >${icon('snowflake', 'w-4 h-4')}</button>
                   <button
                     type="submit"
                     id="assistant-send-btn"
                     aria-label="Send message"
                     title="Send message (Enter)"
                     ${ui.chatTyping || !hasDraft ? 'disabled' : ''}
-                    class="ai-composer-send-btn ${
-                      isFullPage ? 'w-10 h-10' : 'w-9 h-9'
-                    } rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] disabled:bg-zinc-200 dark:disabled:bg-white/[0.08] disabled:text-zinc-400 dark:disabled:text-zinc-500 text-zinc-950 flex items-center justify-center shrink-0 transition-all duration-150 cursor-pointer disabled:cursor-not-allowed shadow-[0_0_12px_rgba(184,255,44,0.3)] disabled:shadow-none"
+                    class="${
+                      isFullPage ? 'w-9 h-9' : 'w-8 h-8'
+                    } rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] disabled:bg-zinc-200 dark:disabled:bg-white/[0.08] disabled:text-zinc-400 dark:disabled:text-zinc-500 text-zinc-950 flex items-center justify-center shrink-0 transition-all duration-150 cursor-pointer disabled:cursor-not-allowed shadow-[0_0_12px_rgba(184,255,44,0.28)] disabled:shadow-none"
                   >${icon('send', 'w-4 h-4')}</button>
-                </form>
-              </div>
+                </div>
+              </form>
             </div>
 
             <p class="${
@@ -1380,7 +1460,8 @@ function renderAssistantPanelHtml(state, ui) {
               NutriSense AI syncs live with your profile, meals &amp; hydration · Press Enter to send
             </p>
           </div>
-        </div>
+        </div>`;
+        })()}
       </div>
     </div>
   `;
@@ -1515,6 +1596,19 @@ export function bindRagChatbotEvents(root) {
 
   // Sync background scroll lock cleanly with Full-Page state
   syncChatbotBodyLock(isOpen && isFullPage);
+
+  // Manage Winter Snowfall canvas lifecycle strictly (0% CPU/GPU whenever closed or Winter Mode OFF)
+  if (winterFadeOutTimer) {
+    clearTimeout(winterFadeOutTimer);
+    winterFadeOutTimer = null;
+  }
+  const activeWinterMode = loadWinterModePref();
+  const initialSnowCanvas = isOpen && activeWinterMode ? root.querySelector('#winter-snowfall-canvas') : null;
+  if (initialSnowCanvas) {
+    winterSnowfallController.start(initialSnowCanvas);
+  } else {
+    winterSnowfallController.stop();
+  }
 
   const panel = root.querySelector('#assistant-panel');
 
@@ -1964,10 +2058,90 @@ export function bindRagChatbotEvents(root) {
     })
   );
 
-  // Multi-line Auto-Expanding Floating Pill Composer
+  // Multi-line Auto-Expanding Floating Pill Composer + Winter Snowfall Toggle
+  const composerShell = root.querySelector('#ai-composer-shell');
+  const winterToggleBtn = root.querySelector('[data-action="toggle-winter-mode"]');
   const input = root.querySelector('#assistant-input');
   const sendBtn = root.querySelector('#assistant-send-btn');
   const form = root.querySelector('#assistant-form');
+
+  winterToggleBtn?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (winterFadeOutTimer) {
+      clearTimeout(winterFadeOutTimer);
+      winterFadeOutTimer = null;
+    }
+
+    const nextWinter = !loadWinterModePref();
+    saveWinterModePref(nextWinter);
+
+    winterToggleBtn.setAttribute('aria-pressed', nextWinter ? 'true' : 'false');
+    winterToggleBtn.setAttribute('title', nextWinter ? 'Winter Snow: ON' : 'Winter Snow: OFF');
+    winterToggleBtn.className = getWinterToggleButtonClasses(nextWinter);
+
+    if (composerShell) {
+      composerShell.setAttribute('data-winter-mode', nextWinter ? 'true' : 'false');
+
+      if (nextWinter) {
+        // Mount snowfall canvas, snowbank cap, and corner frost speckles with smooth fade-in
+        let snowCanvas = composerShell.querySelector('#winter-snowfall-canvas');
+        if (!snowCanvas) {
+          composerShell.insertAdjacentHTML('afterbegin', renderWinterSnowCanvasHtml('opacity-0'));
+          snowCanvas = composerShell.querySelector('#winter-snowfall-canvas');
+        }
+        let snowCap = composerShell.querySelector('#winter-snow-cap-layer');
+        if (!snowCap) {
+          if (snowCanvas) {
+            snowCanvas.insertAdjacentHTML('afterend', renderWinterSnowCapHtml('opacity-0'));
+          } else {
+            composerShell.insertAdjacentHTML('afterbegin', renderWinterSnowCapHtml('opacity-0'));
+          }
+          snowCap = composerShell.querySelector('#winter-snow-cap-layer');
+        }
+        let cornerFrost = form?.querySelector('#winter-corner-frost');
+        if (!cornerFrost && form) {
+          form.insertAdjacentHTML('afterbegin', renderWinterCornerFrostHtml('opacity-0'));
+          cornerFrost = form.querySelector('#winter-corner-frost');
+        }
+
+        if (snowCanvas) {
+          winterSnowfallController.start(snowCanvas);
+        }
+
+        requestAnimationFrame(() => {
+          snowCanvas?.classList.remove('opacity-0');
+          snowCanvas?.classList.add('opacity-100');
+          snowCap?.classList.remove('opacity-0');
+          snowCap?.classList.add('opacity-100');
+          cornerFrost?.classList.remove('opacity-0');
+          cornerFrost?.classList.add('opacity-100');
+        });
+      } else {
+        // Stop rAF loop immediately (0% CPU/GPU) and smoothly fade out & unmount snow layers
+        winterSnowfallController.stop();
+        const snowCanvas = composerShell.querySelector('#winter-snowfall-canvas');
+        const snowCap = composerShell.querySelector('#winter-snow-cap-layer');
+        const cornerFrost = form?.querySelector('#winter-corner-frost');
+
+        snowCanvas?.classList.remove('opacity-100');
+        snowCanvas?.classList.add('opacity-0');
+        snowCap?.classList.remove('opacity-100');
+        snowCap?.classList.add('opacity-0');
+        cornerFrost?.classList.remove('opacity-100');
+        cornerFrost?.classList.add('opacity-0');
+
+        winterFadeOutTimer = setTimeout(() => {
+          winterFadeOutTimer = null;
+          if (!loadWinterModePref()) {
+            snowCanvas?.remove();
+            snowCap?.remove();
+            cornerFrost?.remove();
+          }
+        }, 290);
+      }
+    }
+  });
 
   const syncSendButtonState = () => {
     if (!sendBtn || !input) return;
