@@ -8,6 +8,7 @@ import {
   clampChatbotSize,
   classifySystemActionPill,
   computeResizedChatbotSize,
+  generateComposerStardustParticles,
   getChatbotBounds,
   getChatbotWelcomeGreeting,
   getVisibleConversationMessages,
@@ -173,3 +174,28 @@ test('saveChatbotSize and loadSavedChatbotSize round-trip valid sizes and safely
   mockStorage.setItem('nutrisense_ai_copilot_size_v1', '{bad json');
   assert.equal(loadSavedChatbotSize(mockStorage), null);
 });
+
+test('generateComposerStardustParticles produces 32 bounded, staggered stardust dots and micro-sparkles', () => {
+  const particles = generateComposerStardustParticles(32);
+  assert.equal(particles.length, 32);
+
+  const shapes = new Set();
+  const tones = new Set();
+  for (const p of particles) {
+    assert.ok(p.leftPct >= 2 && p.leftPct <= 98, `leftPct out of bounds: ${p.leftPct}`);
+    assert.ok(p.sizePx >= 1 && p.sizePx <= 3.5, `sizePx out of bounds: ${p.sizePx}`);
+    assert.ok(p.durationSec >= 1.8 && p.durationSec <= 3.2, `duration out of bounds: ${p.durationSec}`);
+    assert.ok(p.driftX >= -12 && p.driftX <= 12, `driftX out of bounds: ${p.driftX}`);
+    assert.ok(p.opacity >= 0.2 && p.opacity <= 0.85, `opacity out of bounds: ${p.opacity}`);
+    assert.ok(p.delaySec <= 0, `delaySec should be <= 0 for immediate fountain: ${p.delaySec}`);
+    shapes.add(p.shape);
+    tones.add(p.tone);
+  }
+
+  assert.equal(shapes.has('dot'), true);
+  assert.equal(shapes.has('sparkle'), true);
+  assert.equal(tones.has('lime'), true);
+  assert.equal(tones.has('cyan'), true);
+  assert.equal(tones.has('white'), true);
+});
+

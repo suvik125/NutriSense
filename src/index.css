@@ -560,3 +560,246 @@
   background: rgba(184, 255, 44, 0.55);
 }
 
+/* ============================================================================
+   NutriSense AI Copilot — Cosmic Stardust & Animated Aurora Composer
+   Strictly GPU-composited animations (transform, opacity, background-position)
+   with pointer-events: none on all visual effects.
+   ============================================================================ */
+@keyframes auroraRimRotate {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes floatUpAndFade {
+  0% {
+    transform: translate3d(0, 4px, 0) scale(0.3);
+    opacity: 0;
+  }
+  15% {
+    opacity: var(--peak-opacity, 0.85);
+    transform: translate3d(0, -4px, 0) scale(1);
+  }
+  60% {
+    transform: translate3d(var(--drift-x, 0px), -22px, 0) scale(0.8);
+    opacity: calc(var(--peak-opacity, 0.85) * 0.7);
+  }
+  100% {
+    transform: translate3d(calc(var(--drift-x, 0px) * 1.6), -42px, 0) scale(0.1);
+    opacity: 0;
+  }
+}
+
+@keyframes breathingGlow {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 8px rgba(184, 255, 44, 0.08))
+      drop-shadow(0 0 16px rgba(56, 189, 248, 0.05));
+  }
+  50% {
+    filter: drop-shadow(0 0 14px rgba(184, 255, 44, 0.16))
+      drop-shadow(0 0 24px rgba(56, 189, 248, 0.12));
+  }
+}
+
+@keyframes breathingGlowFocused {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 14px rgba(184, 255, 44, 0.22))
+      drop-shadow(0 0 26px rgba(56, 189, 248, 0.16));
+  }
+  50% {
+    filter: drop-shadow(0 0 20px rgba(184, 255, 44, 0.34))
+      drop-shadow(0 0 36px rgba(56, 189, 248, 0.24));
+  }
+}
+
+@keyframes sendBtnNeonPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(184, 255, 44, 0.42), 0 0 12px rgba(184, 255, 44, 0.32);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(184, 255, 44, 0), 0 0 18px rgba(184, 255, 44, 0.55);
+  }
+}
+
+.ai-composer-wrapper {
+  position: relative;
+  z-index: 20;
+  animation: breathingGlow 4.6s ease-in-out infinite;
+  transition: filter 220ms ease;
+}
+
+.ai-composer-wrapper:focus-within {
+  animation: breathingGlowFocused 2.8s ease-in-out infinite;
+}
+
+/* Magical Aurora Shimmer Rim */
+.ai-composer-aurora-rim {
+  position: relative;
+  border-radius: 1.075rem;
+  padding: 1.5px;
+  background-image: linear-gradient(
+    115deg,
+    rgba(101, 163, 13, 0.55) 0%,
+    rgba(34, 197, 94, 0.5) 26%,
+    rgba(14, 165, 233, 0.55) 52%,
+    rgba(255, 255, 255, 0.75) 72%,
+    rgba(101, 163, 13, 0.55) 100%
+  );
+  background-size: 280% 280%;
+  animation: auroraRimRotate 7s ease-in-out infinite;
+  transition: box-shadow 220ms ease;
+}
+
+.dark .ai-composer-aurora-rim {
+  background-image: linear-gradient(
+    115deg,
+    rgba(184, 255, 44, 0.72) 0%,
+    rgba(34, 197, 94, 0.58) 25%,
+    rgba(56, 189, 248, 0.72) 50%,
+    rgba(255, 255, 255, 0.48) 72%,
+    rgba(184, 255, 44, 0.72) 100%
+  );
+}
+
+.ai-composer-aurora-rim::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 1.2rem;
+  background: inherit;
+  background-size: 280% 280%;
+  animation: auroraRimRotate 7s ease-in-out infinite;
+  filter: blur(10px);
+  opacity: 0.24;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity 220ms ease, filter 220ms ease;
+}
+
+.dark .ai-composer-aurora-rim::before {
+  opacity: 0.34;
+}
+
+.ai-composer-wrapper:focus-within .ai-composer-aurora-rim {
+  animation-duration: 3.4s;
+  box-shadow: 0 0 18px rgba(101, 163, 13, 0.2), 0 0 28px rgba(14, 165, 233, 0.14);
+}
+
+.dark .ai-composer-wrapper:focus-within .ai-composer-aurora-rim {
+  box-shadow: 0 0 20px rgba(184, 255, 44, 0.26), 0 0 36px rgba(56, 189, 248, 0.18);
+}
+
+.ai-composer-wrapper:focus-within .ai-composer-aurora-rim::before {
+  animation-duration: 3.4s;
+  opacity: 0.56;
+  filter: blur(13px);
+}
+
+.dark .ai-composer-wrapper:focus-within .ai-composer-aurora-rim::before {
+  opacity: 0.68;
+}
+
+/* Floating Cosmic Stardust / Particle Fountain directly above top rim */
+.stardust-emitter {
+  position: absolute;
+  top: -36px;
+  left: 16px;
+  right: 16px;
+  height: 36px;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 0;
+  contain: layout style;
+}
+
+.stardust-particle {
+  position: absolute;
+  bottom: 0;
+  left: var(--x, 50%);
+  width: var(--size, 2px);
+  height: var(--size, 2px);
+  border-radius: 9999px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: floatUpAndFade var(--dur, 2.4s) ease-out var(--delay, 0s) infinite;
+}
+
+.stardust-particle--sparkle {
+  border-radius: 0;
+  clip-path: polygon(
+    50% 0%,
+    62% 38%,
+    100% 50%,
+    62% 62%,
+    50% 100%,
+    38% 62%,
+    0% 50%,
+    38% 38%
+  );
+}
+
+/* Particle Color Palettes (Dark Mode: White / Neon Lime / Electric Cyan; Light Mode: Crisp Emerald-Lime-Sky glints) */
+.stardust-particle--white {
+  background-color: #10b981;
+  box-shadow: 0 0 5px rgba(16, 185, 129, 0.55);
+}
+
+.dark .stardust-particle--white {
+  background-color: #ffffff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.85), 0 0 10px rgba(184, 255, 44, 0.35);
+}
+
+.stardust-particle--lime {
+  background-color: #65a30d;
+  box-shadow: 0 0 5px rgba(101, 163, 13, 0.55);
+}
+
+.dark .stardust-particle--lime {
+  background-color: #b8ff2c;
+  box-shadow: 0 0 6px rgba(184, 255, 44, 0.9), 0 0 12px rgba(184, 255, 44, 0.45);
+}
+
+.stardust-particle--cyan {
+  background-color: #0284c7;
+  box-shadow: 0 0 5px rgba(2, 132, 199, 0.55);
+}
+
+.dark .stardust-particle--cyan {
+  background-color: #38bdf8;
+  box-shadow: 0 0 6px rgba(56, 189, 248, 0.9), 0 0 12px rgba(56, 189, 248, 0.45);
+}
+
+/* Energize stardust emission frequency & brightness on active typing (:focus-within) */
+.ai-composer-wrapper:focus-within .stardust-particle {
+  animation-duration: calc(var(--dur, 2.4s) * 0.72);
+  --peak-opacity: 0.95;
+}
+
+/* Circular Send Button neon lime energy pulse when composer is focused */
+.ai-composer-wrapper:focus-within .ai-composer-send-btn:not(:disabled) {
+  animation: sendBtnNeonPulse 2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-composer-wrapper,
+  .ai-composer-aurora-rim,
+  .ai-composer-aurora-rim::before,
+  .stardust-particle,
+  .ai-composer-send-btn {
+    animation: none !important;
+  }
+  .stardust-emitter {
+    display: none;
+  }
+}
+
+

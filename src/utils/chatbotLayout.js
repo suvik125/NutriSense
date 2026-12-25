@@ -236,3 +236,52 @@ export function saveChatbotSize(size, storage) {
     return false;
   }
 }
+
+/**
+ * Generates deterministic, well-distributed Cosmic Stardust particles for the
+ * AI Copilot composer fountain (25–35 delicate dots & 4-pointed micro-sparkles).
+ */
+export function generateComposerStardustParticles(count = 32) {
+  const safeCount = Math.max(12, Math.min(48, Math.round(Number(count) || 32)));
+  const tones = ['white', 'lime', 'cyan'];
+  const particles = [];
+
+  for (let i = 0; i < safeCount; i += 1) {
+    // Low-discrepancy golden-ratio sequence for organic yet even horizontal spread
+    const fracA = ((i + 0.5) * 0.61803398875) % 1;
+    const fracB = ((i + 1) * 0.38196601125 + 0.17) % 1;
+    const fracC = ((i + 3) * 0.75487766625) % 1;
+    const fracD = ((i + 7) * 0.56984029099) % 1;
+
+    // Evenly distribute across width [2% .. 98%] with gentle jitter
+    const baseLeft = ((i + 0.5) / safeCount) * 96 + 2;
+    const jitter = (fracA - 0.5) * (72 / safeCount);
+    const leftPct = Math.max(2, Math.min(98, Number((baseLeft + jitter).toFixed(2))));
+
+    const isSparkle = i % 4 === 1 || i % 7 === 0;
+    const sizePx = isSparkle
+      ? Number((2.4 + fracB * 1.1).toFixed(2)) // 2.4px – 3.5px 4-point micro-sparkle
+      : Number((1.1 + fracB * 2.1).toFixed(2)); // 1.1px – 3.2px glowing stardust dot
+
+    const durationSec = Number((1.8 + fracC * 1.4).toFixed(2)); // 1.8s – 3.2s
+    const delaySec = Number((-fracD * durationSec).toFixed(2)); // negative stagger so fountain is live immediately
+    const driftX = Number(((fracA - 0.5) * 24).toFixed(1)); // -12px .. +12px
+    const opacity = Number((0.35 + fracB * 0.5).toFixed(2)); // 0.35 .. 0.85
+    const tone = tones[(i + Math.floor(fracC * 3)) % tones.length];
+
+    particles.push({
+      id: i,
+      leftPct,
+      sizePx,
+      durationSec,
+      delaySec,
+      driftX,
+      opacity,
+      tone,
+      shape: isSparkle ? 'sparkle' : 'dot',
+    });
+  }
+
+  return particles;
+}
+

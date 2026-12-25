@@ -21,6 +21,7 @@ import {
   clampChatbotSize,
   classifySystemActionPill,
   computeResizedChatbotSize,
+  generateComposerStardustParticles,
   getChatbotWelcomeGreeting,
   getVisibleConversationMessages,
   isChatbotWelcomeState,
@@ -37,6 +38,16 @@ import {
 const CHAT_SIDEBAR_DESKTOP_BREAKPOINT = 768;
 const CUSTOM_COPILOT_LOGO_SRC =
   '/assets/aistudio/nutrisense-copilot-logo-cropped.png';
+
+// Precomputed Cosmic Stardust particles (32 delicate dots & 4-pointed micro-sparkles)
+const COMPOSER_STARDUST_HTML = generateComposerStardustParticles(32)
+  .map(
+    (p) =>
+      `<span class="stardust-particle stardust-particle--${p.tone}${
+        p.shape === 'sparkle' ? ' stardust-particle--sparkle' : ''
+      }" style="--x:${p.leftPct}%;--size:${p.sizePx}px;--dur:${p.durationSec}s;--delay:${p.delaySec}s;--drift-x:${p.driftX}px;--peak-opacity:${p.opacity};"></span>`
+  )
+  .join('');
 
 // Preserve user's unsent text across full-app re-renders (e.g. 30s reminder timer)
 let chatInputDraft = '';
@@ -1322,39 +1333,49 @@ function renderAssistantPanelHtml(state, ui) {
           }
         </div>
 
-        <!-- Flagship Elevated "Floating Pill" Message Composer -->
-        <div class="shrink-0 ${isFullPage ? 'px-4 sm:px-6 pb-4 sm:pb-5 pt-2' : 'px-3.5 pb-3 pt-2'} bg-gradient-to-t from-zinc-50 via-zinc-50/95 to-transparent dark:from-[#0B0D12] dark:via-[#0B0D12]/95 dark:to-transparent">
+        <!-- Cosmic Stardust & Animated Aurora Floating-Pill Message Composer -->
+        <div class="shrink-0 ${isFullPage ? 'px-4 sm:px-6 pb-4 sm:pb-5 pt-3' : 'px-3.5 pb-3 pt-3'} bg-gradient-to-t from-zinc-50 via-zinc-50/95 to-transparent dark:from-[#0B0D12] dark:via-[#0B0D12]/95 dark:to-transparent overflow-visible">
           <div class="${composerInnerClass}">
-            <form
-              id="assistant-form"
-              class="rounded-2xl bg-white dark:bg-[#151922]/95 border border-zinc-200/90 dark:border-white/[0.11] shadow-[0_8px_28px_rgba(15,23,42,0.08)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.48)] focus-within:border-[#658C0A] dark:focus-within:border-[#B8FF2C]/65 focus-within:ring-2 focus-within:ring-[#658C0A]/20 dark:focus-within:ring-[#B8FF2C]/20 transition-all duration-150 flex items-end gap-2 ${
-                isFullPage ? 'p-2.5 pl-4' : 'p-2 pl-3.5'
-              }"
-            >
-              <label for="assistant-input" class="sr-only">Ask NutriSense AI Copilot</label>
-              <textarea
-                id="assistant-input"
-                rows="1"
-                placeholder="Ask in বাংলা, Banglish, or English — portions, logs, or nutrition..."
-                ${ui.chatTyping ? 'disabled' : ''}
-                class="flex-1 min-w-0 min-h-[40px] bg-transparent border-0 py-2 ${
-                  isFullPage ? 'text-sm sm:text-[15px]' : 'text-xs sm:text-[13.5px]'
-                } leading-snug text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none resize-none max-h-[112px] overflow-y-auto scanner-thin-scroll disabled:opacity-60"
-              >${escapeHtml(chatInputDraft)}</textarea>
-              <button
-                type="submit"
-                id="assistant-send-btn"
-                aria-label="Send message"
-                title="Send message (Enter)"
-                ${ui.chatTyping || !hasDraft ? 'disabled' : ''}
-                class="${
-                  isFullPage ? 'w-10 h-10' : 'w-9 h-9'
-                } rounded-xl bg-[#B8FF2C] hover:bg-[#A8E51B] disabled:bg-zinc-200 dark:disabled:bg-white/[0.08] disabled:text-zinc-400 dark:disabled:text-zinc-500 text-zinc-950 flex items-center justify-center shrink-0 transition-all duration-150 cursor-pointer disabled:cursor-not-allowed shadow-sm disabled:shadow-none"
-              >${icon('send', 'w-4 h-4')}</button>
-            </form>
+            <div class="ai-composer-wrapper">
+              <!-- Floating Cosmic Stardust / Particle Fountain (strictly pointer-events-none) -->
+              <div class="stardust-emitter pointer-events-none" aria-hidden="true">
+                ${COMPOSER_STARDUST_HTML}
+              </div>
+
+              <!-- Animated Aurora Shimmer Rim -->
+              <div class="ai-composer-aurora-rim">
+                <form
+                  id="assistant-form"
+                  class="relative rounded-2xl bg-white/92 dark:bg-[#0D1117]/85 backdrop-blur-xl border border-zinc-200/75 dark:border-white/10 shadow-[0_8px_28px_rgba(15,23,42,0.08)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.52)] transition-all duration-150 flex items-end gap-2 ${
+                    isFullPage ? 'p-2.5 pl-4' : 'p-2 pl-3.5'
+                  }"
+                >
+                  <label for="assistant-input" class="sr-only">Ask NutriSense AI Copilot</label>
+                  <textarea
+                    id="assistant-input"
+                    rows="1"
+                    placeholder="Ask in বাংলা, Banglish, or English — portions, logs, or nutrition..."
+                    ${ui.chatTyping ? 'disabled' : ''}
+                    class="flex-1 min-w-0 min-h-[40px] bg-transparent border-0 py-2 ${
+                      isFullPage ? 'text-sm sm:text-[15px]' : 'text-xs sm:text-[13.5px]'
+                    } leading-snug text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none resize-none max-h-[112px] overflow-y-auto scanner-thin-scroll disabled:opacity-60"
+                  >${escapeHtml(chatInputDraft)}</textarea>
+                  <button
+                    type="submit"
+                    id="assistant-send-btn"
+                    aria-label="Send message"
+                    title="Send message (Enter)"
+                    ${ui.chatTyping || !hasDraft ? 'disabled' : ''}
+                    class="ai-composer-send-btn ${
+                      isFullPage ? 'w-10 h-10' : 'w-9 h-9'
+                    } rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] disabled:bg-zinc-200 dark:disabled:bg-white/[0.08] disabled:text-zinc-400 dark:disabled:text-zinc-500 text-zinc-950 flex items-center justify-center shrink-0 transition-all duration-150 cursor-pointer disabled:cursor-not-allowed shadow-[0_0_12px_rgba(184,255,44,0.3)] disabled:shadow-none"
+                  >${icon('send', 'w-4 h-4')}</button>
+                </form>
+              </div>
+            </div>
 
             <p class="${
-              isFullPage ? 'block mt-2.5' : 'hidden @[400px]:block mt-2'
+              isFullPage ? 'block mt-2.5' : 'hidden @[360px]:block mt-2'
             } text-center text-[11px] text-zinc-400 dark:text-zinc-500 leading-tight">
               NutriSense AI syncs live with your profile, meals &amp; hydration · Press Enter to send
             </p>
