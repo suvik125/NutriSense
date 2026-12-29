@@ -515,13 +515,11 @@ export function renderWeeklyNutriCardModal(state, ui) {
         <!-- Sticky Top Header -->
         <div class="shrink-0 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-zinc-200 dark:border-[#1E222D] flex items-center justify-between gap-3 bg-white/95 dark:bg-[#0E1117]/95 backdrop-blur-md">
           <div class="flex items-center gap-3 min-w-0">
-            <div class="w-10 h-12 rounded-xl overflow-hidden shrink-0 border border-lime-400/35 shadow-[0_0_12px_rgba(184,255,44,0.22)] bg-black p-0.5 flex items-center justify-center">
-              <img
-                src="/assets/aistudio/Gemini_Generated_Image_b1775f20d600fa7c_0453d1c3.jpeg"
-                alt="NutriCard"
-                class="w-full h-full object-contain select-none pointer-events-none"
-              />
-            </div>
+            <img
+              src="/nutricard-badge-logo.png"
+              alt="NutriCard"
+              class="h-[48px] sm:h-[52px] w-auto rounded-[7px] overflow-hidden shrink-0 block object-cover shadow-[0_0_12px_rgba(184,255,44,0.22)] select-none pointer-events-none"
+            />
             <div class="min-w-0">
               <h2
                 id="weekly-nutricard-title"
