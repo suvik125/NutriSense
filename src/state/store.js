@@ -74,6 +74,7 @@ import {
   isWithinQuietHours,
   shouldSendBrowserPush,
 } from '../utils/notifications.js';
+import { calculatePersonalizedHydrationTarget } from '../utils/hydrationEngine.js';
 import {
   playNotificationChime,
   triggerBrowserNotification,
@@ -181,21 +182,30 @@ function writeStoredPlannerDaySession(ownerKey, day, dateKey) {
   });
 }
 
-function buildDefaultHydration(today = getTodayISO()) {
+function computeHydrationGoalGlasses(profile) {
+  try {
+    return calculatePersonalizedHydrationTarget(profile, profile?.illnessMode).targetGlasses;
+  } catch {
+    return DEFAULT_HYDRATION_GOAL;
+  }
+}
+
+function buildDefaultHydration(today = getTodayISO(), goalGlasses = DEFAULT_HYDRATION_GOAL) {
   return {
     dateISO: today,
     glasses: 0,
-    goalGlasses: DEFAULT_HYDRATION_GOAL,
+    goalGlasses: Number(goalGlasses) || DEFAULT_HYDRATION_GOAL,
     lastReminderAt: Date.now(),
   };
 }
 
-function readStoredHydration(today = getTodayISO()) {
+function readStoredHydration(today = getTodayISO(), profileGoalGlasses = null) {
+  const resolvedGoal = Number(profileGoalGlasses) || null;
   const { exists, value } = readStoredJSON(HYDRATION_STORAGE_KEY);
   if (!exists || !value || typeof value !== 'object') {
-    return buildDefaultHydration(today);
+    return buildDefaultHydration(today, resolvedGoal || DEFAULT_HYDRATION_GOAL);
   }
-  const goalGlasses = Number(value.goalGlasses) || DEFAULT_HYDRATION_GOAL;
+  const goalGlasses = resolvedGoal || Number(value.goalGlasses) || DEFAULT_HYDRATION_GOAL;
   const lastReminderAt = Number(value.lastReminderAt) || Date.now();
   if (value.dateISO !== today) {
     return {
@@ -207,7 +217,7 @@ function readStoredHydration(today = getTodayISO()) {
   }
   return {
     dateISO: today,
-    glasses: clampWaterGlasses(value.glasses, 16),
+    glasses: clampWaterGlasses(value.glasses, Math.max(24, goalGlasses + 4)),
     goalGlasses,
     lastReminderAt,
   };
@@ -493,7 +503,7 @@ export function createInitialState(preservedTheme = readStoredTheme()) {
         Dinner: '19:00',
       },
     },
-    hydration: buildDefaultHydration(today),
+    hydration: buildDefaultHydration(today, computeHydrationGoalGlasses(defaultProfile)),
     chatHistory: [createWelcomeChatMessage()],
     activeChatSessionId: null,
     chatSessions: [],
@@ -507,7 +517,7 @@ function mergeNotificationStateFromLocalStorage(baseState) {
   const today = getTodayISO();
   const storedNotifs = readStoredJSON(NOTIFICATIONS_STORAGE_KEY);
   const storedPrefs = readStoredJSON(NOTIF_PREFS_STORAGE_KEY);
-  const storedHydration = readStoredHydration(today);
+  const storedHydration = readStoredHydration(today, computeHydrationGoalGlasses(baseState.profile));
 
   const nextNotifications =
     storedNotifs.exists && Array.isArray(storedNotifs.value)
@@ -866,7 +876,10 @@ class NutriStore {
             ...workspaceState.notificationPrefs,
             ...localBrowserPrefs,
           },
-          hydration: storedHydration,
+          hydration: {
+            ...storedHydration,
+            goalGlasses: computeHydrationGoalGlasses(workspaceState.profile),
+          },
           selectedPlannerDay: resolvedPlanner.selectedPlannerDay,
           selectedPlannerDate: resolvedPlanner.selectedPlannerDate,
           selectedDashboardDay: todayKey,
@@ -1099,7 +1112,9 @@ class NutriStore {
       selectedPlannerDay: nextDay.short,
       selectedPlannerDate: todayKey,
       selectedDashboardDay: todayKey,
-      hydration: hydrationDateChanged ? buildDefaultHydration(todayKey) : prev.hydration,
+      hydration: hydrationDateChanged
+        ? buildDefaultHydration(todayKey, computeHydrationGoalGlasses(prev.profile))
+        : prev.hydration,
     }));
 
     if (this.isSupabaseUser()) {
@@ -1568,22 +1583,29 @@ class NutriStore {
         .map((p) => p[0]?.toUpperCase() || '')
         .join('') || prevProfile.avatarInitials;
 
-    this.setState({
-      profile: {
-        ...prevProfile,
-        name: nextName,
-        email: email !== undefined ? email : prevProfile.email,
-        avatarInitials: initials,
-        biometrics: nextBiometrics,
-        healthConditions: nextConditions,
-        allergies: nextAllergies,
-      },
+    const nextProfile = {
+      ...prevProfile,
+      name: nextName,
+      email: email !== undefined ? email : prevProfile.email,
+      avatarInitials: initials,
+      biometrics: nextBiometrics,
+      healthConditions: nextConditions,
+      allergies: nextAllergies,
+    };
+    const nextGoalGlasses = computeHydrationGoalGlasses(nextProfile);
+
+    this.setState((prev) => ({
+      profile: nextProfile,
       nutritionTargets: nextTargets,
       mealPlan: {
         ...nextMealPlan,
-        id: this.state.mealPlan?.id,
+        id: prev.mealPlan?.id,
       },
-    });
+      hydration: {
+        ...(prev.hydration || buildDefaultHydration(getTodayISO(), nextGoalGlasses)),
+        goalGlasses: nextGoalGlasses,
+      },
+    }));
 
     if (this.isSupabaseUser()) {
       const userId = this.state.authUserId;
@@ -1621,16 +1643,24 @@ class NutriStore {
     });
 
     const info = ILLNESS_OPTIONS.find((i) => i.id === nextIllness) || ILLNESS_OPTIONS[0];
-    this.setState((prev) => ({
-      profile: {
+    this.setState((prev) => {
+      const nextProfile = {
         ...prev.profile,
         illnessMode: nextIllness,
-      },
-      mealPlan: {
-        ...nextPlan,
-        id: prev.mealPlan?.id,
-      },
-    }));
+      };
+      const nextGoalGlasses = computeHydrationGoalGlasses(nextProfile);
+      return {
+        profile: nextProfile,
+        mealPlan: {
+          ...nextPlan,
+          id: prev.mealPlan?.id,
+        },
+        hydration: {
+          ...(prev.hydration || buildDefaultHydration(getTodayISO(), nextGoalGlasses)),
+          goalGlasses: nextGoalGlasses,
+        },
+      };
+    });
 
     if (this.isSupabaseUser()) {
       const userId = this.state.authUserId;
@@ -1946,7 +1976,26 @@ class NutriStore {
         ...(patch.mealTimes || {}),
       },
     };
-    this.setState({ notificationPrefs: nextPrefs });
+    const enablingInterval =
+      patch.hydrationIntervalEnabled === true && !this.state.notificationPrefs?.hydrationIntervalEnabled;
+    if (enablingInterval) {
+      const today = getTodayISO();
+      const goal = computeHydrationGoalGlasses(this.state.profile);
+      const curHydration =
+        this.state.hydration?.dateISO === today
+          ? this.state.hydration
+          : buildDefaultHydration(today, goal);
+      this.setState({
+        notificationPrefs: nextPrefs,
+        hydration: {
+          ...curHydration,
+          goalGlasses: goal,
+          lastReminderAt: Date.now(),
+        },
+      });
+    } else {
+      this.setState({ notificationPrefs: nextPrefs });
+    }
     if (this.isSupabaseUser()) {
       this.runDbSync(() => upsertNotificationPrefs(this.state.authUserId, nextPrefs));
     }
@@ -1954,19 +2003,21 @@ class NutriStore {
 
   addWaterGlass(delta = 1) {
     const today = getTodayISO();
+    const goal = computeHydrationGoalGlasses(this.state.profile);
     const currentHydration =
       this.state.hydration?.dateISO === today
         ? this.state.hydration
-        : buildDefaultHydration(today);
-    const goal = currentHydration.goalGlasses || DEFAULT_HYDRATION_GOAL;
+        : buildDefaultHydration(today, goal);
     const prevGlasses = Number(currentHydration.glasses) || 0;
-    const nextGlasses = clampWaterGlasses(prevGlasses + delta, 16);
+    const maxCap = Math.max(24, goal + 4);
+    const nextGlasses = clampWaterGlasses(prevGlasses + delta, maxCap);
 
     this.setState({
       hydration: {
         ...currentHydration,
         dateISO: today,
         glasses: nextGlasses,
+        goalGlasses: goal,
         lastReminderAt: delta > 0 ? Date.now() : currentHydration.lastReminderAt,
       },
     });
@@ -1974,7 +2025,37 @@ class NutriStore {
     if (delta > 0 && prevGlasses < goal && nextGlasses >= goal) {
       this.addNotification({
         title: 'Daily Hydration Goal Reached',
-        message: `Great job—you logged ${nextGlasses} of ${goal} glasses of water today.`,
+        message: `Great job—you logged ${nextGlasses} of ${goal} glasses (${nextGlasses * 250} ml) today.`,
+        category: 'Hydration',
+      });
+    }
+  }
+
+  setWaterGlasses(targetCount) {
+    const today = getTodayISO();
+    const goal = computeHydrationGoalGlasses(this.state.profile);
+    const currentHydration =
+      this.state.hydration?.dateISO === today
+        ? this.state.hydration
+        : buildDefaultHydration(today, goal);
+    const prevGlasses = Number(currentHydration.glasses) || 0;
+    const maxCap = Math.max(24, goal + 4);
+    const nextGlasses = clampWaterGlasses(targetCount, maxCap);
+
+    this.setState({
+      hydration: {
+        ...currentHydration,
+        dateISO: today,
+        glasses: nextGlasses,
+        goalGlasses: goal,
+        lastReminderAt: nextGlasses > prevGlasses ? Date.now() : currentHydration.lastReminderAt,
+      },
+    });
+
+    if (nextGlasses > prevGlasses && prevGlasses < goal && nextGlasses >= goal) {
+      this.addNotification({
+        title: 'Daily Hydration Goal Reached',
+        message: `Great job—you logged ${nextGlasses} of ${goal} glasses (${nextGlasses * 250} ml) today.`,
         category: 'Hydration',
       });
     }
@@ -1982,25 +2063,27 @@ class NutriStore {
 
   resetWaterTracker() {
     const today = getTodayISO();
-    this.setState((prev) => ({
+    const goal = computeHydrationGoalGlasses(this.state.profile);
+    this.setState({
       hydration: {
         dateISO: today,
         glasses: 0,
-        goalGlasses: prev.hydration?.goalGlasses || DEFAULT_HYDRATION_GOAL,
+        goalGlasses: goal,
         lastReminderAt: Date.now(),
       },
-    }));
+    });
   }
 
   checkScheduledReminders(now = new Date()) {
     const prefs = this.state.notificationPrefs || {};
     const today = getTodayISO();
+    const goal = computeHydrationGoalGlasses(this.state.profile);
 
     // 1. Hydration interval reminder (outside Quiet Hours)
     const hydration =
       this.state.hydration?.dateISO === today
-        ? this.state.hydration
-        : buildDefaultHydration(today);
+        ? { ...this.state.hydration, goalGlasses: goal }
+        : buildDefaultHydration(today, goal);
 
     if (isHydrationReminderDue(hydration, prefs, now.getTime(), now)) {
       const intervalHrs =
@@ -2013,7 +2096,7 @@ class NutriStore {
       });
       this.addNotification({
         title: 'Hydration Reminder',
-        message: `Time for a glass of water (${hydration.glasses}/${hydration.goalGlasses || DEFAULT_HYDRATION_GOAL} glasses today · every ${intervalHrs}h).`,
+        message: `Time for a glass of water (${hydration.glasses}/${goal} glasses today · every ${intervalHrs}h).`,
         category: 'Hydration',
       });
     }

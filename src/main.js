@@ -16,6 +16,7 @@ import {
   bindPlannerViewEvents,
   cleanupPlannerWinterSnowfall,
 } from './views/plannerView.js';
+import { cleanupPlannerHydrationTracker } from './components/hydrationTrackerWidget.js';
 import { renderScannerView, bindScannerViewEvents } from './views/scannerView.js';
 import { renderMyFoodsView, bindMyFoodsViewEvents } from './views/myFoodsView.js';
 import { renderProfileView, bindProfileViewEvents } from './views/profileView.js';
@@ -113,6 +114,7 @@ function renderApp() {
   }
   if (state.activeView !== 'planner') {
     cleanupPlannerWinterSnowfall();
+    cleanupPlannerHydrationTracker();
   }
 
   switch (state.activeView) {
