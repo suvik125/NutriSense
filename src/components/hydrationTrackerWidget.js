@@ -1,6 +1,7 @@
 // src/components/hydrationTrackerWidget.js
-// Photorealistic GPU-Accelerated WebGL (GLSL Fragment Shader) Daily Hydration Tracker.
-// Features 5-octave Gerstner/FBM choppy waves, 3D receding water surface ribbon,
+// Photorealistic GPU-Accelerated WebGL (GLSL Fragment Shader) Daily Hydration Tracker
+// with interactive Neon Aqua-Cyan Droplet ON/OFF Toggle (0% GPU/CPU when OFF),
+// 5-octave Gerstner/FBM choppy waves, 3D receding water surface ribbon,
 // backlit emerald-teal subsurface scattering, Voronoi underwater caustics, lacy FBM foam,
 // gravity-arced mist spray + aerated micro-bubbles, architectural smoked-glass finish,
 // expandable "Why This Goal?" breakdown drawer, and live 2-hour sip countdown.
@@ -15,11 +16,16 @@ import {
 } from '../utils/hydrationEngine.js';
 import {
   WebGLWaterController,
+  loadHydrationWaterAnimPref,
+  saveHydrationWaterAnimPref,
   playWaterDropletSound,
 } from '../utils/webglWaterEngine.js';
 
 const waterController = new WebGLWaterController();
 
+let isWaterAnimEnabled = loadHydrationWaterAnimPref();
+let justToggledWaterOn = false;
+let toggleFadeTimer = null;
 let breakdownExpanded = false;
 let lastRenderedGlasses = null;
 let pendingSplashKind = null;
@@ -35,6 +41,10 @@ function esc(value) {
 }
 
 export function cleanupPlannerHydrationTracker() {
+  if (toggleFadeTimer) {
+    clearTimeout(toggleFadeTimer);
+    toggleFadeTimer = null;
+  }
   waterController.detach();
   if (countdownTimerId) {
     clearInterval(countdownTimerId);
@@ -43,6 +53,9 @@ export function cleanupPlannerHydrationTracker() {
 }
 
 export function renderHydrationTrackerWidget(state) {
+  isWaterAnimEnabled = loadHydrationWaterAnimPref();
+  const waterOn = isWaterAnimEnabled;
+
   const hydration = state.hydration || { glasses: 0, goalGlasses: 8, lastReminderAt: Date.now() };
   const profile = state.profile || {};
   const plan = calculatePersonalizedHydrationTarget(profile, profile.illnessMode);
@@ -61,9 +74,22 @@ export function renderHydrationTrackerWidget(state) {
   const popDeltaMl = deltaGlasses > 0 ? deltaGlasses * GLASS_SIZE_ML : 0;
   const isDocHidden = typeof document !== 'undefined' && document.hidden;
 
-  const cardSurfaceClass = isGoalReached
-    ? 'border-teal-500/35 dark:border-teal-300/25 shadow-[0_0_24px_rgba(20,184,166,0.12),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_0_26px_rgba(20,184,166,0.12),inset_0_1px_0_rgba(255,255,255,0.09),inset_0_-24px_36px_rgba(0,0,0,0.45)]'
-    : 'border-zinc-200/90 dark:border-white/10 shadow-[0_6px_24px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_14px_36px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.09),inset_0_-24px_36px_rgba(0,0,0,0.45)]';
+  // Match NutriSense's sleek standard Obsidian card (identical to "I'm Feeling Unwell") when OFF;
+  // use architectural smoked-glass vessel styling when ON.
+  const cardSurfaceClass = waterOn
+    ? isGoalReached
+      ? 'bg-white dark:bg-[#080C10] border-teal-500/35 dark:border-teal-300/25 shadow-[0_0_24px_rgba(20,184,166,0.12),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_0_26px_rgba(20,184,166,0.12),inset_0_1px_0_rgba(255,255,255,0.09),inset_0_-24px_36px_rgba(0,0,0,0.45)]'
+      : 'bg-white dark:bg-[#080C10] border-zinc-200/90 dark:border-white/10 shadow-[0_6px_24px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_14px_36px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.09),inset_0_-24px_36px_rgba(0,0,0,0.45)]'
+    : 'bg-white dark:bg-[#131518] border-zinc-200 dark:border-[#24272F] shadow-none';
+
+  // Interactive Top-Left Circular Water Droplet Toggle Button styling (Luminous Neon Aqua ON vs Muted Glass OFF)
+  const dropletButtonClass = waterOn
+    ? 'bg-sky-500/15 border-sky-400/70 text-sky-600 shadow-[0_0_12px_rgba(14,165,233,0.35)] hover:border-sky-500 hover:shadow-[0_0_16px_rgba(14,165,233,0.48)] dark:bg-cyan-500/15 dark:border-cyan-400/70 dark:text-cyan-300 dark:shadow-[0_0_14px_rgba(34,211,238,0.45),inset_0_0_10px_rgba(34,211,238,0.22)] dark:hover:border-cyan-300 dark:hover:shadow-[0_0_18px_rgba(34,211,238,0.6)] hover:scale-105'
+    : 'bg-slate-100 border-slate-300 text-slate-400 shadow-none hover:text-slate-600 hover:border-slate-400 dark:bg-white/[0.04] dark:border-white/15 dark:text-slate-500 dark:shadow-none dark:hover:text-slate-300 dark:hover:border-white/25';
+
+  const dropletIconClass = waterOn
+    ? 'w-4 h-4 drop-shadow-[0_0_5px_rgba(14,165,233,0.55)] dark:drop-shadow-[0_0_6px_rgba(56,189,248,0.85)]'
+    : 'w-4 h-4';
 
   const segmentsHtml = Array.from({ length: targetGlasses }, (_, idx) => {
     const glassNum = idx + 1;
@@ -111,75 +137,91 @@ export function renderHydrationTrackerWidget(state) {
     })
     .join('');
 
+  const waterLayersHtml = waterOn
+    ? `
+        <div
+          id="planner-hydration-water-layer"
+          class="pointer-events-none absolute inset-0 transition-opacity duration-300 ${justToggledWaterOn ? 'opacity-0' : 'opacity-100'}"
+          aria-hidden="true"
+        >
+          <!-- Photorealistic GPU WebGL GLSL Water Canvas (strictly pointer-events: none; z-0) -->
+          <canvas
+            id="planner-hydration-webgl"
+            data-testid="planner-hydration-webgl"
+            class="absolute inset-0 w-full h-full pointer-events-none z-0 block"
+            aria-hidden="true"
+          ></canvas>
+
+          <!-- Transient Splash Mist & Aerated Micro-Bubble 2D Overlay (pointer-events: none; z-[1]) -->
+          <canvas
+            id="planner-hydration-spray"
+            data-testid="planner-hydration-spray"
+            class="absolute inset-0 w-full h-full pointer-events-none z-[1] block"
+            aria-hidden="true"
+          ></canvas>
+
+          <!-- Smoked-Glass Architectural Inner Vignette & Subtle Diagonal Glass Sheen -->
+          <div
+            class="pointer-events-none absolute inset-0 z-[2] bg-gradient-to-br from-white/[0.04] via-transparent to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),inset_0_-24px_36px_rgba(0,0,0,0.45)]"
+            aria-hidden="true"
+          ></div>
+        </div>
+      `
+    : '';
+
   return `
     <section
       id="planner-hydration-card"
       data-testid="planner-hydration-card"
       data-hydration-pct="${pct}"
       data-goal-reached="${isGoalReached ? 'true' : 'false'}"
-      data-paused="${isDocHidden ? 'true' : 'false'}"
-      data-renderer="pending"
+      data-water-anim="${waterOn ? 'on' : 'off'}"
+      data-paused="${!waterOn || isDocHidden ? 'true' : 'false'}"
+      data-renderer="${waterOn ? 'pending' : 'off'}"
       data-wave-energy="0.00"
       data-active-particles="0"
-      data-visual-fill-pct="0"
-      class="relative overflow-hidden rounded-2xl bg-white dark:bg-[#080C10] border ${cardSurfaceClass} transition-all duration-500"
+      data-visual-fill-pct="${waterOn ? '0' : '0'}"
+      class="relative overflow-hidden rounded-2xl border ${cardSurfaceClass} transition-all duration-300"
     >
-      <!-- Upper Architectural Smoked-Glass Vessel with WebGL GLSL Water + Mist Overlay -->
+      <!-- Upper Vessel Container (WebGL Water when ON, Clean Obsidian Card when OFF) -->
       <div
         id="planner-hydration-vessel"
         class="relative overflow-hidden min-h-[118px] flex flex-col justify-center"
       >
-        <!-- Photorealistic GPU WebGL GLSL Water Canvas (strictly pointer-events: none; z-0) -->
-        <canvas
-          id="planner-hydration-webgl"
-          data-testid="planner-hydration-webgl"
-          class="absolute inset-0 w-full h-full pointer-events-none z-0 block"
-          aria-hidden="true"
-        ></canvas>
-
-        <!-- Transient Splash Mist & Aerated Micro-Bubble 2D Overlay (pointer-events: none; z-[1]) -->
-        <canvas
-          id="planner-hydration-spray"
-          data-testid="planner-hydration-spray"
-          class="absolute inset-0 w-full h-full pointer-events-none z-[1] block"
-          aria-hidden="true"
-        ></canvas>
-
-        <!-- Smoked-Glass Architectural Inner Vignette & Subtle Diagonal Glass Sheen -->
-        <div
-          class="pointer-events-none absolute inset-0 z-[2] bg-gradient-to-br from-white/[0.04] via-transparent to-transparent shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),inset_0_-24px_36px_rgba(0,0,0,0.45)]"
-          aria-hidden="true"
-        ></div>
+        ${waterLayersHtml}
 
         <!-- Foreground Interactive Content (always razor-sharp & unobstructed on z-10) -->
         <div class="relative z-10 px-4 sm:px-5 py-4 space-y-3.5">
           <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <!-- Left Cluster: Droplet + High-Contrast Stats & Frosted Dark-Glass Pills -->
+            <!-- Left Cluster: Interactive Neon Droplet Toggle + High-Contrast Stats & Frosted Pills -->
             <div class="flex items-start gap-2.5 sm:gap-3 min-w-0">
-              <span
-                class="mt-0.5 w-8 h-8 rounded-xl flex items-center justify-center shrink-0 backdrop-blur-md transition-colors duration-300 ${
-                  isGoalReached
-                    ? 'bg-white/85 dark:bg-[#060C12]/70 text-teal-700 dark:text-teal-300 border border-teal-500/35 dark:border-white/12'
-                    : 'bg-white/80 dark:bg-[#060C12]/70 text-sky-700 dark:text-teal-300 border border-sky-400/30 dark:border-white/12'
-                }"
+              <button
+                type="button"
+                id="planner-hydration-anim-toggle"
+                data-action="toggle-hydration-water-anim"
+                data-testid="hydration-water-anim-toggle"
+                aria-pressed="${waterOn ? 'true' : 'false'}"
+                aria-label="Toggle water animation"
+                title="${waterOn ? 'Water Animation: ON (Click to turn off)' : 'Water Animation: OFF (Click to turn on)'}"
+                class="mt-0.5 w-9 h-9 rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-all duration-300 active:scale-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${dropletButtonClass}"
               >
-                ${icon('droplet', 'w-4 h-4')}
-              </span>
+                ${icon('droplet', dropletIconClass)}
+              </button>
 
               <div class="min-w-0 space-y-1.5">
                 <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                  <h3 class="text-sm font-bold text-zinc-950 dark:text-white tracking-tight dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]">
+                  <h3 class="text-sm font-bold text-zinc-950 dark:text-white tracking-tight ${waterOn ? 'dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]' : ''}">
                     Daily Hydration
                   </h3>
 
                   <span
                     data-planner-hydration-count
-                    class="font-mono-num tabular-nums text-xs sm:text-sm font-extrabold text-[#4E6E06] dark:text-[#B8FF2C] dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]"
+                    class="font-mono-num tabular-nums text-xs sm:text-sm font-extrabold text-[#4E6E06] dark:text-[#B8FF2C] ${waterOn ? 'dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]' : ''}"
                   >${glasses}/${targetGlasses} glasses</span>
 
                   <span
                     data-planner-hydration-ml
-                    class="font-mono-num tabular-nums text-xs font-semibold text-zinc-700 dark:text-slate-100 dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]"
+                    class="font-mono-num tabular-nums text-xs font-semibold text-zinc-700 dark:text-slate-100 ${waterOn ? 'dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]' : ''}"
                   >(${currentMl.toLocaleString()} / ${targetMl.toLocaleString()} ml · ${pct}%)</span>
 
                   ${
@@ -219,7 +261,7 @@ export function renderHydrationTrackerWidget(state) {
 
                   ${
                     plan.isFluidRestricted
-                      ? `<span class="text-[11px] font-semibold text-amber-800 dark:text-amber-300 dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]">Conservative fluid guardrail</span>`
+                      ? `<span class="text-[11px] font-semibold text-amber-800 dark:text-amber-300 ${waterOn ? 'dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]' : ''}">Conservative fluid guardrail</span>`
                       : ''
                   }
 
@@ -283,7 +325,7 @@ export function renderHydrationTrackerWidget(state) {
               </button>
 
               <div class="flex flex-wrap items-center gap-2 pl-0.5 sm:pl-1.5">
-                <label class="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-zinc-800 dark:text-slate-100 dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)] whitespace-nowrap select-none">
+                <label class="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-zinc-800 dark:text-slate-100 ${waterOn ? 'dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]' : ''} whitespace-nowrap select-none">
                   <input
                     type="checkbox"
                     data-planner-hydration-interval
@@ -297,7 +339,7 @@ export function renderHydrationTrackerWidget(state) {
                     ? `<span
                         id="planner-hydration-countdown"
                         data-testid="hydration-countdown"
-                        class="font-mono-num tabular-nums text-[11px] font-semibold text-teal-800 dark:text-teal-200 dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)] whitespace-nowrap"
+                        class="font-mono-num tabular-nums text-[11px] font-semibold text-teal-800 dark:text-teal-200 ${waterOn ? 'dark:drop-shadow-[0_1px_3px_rgba(0,0,0,0.75)]' : ''} whitespace-nowrap"
                       >· ${esc(countdownText)}</span>`
                     : ''
                 }
@@ -307,7 +349,11 @@ export function renderHydrationTrackerWidget(state) {
 
           <!-- Adaptive Interactive Segmented Glass Track inside Frosted Dark-Glass Container -->
           <div
-            class="px-2 py-1 rounded-full bg-white/70 dark:bg-[#060C12]/70 backdrop-blur-md border border-zinc-900/10 dark:border-white/12 flex items-center gap-1 sm:gap-1.5"
+            class="px-2 py-1 rounded-full ${
+              waterOn
+                ? 'bg-white/70 dark:bg-[#060C12]/70 backdrop-blur-md border border-zinc-900/10 dark:border-white/12'
+                : 'bg-zinc-100 dark:bg-[#1A1D24] border border-zinc-200/80 dark:border-[#2A2E37]'
+            } flex items-center gap-1 sm:gap-1.5"
             role="group"
             aria-label="Daily water glass progress (${glasses} of ${targetGlasses} glasses)"
           >
@@ -329,7 +375,7 @@ export function renderHydrationTrackerWidget(state) {
         }"
       >
         <div class="overflow-hidden">
-          <div class="px-4 sm:px-5 py-3.5 bg-zinc-50/95 dark:bg-[#080D12]/95 border-t border-zinc-200/80 dark:border-white/10 space-y-3">
+          <div class="px-4 sm:px-5 py-3.5 bg-zinc-50/95 dark:bg-[#0E1116]/95 border-t border-zinc-200/80 dark:border-white/10 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <p class="text-xs font-bold text-zinc-900 dark:text-white">
                 How your ${plan.targetLiters}L (${targetMl.toLocaleString()} ml · ${targetGlasses} glasses) goal is calculated
@@ -374,17 +420,30 @@ export function renderHydrationTrackerWidget(state) {
   `;
 }
 
+function rerenderHydrationCardInPlace(cardEl) {
+  const parent = cardEl?.parentElement;
+  if (!parent) return;
+  const latestState = store.getState();
+  cardEl.outerHTML = renderHydrationTrackerWidget(latestState);
+  bindHydrationTrackerEvents(parent);
+}
+
 export function bindHydrationTrackerEvents(root) {
   if (countdownTimerId) {
     clearInterval(countdownTimerId);
     countdownTimerId = null;
+  }
+  if (toggleFadeTimer) {
+    clearTimeout(toggleFadeTimer);
+    toggleFadeTimer = null;
   }
 
   const card = root.querySelector('#planner-hydration-card');
   const vessel = root.querySelector('#planner-hydration-vessel');
   const webglCanvas = root.querySelector('#planner-hydration-webgl');
   const sprayCanvas = root.querySelector('#planner-hydration-spray');
-  if (!card || !webglCanvas) return;
+  const waterLayer = root.querySelector('#planner-hydration-water-layer');
+  if (!card) return;
 
   const state = store.getState();
   const hydration = state.hydration || { glasses: 0, goalGlasses: 8 };
@@ -396,31 +455,88 @@ export function bindHydrationTrackerEvents(root) {
   );
   const isDark = state.theme === 'dark';
 
-  // Detect external updates (e.g. NutriSense AI Copilot logging water) and trigger realistic splash
-  if (pendingSplashKind) {
-    pendingSplashKind = null;
-  } else if (lastRenderedGlasses !== null && glasses !== lastRenderedGlasses) {
-    const diff = glasses - lastRenderedGlasses;
-    if (diff >= 2) {
-      waterController.sim.triggerPour('bottle');
-    } else if (diff > 0) {
-      waterController.sim.triggerPour('glass');
+  // Keep simulation target synced cleanly even when water animation is OFF
+  if (isWaterAnimEnabled && webglCanvas) {
+    if (justToggledWaterOn) {
+      justToggledWaterOn = false;
+      waterController.sim.setTargetFillPct(pct, { immediate: true });
+      waterController.sim.triggerWelcomeRipple();
+      waterController.attach(webglCanvas, sprayCanvas, card, { targetFillPct: pct, isDark });
+      if (waterLayer) {
+        requestAnimationFrame(() => {
+          waterLayer.classList.remove('opacity-0');
+          waterLayer.classList.add('opacity-100');
+        });
+      }
     } else {
-      waterController.sim.triggerPour('undo');
+      // Detect external updates (e.g. NutriSense AI Copilot logging water) and trigger realistic splash
+      if (pendingSplashKind) {
+        pendingSplashKind = null;
+      } else if (lastRenderedGlasses !== null && glasses !== lastRenderedGlasses) {
+        const diff = glasses - lastRenderedGlasses;
+        if (diff >= 2) {
+          waterController.sim.triggerPour('bottle');
+        } else if (diff > 0) {
+          waterController.sim.triggerPour('glass');
+        } else {
+          waterController.sim.triggerPour('undo');
+        }
+      }
+      waterController.attach(webglCanvas, sprayCanvas, card, { targetFillPct: pct, isDark });
     }
+  } else {
+    // True 0% GPU/CPU cleanup when OFF
+    pendingSplashKind = null;
+    waterController.detach();
+    waterController.sim.setTargetFillPct(pct, { immediate: true });
   }
   lastRenderedGlasses = glasses;
 
-  // Attach persistent WebGL GLSL shader & mist overlay across full-app re-renders seamlessly
-  waterController.attach(webglCanvas, sprayCanvas, card, { targetFillPct: pct, isDark });
+  // Interactive Neon Water Droplet Toggle Button (ON <-> OFF)
+  const animToggleBtn = card.querySelector('[data-action="toggle-hydration-water-anim"]');
+  animToggleBtn?.addEventListener('click', () => {
+    if (toggleFadeTimer) {
+      clearTimeout(toggleFadeTimer);
+      toggleFadeTimer = null;
+    }
 
-  // Passive interactive cursor glide disturbance on the vessel (canvases remain pointer-events: none)
-  if (vessel) {
+    const nextEnabled = !isWaterAnimEnabled;
+    isWaterAnimEnabled = nextEnabled;
+    saveHydrationWaterAnimPref(nextEnabled);
+
+    if (!nextEnabled) {
+      // Smoothly fade out WebGL water layer, then cleanly unmount & release GPU/CPU resources
+      showToast('Water effect OFF — Battery saver');
+      if (waterLayer) {
+        waterLayer.classList.remove('opacity-100');
+        waterLayer.classList.add('opacity-0');
+        animToggleBtn.setAttribute('aria-pressed', 'false');
+        toggleFadeTimer = setTimeout(() => {
+          toggleFadeTimer = null;
+          waterController.detach();
+          const liveCard = document.getElementById('planner-hydration-card');
+          if (liveCard) rerenderHydrationCardInPlace(liveCard);
+        }, 210);
+      } else {
+        waterController.detach();
+        rerenderHydrationCardInPlace(card);
+      }
+    } else {
+      // Smoothly re-initialize WebGL water at exact current hydration level with welcoming settle ripple
+      justToggledWaterOn = true;
+      showToast('Water effect ON');
+      rerenderHydrationCardInPlace(card);
+    }
+  });
+
+  // Passive interactive cursor glide disturbance on the vessel (only active when WebGL water is ON)
+  if (isWaterAnimEnabled && vessel) {
     let lastX = null;
     let lastTime = 0;
     vessel.addEventListener(
       'pointermove',
       (e) => {
+        if (!isWaterAnimEnabled) return;
         const rect = vessel.getBoundingClientRect();
         if (rect.width <= 0) return;
         const xNorm = (e.clientX - rect.left) / rect.width;
@@ -476,9 +592,11 @@ export function bindHydrationTrackerEvents(root) {
 
   // +1 Glass (250 ml)
   card.querySelector('[data-action="planner-add-water"]')?.addEventListener('click', () => {
-    pendingSplashKind = 'glass';
-    waterController.sim.triggerPour('glass');
-    playWaterDropletSound('glass');
+    if (isWaterAnimEnabled) {
+      pendingSplashKind = 'glass';
+      waterController.sim.triggerPour('glass');
+      playWaterDropletSound('glass');
+    }
     store.addWaterGlass(1);
     const { glasses: g, goalGlasses: goal } = store.getState().hydration || {
       glasses: 0,
@@ -489,9 +607,11 @@ export function bindHydrationTrackerEvents(root) {
 
   // +Bottle (500 ml / +2 glasses)
   card.querySelector('[data-action="planner-add-bottle"]')?.addEventListener('click', () => {
-    pendingSplashKind = 'bottle';
-    waterController.sim.triggerPour('bottle');
-    playWaterDropletSound('bottle');
+    if (isWaterAnimEnabled) {
+      pendingSplashKind = 'bottle';
+      waterController.sim.triggerPour('bottle');
+      playWaterDropletSound('bottle');
+    }
     store.addWaterGlass(2);
     const { glasses: g, goalGlasses: goal } = store.getState().hydration || {
       glasses: 0,
@@ -506,8 +626,10 @@ export function bindHydrationTrackerEvents(root) {
   card.querySelector('[data-action="planner-remove-water"]')?.addEventListener('click', () => {
     const cur = Number(store.getState().hydration?.glasses) || 0;
     if (cur <= 0) return;
-    pendingSplashKind = 'undo';
-    waterController.sim.triggerPour('undo');
+    if (isWaterAnimEnabled) {
+      pendingSplashKind = 'undo';
+      waterController.sim.triggerPour('undo');
+    }
     store.addWaterGlass(-1);
     const { glasses: g, goalGlasses: goal } = store.getState().hydration || {
       glasses: 0,
@@ -524,17 +646,19 @@ export function bindHydrationTrackerEvents(root) {
       const cur = Number(store.getState().hydration?.glasses) || 0;
       const nextCount = cur === targetGlass ? targetGlass - 1 : targetGlass;
       const diff = nextCount - cur;
-      if (diff >= 2) {
-        pendingSplashKind = 'bottle';
-        waterController.sim.triggerPour('bottle');
-        playWaterDropletSound('bottle');
-      } else if (diff > 0) {
-        pendingSplashKind = 'glass';
-        waterController.sim.triggerPour('glass');
-        playWaterDropletSound('glass');
-      } else if (diff < 0) {
-        pendingSplashKind = 'undo';
-        waterController.sim.triggerPour('undo');
+      if (isWaterAnimEnabled) {
+        if (diff >= 2) {
+          pendingSplashKind = 'bottle';
+          waterController.sim.triggerPour('bottle');
+          playWaterDropletSound('bottle');
+        } else if (diff > 0) {
+          pendingSplashKind = 'glass';
+          waterController.sim.triggerPour('glass');
+          playWaterDropletSound('glass');
+        } else if (diff < 0) {
+          pendingSplashKind = 'undo';
+          waterController.sim.triggerPour('undo');
+        }
       }
       store.setWaterGlasses(nextCount);
     });

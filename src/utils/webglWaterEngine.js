@@ -6,6 +6,29 @@
 export const WATER_VISUAL_MIN_FRAC = 0.06;
 export const WATER_VISUAL_MAX_FRAC = 0.78;
 export const MAX_ACTIVE_SPLASHES = 3;
+export const HYDRATION_WATER_ANIM_STORAGE_KEY = 'nutrisense_hydration_water_anim_v1';
+
+export function loadHydrationWaterAnimPref(storage) {
+  try {
+    const store = storage || (typeof window !== 'undefined' ? window.localStorage : null);
+    if (!store) return true;
+    const raw = store.getItem(HYDRATION_WATER_ANIM_STORAGE_KEY);
+    if (raw === 'false' || raw === '0') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function saveHydrationWaterAnimPref(enabled, storage) {
+  try {
+    const store = storage || (typeof window !== 'undefined' ? window.localStorage : null);
+    if (!store) return;
+    store.setItem(HYDRATION_WATER_ANIM_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage quota / private mode restrictions
+  }
+}
 
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
@@ -189,6 +212,17 @@ export class WaterShaderSimulation {
         swirlPhase: Math.random() * Math.PI * 2,
       });
     }
+  }
+
+  /**
+   * Gentle welcoming settle ripple when re-enabling the water shader animation.
+   */
+  triggerWelcomeRipple() {
+    this.splashes.unshift({ xNorm: 0.5, elapsed: 0, strength: 0.42, speed: 0.56 });
+    if (this.splashes.length > MAX_ACTIVE_SPLASHES) {
+      this.splashes.length = MAX_ACTIVE_SPLASHES;
+    }
+    this.foamBurst = Math.max(this.foamBurst, 0.2);
   }
 
   /**

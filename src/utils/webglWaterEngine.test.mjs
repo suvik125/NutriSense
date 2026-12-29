@@ -4,10 +4,30 @@ import assert from 'node:assert/strict';
 import {
   WATER_VISUAL_MIN_FRAC,
   WATER_VISUAL_MAX_FRAC,
+  HYDRATION_WATER_ANIM_STORAGE_KEY,
+  loadHydrationWaterAnimPref,
+  saveHydrationWaterAnimPref,
   mapFillPctToVisualHeightFrac,
   evaluateGerstnerWaveOffset,
   WaterShaderSimulation,
 } from './webglWaterEngine.js';
+
+test('loadHydrationWaterAnimPref defaults to true and persists ON/OFF cleanly', () => {
+  const mem = new Map();
+  const mockStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+
+  assert.equal(loadHydrationWaterAnimPref(mockStorage), true);
+  saveHydrationWaterAnimPref(false, mockStorage);
+  assert.equal(mem.get(HYDRATION_WATER_ANIM_STORAGE_KEY), 'false');
+  assert.equal(loadHydrationWaterAnimPref(mockStorage), false);
+
+  saveHydrationWaterAnimPref(true, mockStorage);
+  assert.equal(mem.get(HYDRATION_WATER_ANIM_STORAGE_KEY), 'true');
+  assert.equal(loadHydrationWaterAnimPref(mockStorage), true);
+});
 
 test('mapFillPctToVisualHeightFrac maps 0%–100% cleanly onto 6%–78% visual headroom', () => {
   assert.equal(mapFillPctToVisualHeightFrac(0), WATER_VISUAL_MIN_FRAC);
@@ -48,7 +68,7 @@ test('WaterShaderSimulation smoothly interpolates fill, spawns mist & aerated mi
   assert.equal(sim.mistDroplets.length, 0, 'expected transient mist droplets to fall back into water');
 });
 
-test('triggerPour bottle spawns stronger surge and disturbPointer decays calmly', () => {
+test('triggerPour bottle spawns stronger surge, triggerWelcomeRipple pulses gently, and disturbPointer decays calmly', () => {
   const sim = new WaterShaderSimulation({ initialFillPct: 50 });
   sim.setViewportSize(1000, 124);
   sim.triggerPour('bottle');
@@ -62,4 +82,9 @@ test('triggerPour bottle spawns stronger surge and disturbPointer decays calmly'
     sim.step(1 / 60);
   }
   assert.ok(sim.hover.strength < 0.05);
+
+  const simWelcome = new WaterShaderSimulation({ initialFillPct: 65 });
+  simWelcome.triggerWelcomeRipple();
+  assert.equal(simWelcome.splashes.length, 1);
+  assert.ok(simWelcome.foamBurst >= 0.18);
 });
