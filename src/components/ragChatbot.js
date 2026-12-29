@@ -31,7 +31,10 @@ import {
   shouldIgnoreChatbotDoubleClick,
   WINTER_MODE_EVENT_NAME,
 } from '../utils/chatbotLayout.js';
-import { WinterSnowfallController } from '../utils/winterSnowfall.js';
+import {
+  SNOWMAN_HINTS,
+  WinterSnowmanGameController,
+} from '../utils/snowmanGame.js';
 import {
   filterChatSessions,
   groupChatSessionsByDate,
@@ -42,9 +45,14 @@ const CHAT_SIDEBAR_DESKTOP_BREAKPOINT = 768;
 const CUSTOM_COPILOT_LOGO_SRC =
   '/assets/aistudio/nutrisense-copilot-logo-cropped.png';
 
-// Dedicated 60fps canvas controller for downward winter snowfall (strictly stopped when OFF or closed)
-const winterSnowfallController = new WinterSnowfallController();
+// Dedicated 60fps canvas controller for downward winter snowfall + interactive Roll·Stack·Throw Snowman Game
+// Strictly stopped & cleared (0% CPU/GPU) whenever Winter Mode is OFF or chatbot is closed.
+const winterSnowmanController = new WinterSnowmanGameController();
 let winterFadeOutTimer = null;
+let winterHintTimer = null;
+let winterInitialHintShownThisSession = false;
+let activeWinterHintText = '';
+let activeWinterHintExpiresAt = 0;
 
 function getWinterToggleButtonClasses(isWinterMode) {
   const base =
@@ -55,40 +63,86 @@ function getWinterToggleButtonClasses(isWinterMode) {
   return `${base} bg-transparent text-slate-400 hover:text-slate-700 hover:bg-slate-100 border border-transparent dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-white/5`;
 }
 
-function renderWinterSnowCapHtml(extraOpacityClass = 'opacity-100') {
+function getLiveWinterHintText() {
+  if (!activeWinterHintText || Date.now() >= activeWinterHintExpiresAt) {
+    activeWinterHintText = '';
+    activeWinterHintExpiresAt = 0;
+    return '';
+  }
+  return activeWinterHintText;
+}
+
+function clearWinterSnowmanHint() {
+  if (winterHintTimer) {
+    clearTimeout(winterHintTimer);
+    winterHintTimer = null;
+  }
+  activeWinterHintText = '';
+  activeWinterHintExpiresAt = 0;
+  if (typeof document === 'undefined') return;
+  const hintEl = document.getElementById('winter-snowman-hint');
+  const subtitleEl = document.getElementById('ai-composer-subtitle');
+  if (hintEl) {
+    hintEl.classList.remove('opacity-100');
+    hintEl.classList.add('opacity-0');
+    hintEl.setAttribute('data-visible', 'false');
+    hintEl.textContent = '';
+  }
+  if (subtitleEl) {
+    subtitleEl.classList.remove('opacity-0');
+  }
+}
+
+function showWinterSnowmanHint(message, durationMs = 2800) {
+  if (typeof document === 'undefined' || !message) return;
+  activeWinterHintText = message;
+  activeWinterHintExpiresAt = Date.now() + durationMs;
+
+  if (winterHintTimer) {
+    clearTimeout(winterHintTimer);
+    winterHintTimer = null;
+  }
+
+  const hintEl = document.getElementById('winter-snowman-hint');
+  const subtitleEl = document.getElementById('ai-composer-subtitle');
+  if (hintEl) {
+    hintEl.textContent = message;
+    hintEl.setAttribute('data-visible', 'true');
+    hintEl.classList.remove('opacity-0');
+    hintEl.classList.add('opacity-100');
+  }
+  if (subtitleEl) {
+    subtitleEl.classList.add('opacity-0');
+  }
+
+  winterHintTimer = setTimeout(() => {
+    winterHintTimer = null;
+    activeWinterHintText = '';
+    activeWinterHintExpiresAt = 0;
+    const activeHint = document.getElementById('winter-snowman-hint');
+    const activeSub = document.getElementById('ai-composer-subtitle');
+    if (activeHint) {
+      activeHint.classList.remove('opacity-100');
+      activeHint.classList.add('opacity-0');
+      activeHint.setAttribute('data-visible', 'false');
+    }
+    if (activeSub) {
+      activeSub.classList.remove('opacity-0');
+    }
+  }, durationMs);
+}
+
+function renderWinterSnowHitboxHtml(extraOpacityClass = 'opacity-100') {
   return `
-    <div id="winter-snow-cap-layer" data-testid="winter-snow-cap" class="winter-snow-cap-layer pointer-events-none ${extraOpacityClass}" aria-hidden="true">
-      <svg class="winter-snow-cap-svg" viewBox="0 0 600 26" preserveAspectRatio="none" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <linearGradient id="winter-snow-cap-grad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#FFFFFF" />
-            <stop offset="52%" stop-color="#E6F3FF" />
-            <stop offset="100%" stop-color="#BBD9F5" />
-          </linearGradient>
-          <linearGradient id="winter-snow-lip-grad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#E6F3FF" stop-opacity="0.88" />
-            <stop offset="100%" stop-color="#BBD9F5" stop-opacity="0.18" />
-          </linearGradient>
-        </defs>
-        <!-- Soft frosted underside feather along the upper pill rim -->
-        <path
-          d="M 10 18.8 C 14 14.5 22 11.4 36 10.6 C 64 11.6 92 13.8 124 12.2 C 154 10.8 182 13.4 218 13.6 C 254 13.8 282 11.2 318 12.4 C 352 13.5 384 13.8 418 12.1 C 452 10.6 484 13.4 518 13.1 C 546 12.8 566 10.6 582 13.2 C 587 14.8 590 16.9 591 18.8 C 586 16.2 577 14.1 564 13.5 C 538 14.9 508 15.2 478 13.8 C 446 14.9 414 15.4 382 14.2 C 348 15.1 312 14.8 278 13.7 C 244 15.3 206 15.4 172 13.9 C 138 15.1 102 15.2 70 13.6 C 46 13.4 24 14.5 10 18.8 Z"
-          fill="url(#winter-snow-lip-grad)"
-        />
-        <!-- Main organic undulating snowbank draping naturally over left and right curved shoulders -->
-        <path
-          d="M 7 19.2 C 9.5 13.2 17.5 8.8 31 7.3 C 49 5.3 69 3.0 92 3.3 C 115 3.6 133 7.5 157 7.6 C 181 7.7 201 2.2 230 2.4 C 259 2.6 278 7.1 307 7.2 C 336 7.3 360 2.7 394 3.0 C 428 3.3 447 7.5 473 7.4 C 499 7.3 520 3.2 544 3.7 C 567 4.2 581 7.6 589 12.8 C 591.5 14.8 592.6 17.1 593 19.2 C 588.5 15.6 579.5 12.7 566 11.7 C 542 12.8 516 13.3 490 12.1 C 462 11.1 434 12.9 404 12.7 C 374 12.5 344 11.0 314 12.2 C 284 13.2 252 11.2 222 12.6 C 192 13.6 162 11.3 132 12.4 C 102 13.4 72 11.4 42 12.1 C 25 12.4 13.5 14.7 7 19.2 Z"
-          fill="url(#winter-snow-cap-grad)"
-        />
-        <!-- Crisp sunlit white crest highlight along the snow mounds -->
-        <path
-          d="M 28 7.8 C 48 5.6 69 3.4 92 3.7 C 114 4.0 132 7.6 157 7.8 C 181 7.9 201 2.6 230 2.8 C 258 3.0 278 7.3 307 7.4 C 336 7.5 360 3.1 394 3.4 C 427 3.7 447 7.6 473 7.6 C 498 7.5 520 3.6 544 4.1 C 562 4.5 574 6.6 582 9.4"
-          stroke="#FFFFFF"
-          stroke-opacity="0.92"
-          stroke-width="1.05"
-          stroke-linecap="round"
-        />
-      </svg>
+    <div id="winter-snow-hitbox" data-testid="winter-snow-hitbox" class="winter-snow-hitbox-layer ${extraOpacityClass}">
+      <div
+        id="winter-snow-ledge"
+        data-snow-ledge="true"
+        data-testid="winter-snow-ledge"
+        class="winter-snow-ledge-hitbox"
+        title="Drag on the snow to roll a snowball"
+        aria-label="Interactive snow cap — drag horizontally to roll a snowball and stack a snowman"
+      ></div>
     </div>
   `;
 }
@@ -146,12 +200,18 @@ function applyChatbotWinterModeState(nextWinter) {
 
   if (winterToggleBtn) {
     winterToggleBtn.setAttribute('aria-pressed', nextWinter ? 'true' : 'false');
-    winterToggleBtn.setAttribute('title', nextWinter ? 'Winter Snow: ON' : 'Winter Snow: OFF');
+    winterToggleBtn.setAttribute(
+      'title',
+      nextWinter ? 'Winter Snow & Game: ON' : 'Winter Snow & Game: OFF'
+    );
     winterToggleBtn.className = getWinterToggleButtonClasses(nextWinter);
   }
 
   if (!composerShell) {
-    if (!nextWinter) winterSnowfallController.stop();
+    if (!nextWinter) {
+      winterSnowmanController.stop({ keepEngineState: false });
+      clearWinterSnowmanHint();
+    }
     return;
   }
 
@@ -163,14 +223,14 @@ function applyChatbotWinterModeState(nextWinter) {
       composerShell.insertAdjacentHTML('afterbegin', renderWinterSnowCanvasHtml('opacity-0'));
       snowCanvas = composerShell.querySelector('#winter-snowfall-canvas');
     }
-    let snowCap = composerShell.querySelector('#winter-snow-cap-layer');
-    if (!snowCap) {
+    let hitboxLayer = composerShell.querySelector('#winter-snow-hitbox');
+    if (!hitboxLayer) {
       if (snowCanvas) {
-        snowCanvas.insertAdjacentHTML('afterend', renderWinterSnowCapHtml('opacity-0'));
+        snowCanvas.insertAdjacentHTML('afterend', renderWinterSnowHitboxHtml('opacity-0'));
       } else {
-        composerShell.insertAdjacentHTML('afterbegin', renderWinterSnowCapHtml('opacity-0'));
+        composerShell.insertAdjacentHTML('afterbegin', renderWinterSnowHitboxHtml('opacity-0'));
       }
-      snowCap = composerShell.querySelector('#winter-snow-cap-layer');
+      hitboxLayer = composerShell.querySelector('#winter-snow-hitbox');
     }
     let cornerFrost = form?.querySelector('#winter-corner-frost');
     if (!cornerFrost && form) {
@@ -179,27 +239,35 @@ function applyChatbotWinterModeState(nextWinter) {
     }
 
     if (snowCanvas) {
-      winterSnowfallController.start(snowCanvas);
+      winterSnowmanController.start({
+        canvas: snowCanvas,
+        hitboxLayer,
+        onHint: (text) => showWinterSnowmanHint(text, 2800),
+      });
     }
+
+    showWinterSnowmanHint(SNOWMAN_HINTS.INITIAL, 3200);
+    winterInitialHintShownThisSession = true;
 
     requestAnimationFrame(() => {
       snowCanvas?.classList.remove('opacity-0');
       snowCanvas?.classList.add('opacity-100');
-      snowCap?.classList.remove('opacity-0');
-      snowCap?.classList.add('opacity-100');
+      hitboxLayer?.classList.remove('opacity-0');
+      hitboxLayer?.classList.add('opacity-100');
       cornerFrost?.classList.remove('opacity-0');
       cornerFrost?.classList.add('opacity-100');
     });
   } else {
-    winterSnowfallController.stop();
+    winterSnowmanController.stop({ keepEngineState: false });
+    clearWinterSnowmanHint();
     const snowCanvas = composerShell.querySelector('#winter-snowfall-canvas');
-    const snowCap = composerShell.querySelector('#winter-snow-cap-layer');
+    const hitboxLayer = composerShell.querySelector('#winter-snow-hitbox');
     const cornerFrost = form?.querySelector('#winter-corner-frost');
 
     snowCanvas?.classList.remove('opacity-100');
     snowCanvas?.classList.add('opacity-0');
-    snowCap?.classList.remove('opacity-100');
-    snowCap?.classList.add('opacity-0');
+    hitboxLayer?.classList.remove('opacity-100');
+    hitboxLayer?.classList.add('opacity-0');
     cornerFrost?.classList.remove('opacity-100');
     cornerFrost?.classList.add('opacity-0');
 
@@ -207,7 +275,7 @@ function applyChatbotWinterModeState(nextWinter) {
       winterFadeOutTimer = null;
       if (!loadWinterModePref()) {
         snowCanvas?.remove();
-        snowCap?.remove();
+        hitboxLayer?.remove();
         cornerFrost?.remove();
       }
     }, 290);
@@ -1486,7 +1554,7 @@ function renderAssistantPanelHtml(state, ui) {
           }
         </div>
 
-        <!-- Cozy Winter Snowfall & Snow Cap Composer (with persisted Snowflake toggle) -->
+        <!-- Cozy Winter Snowfall + Interactive Roll·Stack·Throw Snowman Game Composer (single persisted Snowflake toggle) -->
         ${(() => {
           const isWinterMode = loadWinterModePref();
           return `
@@ -1494,7 +1562,7 @@ function renderAssistantPanelHtml(state, ui) {
           <div class="${composerInnerClass}">
             <div id="ai-composer-shell" class="ai-composer-shell" data-winter-mode="${isWinterMode ? 'true' : 'false'}">
               ${isWinterMode ? renderWinterSnowCanvasHtml() : ''}
-              ${isWinterMode ? renderWinterSnowCapHtml() : ''}
+              ${isWinterMode ? renderWinterSnowHitboxHtml() : ''}
 
               <form
                 id="assistant-form"
@@ -1518,9 +1586,9 @@ function renderAssistantPanelHtml(state, ui) {
                     type="button"
                     id="assistant-winter-toggle"
                     data-action="toggle-winter-mode"
-                    aria-label="Toggle winter snowfall effect"
+                    aria-label="Toggle winter snowfall and snowman game"
                     aria-pressed="${isWinterMode ? 'true' : 'false'}"
-                    title="${isWinterMode ? 'Winter Snow: ON' : 'Winter Snow: OFF'}"
+                    title="${isWinterMode ? 'Winter Snow & Game: ON' : 'Winter Snow & Game: OFF'}"
                     class="${getWinterToggleButtonClasses(isWinterMode)}"
                   >${icon('snowflake', 'w-4 h-4')}</button>
                   <button
@@ -1537,11 +1605,29 @@ function renderAssistantPanelHtml(state, ui) {
               </form>
             </div>
 
-            <p class="${
-              isFullPage ? 'block mt-2.5' : 'hidden @[360px]:block mt-2'
-            } text-center text-[11px] text-zinc-400 dark:text-zinc-500 leading-tight">
-              NutriSense AI syncs live with your profile, meals &amp; hydration · Press Enter to send
-            </p>
+            ${(() => {
+              const liveHint = isWinterMode ? getLiveWinterHintText() : '';
+              return `
+            <div class="relative ${isFullPage ? 'mt-2.5' : 'mt-2'} min-h-[18px] flex items-center justify-center">
+              <p
+                id="ai-composer-subtitle"
+                class="${
+                  isFullPage ? 'block' : 'hidden @[360px]:block'
+                } text-center text-[11px] text-zinc-400 dark:text-zinc-500 leading-tight transition-opacity duration-200 ${
+                  liveHint ? 'opacity-0' : ''
+                }"
+              >
+                NutriSense AI syncs live with your profile, meals &amp; hydration · Press Enter to send
+              </p>
+              <div
+                id="winter-snowman-hint"
+                data-testid="winter-snowman-hint"
+                data-visible="${liveHint ? 'true' : 'false'}"
+                aria-live="polite"
+                class="winter-snowman-hint pointer-events-none ${liveHint ? 'opacity-100' : 'opacity-0'}"
+              >${escapeHtml(liveHint)}</div>
+            </div>`;
+            })()}
           </div>
         </div>`;
         })()}
@@ -1680,17 +1766,29 @@ export function bindRagChatbotEvents(root) {
   // Sync background scroll lock cleanly with Full-Page state
   syncChatbotBodyLock(isOpen && isFullPage);
 
-  // Manage Winter Snowfall canvas lifecycle strictly (0% CPU/GPU whenever closed or Winter Mode OFF)
+  // Manage Winter Snowfall + Snowman Game canvas lifecycle strictly (0% CPU/GPU whenever closed or Winter Mode OFF)
   if (winterFadeOutTimer) {
     clearTimeout(winterFadeOutTimer);
     winterFadeOutTimer = null;
   }
   const activeWinterMode = loadWinterModePref();
-  const initialSnowCanvas = isOpen && activeWinterMode ? root.querySelector('#winter-snowfall-canvas') : null;
+  const initialSnowCanvas =
+    isOpen && activeWinterMode ? root.querySelector('#winter-snowfall-canvas') : null;
+  const initialHitboxLayer =
+    isOpen && activeWinterMode ? root.querySelector('#winter-snow-hitbox') : null;
   if (initialSnowCanvas) {
-    winterSnowfallController.start(initialSnowCanvas);
+    winterSnowmanController.start({
+      canvas: initialSnowCanvas,
+      hitboxLayer: initialHitboxLayer,
+      onHint: (text) => showWinterSnowmanHint(text, 2800),
+    });
+    if (!winterInitialHintShownThisSession) {
+      winterInitialHintShownThisSession = true;
+      showWinterSnowmanHint(SNOWMAN_HINTS.INITIAL, 3200);
+    }
   } else {
-    winterSnowfallController.stop();
+    winterSnowmanController.stop({ keepEngineState: false });
+    clearWinterSnowmanHint();
   }
 
   const panel = root.querySelector('#assistant-panel');
