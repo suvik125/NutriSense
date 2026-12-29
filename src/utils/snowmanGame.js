@@ -23,6 +23,18 @@ export const SNOWMAN_BALL_MAX_R = 15.0;
 export const SNOWMAN_GRAVITY = 520;
 export const SNOWMAN_PILE_BINS = 72;
 
+/**
+ * Computes responsive maximum snowman count for wide search bars (like Smart Recipe Finder):
+ * up to 7 on wide desktop, 6 on medium desktop, 4 on compact tablets/phones, 3 on narrow mobile.
+ */
+export function computeResponsiveMaxSnowmen(width) {
+  const w = Math.max(0, Number(width) || 0);
+  if (w >= 820) return 7;
+  if (w >= 600) return 6;
+  if (w >= 380) return 4;
+  return 3;
+}
+
 export const SNOWMAN_HINTS = {
   INITIAL: 'Drag on the snow to build a snowman',
   BUILT: 'Snowman built! Add a third ball for a scarf.',
@@ -169,12 +181,25 @@ export function computeThrowVelocity(startX, startY, targetX, targetY, power = 0
  * Pure Snowman Mini-Game State Machine — fully deterministic & unit-testable in Node.
  */
 export class SnowmanGameEngine {
-  constructor(width = 620, height = SNOWMAN_CANVAS_HEIGHT) {
+  constructor(width = 620, height = SNOWMAN_CANVAS_HEIGHT, options = {}) {
     this.width = Math.max(220, Number(width) || 620);
-    this.height = Math.max(100, Number(height) || SNOWMAN_CANVAS_HEIGHT);
-    this.ledgeY = this.height - SNOWMAN_LEDGE_OFFSET_BOTTOM;
-    this.ledgeLeft = SNOWMAN_LEDGE_INSET_X;
-    this.ledgeRight = Math.max(this.ledgeLeft + 80, this.width - SNOWMAN_LEDGE_INSET_X);
+    this.height = Math.max(88, Number(height) || SNOWMAN_CANVAS_HEIGHT);
+    this.ledgeOffsetBottom =
+      typeof options.ledgeOffsetBottom === 'number'
+        ? options.ledgeOffsetBottom
+        : SNOWMAN_LEDGE_OFFSET_BOTTOM;
+    this.ledgeInsetX =
+      typeof options.ledgeInsetX === 'number'
+        ? options.ledgeInsetX
+        : SNOWMAN_LEDGE_INSET_X;
+    this.responsiveMaxSnowmen = Boolean(options.responsiveMaxSnowmen);
+    this.maxSnowmen = this.responsiveMaxSnowmen
+      ? computeResponsiveMaxSnowmen(this.width)
+      : Math.max(1, Number(options.maxSnowmen) || SNOWMAN_MAX_COUNT);
+
+    this.ledgeY = this.height - this.ledgeOffsetBottom;
+    this.ledgeLeft = this.ledgeInsetX;
+    this.ledgeRight = Math.max(this.ledgeLeft + 80, this.width - this.ledgeInsetX);
 
     this.pile = createInitialSnowPile(SNOWMAN_PILE_BINS);
     this.nextId = 1;
@@ -190,17 +215,40 @@ export class SnowmanGameEngine {
     this.pendingEvents = [];
   }
 
+  configure(options = {}) {
+    if (typeof options.ledgeOffsetBottom === 'number') {
+      this.ledgeOffsetBottom = options.ledgeOffsetBottom;
+    }
+    if (typeof options.ledgeInsetX === 'number') {
+      this.ledgeInsetX = options.ledgeInsetX;
+    }
+    if (typeof options.responsiveMaxSnowmen === 'boolean') {
+      this.responsiveMaxSnowmen = options.responsiveMaxSnowmen;
+    }
+    if (this.responsiveMaxSnowmen) {
+      this.maxSnowmen = computeResponsiveMaxSnowmen(this.width);
+    } else if (typeof options.maxSnowmen === 'number') {
+      this.maxSnowmen = Math.max(1, Math.round(options.maxSnowmen));
+    }
+    this.ledgeY = this.height - this.ledgeOffsetBottom;
+    this.ledgeLeft = this.ledgeInsetX;
+    this.ledgeRight = Math.max(this.ledgeLeft + 80, this.width - this.ledgeInsetX);
+  }
+
   resize(width, height = this.height) {
     const nextW = Math.max(220, Number(width) || this.width);
-    const nextH = Math.max(100, Number(height) || this.height);
+    const nextH = Math.max(88, Number(height) || this.height);
     const prevSpan = Math.max(1, this.ledgeRight - this.ledgeLeft);
     const prevLeft = this.ledgeLeft;
 
     this.width = nextW;
     this.height = nextH;
-    this.ledgeY = this.height - SNOWMAN_LEDGE_OFFSET_BOTTOM;
-    this.ledgeLeft = SNOWMAN_LEDGE_INSET_X;
-    this.ledgeRight = Math.max(this.ledgeLeft + 80, this.width - SNOWMAN_LEDGE_INSET_X);
+    if (this.responsiveMaxSnowmen) {
+      this.maxSnowmen = computeResponsiveMaxSnowmen(this.width);
+    }
+    this.ledgeY = this.height - this.ledgeOffsetBottom;
+    this.ledgeLeft = this.ledgeInsetX;
+    this.ledgeRight = Math.max(this.ledgeLeft + 80, this.width - this.ledgeInsetX);
     const nextSpan = Math.max(1, this.ledgeRight - this.ledgeLeft);
 
     const remapX = (x) => {
@@ -584,7 +632,7 @@ export class SnowmanGameEngine {
     }
 
     // Priority 2: Stack onto an existing loose snowball -> Build Level 2 Snowman
-    if (this.snowmen.length < SNOWMAN_MAX_COUNT) {
+    if (this.snowmen.length < this.maxSnowmen) {
       let nearestIdx = -1;
       let nearestDist = Infinity;
       for (let i = 0; i < this.looseBalls.length; i += 1) {
@@ -1311,6 +1359,7 @@ export class WinterSnowmanGameController {
     this.lastTime = 0;
     this.elapsedSec = 0;
     this.running = false;
+    this.renderSnowfall = true;
     this.activePointerId = null;
     this.lastHitboxKey = '';
   }
@@ -1323,7 +1372,31 @@ export class WinterSnowmanGameController {
     return this.engine;
   }
 
-  start({ canvas, hitboxLayer, onHint = null, count = WINTER_SNOW_DEFAULT_COUNT } = {}) {
+  onExternalSnowflakeLanded(x) {
+    if (!this.running || typeof x !== 'number' || !Number.isFinite(x)) return;
+    if (x < this.engine.ledgeLeft || x > this.engine.ledgeRight) return;
+    this.engine.onSnowflakeLanded(x);
+    if (this.shimmers.length < 14) {
+      this.shimmers.push({
+        x,
+        y: this.engine.getSurfaceY(x) + 1,
+        age: 0,
+        maxAge: 0.65,
+      });
+    }
+  }
+
+  start({
+    canvas,
+    hitboxLayer,
+    onHint = null,
+    count = WINTER_SNOW_DEFAULT_COUNT,
+    renderSnowfall = true,
+    ledgeOffsetBottom = SNOWMAN_LEDGE_OFFSET_BOTTOM,
+    ledgeInsetX = SNOWMAN_LEDGE_INSET_X,
+    maxSnowmen = SNOWMAN_MAX_COUNT,
+    responsiveMaxSnowmen = false,
+  } = {}) {
     if (!canvas || typeof window === 'undefined') return;
     if (this.canvas === canvas && this.hitboxLayer === hitboxLayer && this.running) {
       this.onHint = onHint;
@@ -1340,8 +1413,15 @@ export class WinterSnowmanGameController {
     this.ctx = canvas.getContext('2d');
     this.hitboxLayer = hitboxLayer || null;
     this.onHint = onHint;
+    this.renderSnowfall = Boolean(renderSnowfall);
     if (!this.ctx) return;
 
+    this.engine.configure({
+      ledgeOffsetBottom,
+      ledgeInsetX,
+      maxSnowmen,
+      responsiveMaxSnowmen,
+    });
     this._syncDimensions();
     this.engine.resize(this.width, this.height);
     if (savedSnowmen && savedSnowmen.length > 0) {
@@ -1350,9 +1430,11 @@ export class WinterSnowmanGameController {
       this.engine.resize(this.width, this.height);
     }
 
-    this.flakes = createWinterSnowflakes(count, this.width, this.engine.ledgeY + 6, {
-      maxCrystalRadius: 6.0,
-    });
+    this.flakes = this.renderSnowfall
+      ? createWinterSnowflakes(count, this.width, this.engine.ledgeY + 6, {
+          maxCrystalRadius: 6.0,
+        })
+      : [];
     this.shimmers = [];
     this.elapsedSec = 0;
     this.lastTime = performance.now();
@@ -1556,7 +1638,7 @@ export class WinterSnowmanGameController {
     if (!this.canvas || !this.ctx) return;
     const rect = this.canvas.getBoundingClientRect();
     const cssW = Math.max(220, Math.round(rect.width || this.canvas.offsetWidth || 620));
-    const cssH = Math.max(100, Math.round(rect.height || SNOWMAN_CANVAS_HEIGHT));
+    const cssH = Math.max(88, Math.round(rect.height || SNOWMAN_CANVAS_HEIGHT));
     const dpr = Math.min(2, window.devicePixelRatio || 1);
 
     if (cssW !== this.width || cssH !== this.height) {
@@ -1596,7 +1678,8 @@ export class WinterSnowmanGameController {
 
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // 1. Existing 3-layer gentle downward snowfall
+    // 1. Existing 3-layer gentle downward snowfall (skipped when an external card canvas renders snowfall)
+    if (this.renderSnowfall) {
     for (let i = 0; i < this.flakes.length; i += 1) {
       const flake = this.flakes[i];
       if (dtSec > 0) {
@@ -1641,6 +1724,7 @@ export class WinterSnowmanGameController {
         ctx.fill();
         ctx.restore();
       }
+    }
     }
 
     // 2. Dynamic shaded snow cap heightmap along the top rim of the composer pill

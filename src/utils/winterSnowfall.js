@@ -263,6 +263,8 @@ export class WinterSnowfallController {
     const maxCrystalRadius = Number(options.maxCrystalRadius) || 6.0;
     this.shimmerRadius = Number(options.shimmerRadius) || 1.25;
     this.maxShimmers = Number(options.maxShimmers) || 12;
+    this.onFlakeLanded = typeof options.onFlakeLanded === 'function' ? options.onFlakeLanded : null;
+    const ignoreReducedMotion = Boolean(options.ignoreReducedMotion);
 
     this._syncDimensions();
     this.flakes = createWinterSnowflakes(flakeCount, this.width, this.height, {
@@ -280,6 +282,7 @@ export class WinterSnowfallController {
     }
 
     const prefersReducedMotion =
+      !ignoreReducedMotion &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -370,13 +373,18 @@ export class WinterSnowfallController {
       const flake = this.flakes[i];
       if (dtSec > 0) {
         const res = stepWinterSnowflake(flake, dtSec, this.width, this.height, this.elapsedSec);
-        if (res.landed && this.shimmers.length < this.maxShimmers) {
-          this.shimmers.push({
-            x: res.landX,
-            y: this.height - 4.5,
-            age: 0,
-            maxAge: 0.65,
-          });
+        if (res.landed) {
+          if (this.onFlakeLanded) {
+            this.onFlakeLanded(res.landX);
+          }
+          if (this.shimmers.length < this.maxShimmers) {
+            this.shimmers.push({
+              x: res.landX,
+              y: this.height - 4.5,
+              age: 0,
+              maxAge: 0.65,
+            });
+          }
         }
       }
 
@@ -465,6 +473,7 @@ export class WinterSnowfallController {
     }
     this.canvas = null;
     this.ctx = null;
+    this.onFlakeLanded = null;
     this.flakes = [];
     this.shimmers = [];
     this.width = 0;

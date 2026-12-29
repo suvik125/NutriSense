@@ -6,6 +6,7 @@ import {
   SNOWMAN_HINTS,
   SNOWMAN_MAX_COUNT,
   SnowmanGameEngine,
+  computeResponsiveMaxSnowmen,
   createInitialSnowPile,
   samplePileHeight,
 } from './snowmanGame.js';
@@ -167,3 +168,49 @@ test('caps total snowmen cleanly at SNOWMAN_MAX_COUNT and reset clears all state
   assert.equal(engine.thrownBalls.length, 0);
   assert.equal(engine.spray.length, 0);
 });
+
+test('computeResponsiveMaxSnowmen scales cleanly across desktop (6-7) and mobile (3-4) widths', () => {
+  assert.equal(computeResponsiveMaxSnowmen(960), 7);
+  assert.equal(computeResponsiveMaxSnowmen(820), 7);
+  assert.equal(computeResponsiveMaxSnowmen(720), 6);
+  assert.equal(computeResponsiveMaxSnowmen(600), 6);
+  assert.equal(computeResponsiveMaxSnowmen(420), 4);
+  assert.equal(computeResponsiveMaxSnowmen(320), 3);
+});
+
+test('responsiveMaxSnowmen allows 7 snowmen on wide desktop search bar and 3-4 on mobile', () => {
+  const wideEngine = new SnowmanGameEngine(920, 108, {
+    responsiveMaxSnowmen: true,
+    ledgeOffsetBottom: 14,
+    ledgeInsetX: 12,
+  });
+  assert.equal(wideEngine.maxSnowmen, 7);
+  const wideSpots = [80, 195, 310, 425, 540, 655, 770, 860];
+  for (const sx of wideSpots) {
+    rollBallAt(wideEngine, Math.max(24, sx - 50), sx);
+    rollBallAt(wideEngine, Math.max(24, sx - 42), sx + 2);
+  }
+  assert.equal(wideEngine.snowmen.length, 7);
+
+  const mobileEngine = new SnowmanGameEngine(340, 108, {
+    responsiveMaxSnowmen: true,
+    ledgeOffsetBottom: 14,
+    ledgeInsetX: 12,
+  });
+  assert.equal(mobileEngine.maxSnowmen, 3);
+  const mobileSpots = [55, 130, 210, 290];
+  for (const sx of mobileSpots) {
+    rollBallAt(mobileEngine, Math.max(20, sx - 32), sx);
+    rollBallAt(mobileEngine, Math.max(20, sx - 28), sx + 2);
+  }
+  assert.equal(mobileEngine.snowmen.length, 3);
+
+  // External snowfall replenishes snow pile within ledge bounds
+  const beforePile = samplePileHeight(mobileEngine.pile, 170, mobileEngine.ledgeLeft, mobileEngine.ledgeRight);
+  for (let i = 0; i < 6; i += 1) {
+    mobileEngine.onSnowflakeLanded(170);
+  }
+  const afterPile = samplePileHeight(mobileEngine.pile, 170, mobileEngine.ledgeLeft, mobileEngine.ledgeRight);
+  assert.ok(afterPile > beforePile, 'external snowflake landings should replenish the snow cap');
+});
+

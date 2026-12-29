@@ -30,11 +30,78 @@ import {
   WINTER_SNOW_FINDER_COUNT,
   WinterSnowfallController,
 } from '../utils/winterSnowfall.js';
+import {
+  SNOWMAN_HINTS,
+  WinterSnowmanGameController,
+} from '../utils/snowmanGame.js';
 
 const plannerSnowfallController = new WinterSnowfallController();
+const plannerSnowmanController = new WinterSnowmanGameController();
 let plannerWinterFadeOutTimer = null;
 let plannerWinterHeightObserver = null;
 let plannerWinterSyncBound = false;
+let plannerSnowmanHintTimer = null;
+let hasShownInitialPlannerHint = false;
+let activePlannerHintText = '';
+let activePlannerHintExpiresAt = 0;
+
+function clearPlannerSnowmanHint() {
+  if (plannerSnowmanHintTimer) {
+    clearTimeout(plannerSnowmanHintTimer);
+    plannerSnowmanHintTimer = null;
+  }
+  activePlannerHintText = '';
+  activePlannerHintExpiresAt = 0;
+  if (typeof document === 'undefined') return;
+  const hintEl = document.getElementById('planner-snowman-hint');
+  if (hintEl) {
+    hintEl.setAttribute('data-visible', 'false');
+    hintEl.classList.remove('opacity-100');
+    hintEl.classList.add('opacity-0');
+  }
+}
+
+function showPlannerSnowmanHint(text, durationMs = 3200) {
+  if (typeof document === 'undefined' || !text) return;
+  if (plannerSnowmanHintTimer) {
+    clearTimeout(plannerSnowmanHintTimer);
+    plannerSnowmanHintTimer = null;
+  }
+  activePlannerHintText = text;
+  activePlannerHintExpiresAt = Date.now() + durationMs;
+
+  const hintEl = document.getElementById('planner-snowman-hint');
+  if (hintEl) {
+    hintEl.textContent = text;
+    hintEl.setAttribute('data-visible', 'true');
+    hintEl.classList.remove('opacity-0');
+    hintEl.classList.add('opacity-100');
+  }
+
+  plannerSnowmanHintTimer = setTimeout(() => {
+    plannerSnowmanHintTimer = null;
+    activePlannerHintText = '';
+    activePlannerHintExpiresAt = 0;
+    const el = document.getElementById('planner-snowman-hint');
+    if (el) {
+      el.setAttribute('data-visible', 'false');
+      el.classList.remove('opacity-100');
+      el.classList.add('opacity-0');
+    }
+  }, durationMs);
+}
+
+function hydrateActivePlannerHint() {
+  if (!activePlannerHintText) return false;
+  const remaining = activePlannerHintExpiresAt - Date.now();
+  if (remaining <= 80) {
+    activePlannerHintText = '';
+    activePlannerHintExpiresAt = 0;
+    return false;
+  }
+  showPlannerSnowmanHint(activePlannerHintText, remaining);
+  return true;
+}
 
 export function cleanupPlannerWinterSnowfall() {
   if (plannerWinterFadeOutTimer) {
@@ -49,7 +116,9 @@ export function cleanupPlannerWinterSnowfall() {
     }
     plannerWinterHeightObserver = null;
   }
+  clearPlannerSnowmanHint();
   plannerSnowfallController.stop();
+  plannerSnowmanController.stop({ keepEngineState: false });
 }
 
 function getPlannerWinterToggleClasses(isWinterMode) {
@@ -70,41 +139,35 @@ function renderPlannerWinterAtmosphereHtml(extraOpacityClass = 'opacity-100') {
   `;
 }
 
-function renderPlannerWideSnowCapHtml(extraOpacityClass = 'opacity-100') {
+function renderPlannerSnowmanLayerHtml(extraOpacityClass = 'opacity-100') {
   return `
-    <div id="planner-winter-snow-cap" data-testid="planner-winter-snow-cap" class="planner-winter-snow-cap-layer pointer-events-none ${extraOpacityClass}" aria-hidden="true">
-      <svg class="planner-winter-snow-cap-svg" viewBox="0 0 1000 26" preserveAspectRatio="none" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <defs>
-          <linearGradient id="planner-snow-cap-grad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#FFFFFF" />
-            <stop offset="52%" stop-color="#EAF5FF" />
-            <stop offset="100%" stop-color="#BBD9F5" />
-          </linearGradient>
-          <linearGradient id="planner-snow-lip-grad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#EAF5FF" stop-opacity="0.88" />
-            <stop offset="100%" stop-color="#BBD9F5" stop-opacity="0.16" />
-          </linearGradient>
-        </defs>
-        <!-- Soft frosted underside feather along the wide top rim -->
-        <path
-          d="M 8 18.6 C 14 14.2 26 11.4 48 10.8 C 96 11.8 144 13.8 196 12.2 C 248 10.7 298 13.6 354 13.8 C 412 14.0 462 11.1 522 12.4 C 580 13.6 636 13.9 696 12.1 C 756 10.5 812 13.5 870 13.2 C 918 12.9 954 10.8 980 13.4 C 988 14.8 992 16.9 993 18.6 C 986 16.0 972 13.9 948 13.5 C 904 14.9 852 15.2 798 13.9 C 744 15.0 688 15.4 632 14.2 C 574 15.1 516 14.9 458 13.8 C 400 15.2 338 15.4 282 13.9 C 224 15.1 164 15.2 112 13.6 C 68 13.3 32 14.4 8 18.6 Z"
-          fill="url(#planner-snow-lip-grad)"
-        />
-        <!-- Main wide organic multi-drift snowbank draping naturally over left and right curved corners -->
-        <path
-          d="M 5 19.0 C 8 13.0 18 8.6 38 7.0 C 66 4.8 98 2.4 138 2.9 C 176 3.4 206 7.4 246 7.5 C 286 7.6 320 2.0 368 2.3 C 416 2.6 448 7.1 496 7.2 C 544 7.3 582 2.2 634 2.6 C 686 3.0 718 7.5 764 7.4 C 810 7.3 846 2.4 894 2.9 C 938 3.4 968 6.8 986 12.4 C 991 14.6 994 17.0 995 19.0 C 988 15.4 974 12.5 950 11.7 C 908 12.9 862 13.3 814 12.1 C 764 11.1 714 12.9 662 12.7 C 610 12.5 558 11.0 506 12.2 C 454 13.2 402 11.2 350 12.6 C 298 13.6 246 11.3 194 12.4 C 142 13.4 92 11.4 48 12.1 C 26 12.4 12 14.7 5 19.0 Z"
-          fill="url(#planner-snow-cap-grad)"
-        />
-        <!-- Crisp sunlit white crest highlight across all 6 undulating snow mounds -->
-        <path
-          d="M 32 7.6 C 64 5.2 98 2.8 138 3.3 C 176 3.8 206 7.6 246 7.7 C 286 7.8 320 2.4 368 2.7 C 416 3.0 448 7.3 496 7.4 C 544 7.5 582 2.6 634 3.0 C 686 3.4 718 7.7 764 7.6 C 810 7.5 846 2.8 894 3.3 C 932 3.7 960 6.2 978 9.6"
-          stroke="#FFFFFF"
-          stroke-opacity="0.94"
-          stroke-width="1.1"
-          stroke-linecap="round"
-        />
-      </svg>
+    <canvas
+      id="planner-snowman-canvas"
+      data-testid="planner-snowman-canvas"
+      class="planner-snowman-canvas pointer-events-none ${extraOpacityClass}"
+      aria-hidden="true"
+    ></canvas>
+    <div
+      id="planner-snow-hitbox"
+      data-testid="planner-snow-hitbox"
+      class="planner-snow-hitbox-layer pointer-events-none ${extraOpacityClass}"
+    >
+      <div
+        id="planner-snow-ledge"
+        data-snow-ledge="true"
+        class="planner-snow-ledge-hitbox"
+        title="Drag on the snow to roll a snowball"
+        aria-label="Interactive snow ledge — drag to roll a snowball"
+      ></div>
     </div>
+    <div
+      id="planner-snowman-hint"
+      data-testid="planner-snowman-hint"
+      data-visible="false"
+      role="status"
+      aria-live="polite"
+      class="planner-snowman-hint pointer-events-none opacity-0"
+    ></div>
   `;
 }
 
@@ -147,8 +210,11 @@ function syncPlannerSnowfallCanvasHeight(cardEl, inputShellEl, canvasEl) {
 function startPlannerSnowfallOnDom() {
   if (typeof document === 'undefined') return;
   const card = document.getElementById('smart-recipe-finder');
+  const inputWrap = document.getElementById('planner-rag-input-wrap');
   const inputShell = document.getElementById('planner-rag-input-shell');
   const canvas = document.getElementById('planner-winter-snowfall-canvas');
+  const snowmanCanvas = document.getElementById('planner-snowman-canvas');
+  const snowmanHitbox = document.getElementById('planner-snow-hitbox');
   if (!card || !inputShell || !canvas) {
     cleanupPlannerWinterSnowfall();
     return;
@@ -160,7 +226,32 @@ function startPlannerSnowfallOnDom() {
     maxCrystalRadius: 6.5,
     shimmerRadius: 1.45,
     maxShimmers: 14,
+    ignoreReducedMotion: true,
+    onFlakeLanded: (landX) => {
+      if (!inputWrap || !card) return;
+      const cardRect = card.getBoundingClientRect();
+      const wrapRect = inputWrap.getBoundingClientRect();
+      const localX = landX - (wrapRect.left - cardRect.left);
+      plannerSnowmanController.onExternalSnowflakeLanded(localX);
+    },
   });
+
+  if (snowmanCanvas && snowmanHitbox) {
+    plannerSnowmanController.start({
+      canvas: snowmanCanvas,
+      hitboxLayer: snowmanHitbox,
+      renderSnowfall: false,
+      ledgeOffsetBottom: 14,
+      ledgeInsetX: 12,
+      responsiveMaxSnowmen: true,
+      onHint: (text) => showPlannerSnowmanHint(text, 3200),
+    });
+
+    if (!hydrateActivePlannerHint() && !hasShownInitialPlannerHint) {
+      hasShownInitialPlannerHint = true;
+      showPlannerSnowmanHint(SNOWMAN_HINTS.INITIAL, 3800);
+    }
+  }
 
   if (plannerWinterHeightObserver) {
     try {
@@ -194,7 +285,10 @@ function applyPlannerWinterModeState(nextWinter) {
 
   if (toggleBtn) {
     toggleBtn.setAttribute('aria-pressed', nextWinter ? 'true' : 'false');
-    toggleBtn.setAttribute('title', nextWinter ? 'Winter Snow: ON' : 'Winter Snow: OFF');
+    toggleBtn.setAttribute(
+      'title',
+      nextWinter ? 'Winter Snow & Game: ON' : 'Winter Snow & Game: OFF'
+    );
     toggleBtn.className = getPlannerWinterToggleClasses(nextWinter);
   }
 
@@ -211,10 +305,15 @@ function applyPlannerWinterModeState(nextWinter) {
       card.insertAdjacentHTML('afterbegin', renderPlannerWinterAtmosphereHtml('opacity-0'));
       atmosphere = card.querySelector('#planner-winter-atmosphere');
     }
-    let snowCap = inputWrap?.querySelector('#planner-winter-snow-cap');
-    if (!snowCap && inputWrap) {
-      inputWrap.insertAdjacentHTML('afterbegin', renderPlannerWideSnowCapHtml('opacity-0'));
-      snowCap = inputWrap.querySelector('#planner-winter-snow-cap');
+    let snowmanCanvas = inputWrap?.querySelector('#planner-snowman-canvas');
+    let snowmanHitbox = inputWrap?.querySelector('#planner-snow-hitbox');
+    if ((!snowmanCanvas || !snowmanHitbox) && inputWrap) {
+      inputWrap.querySelector('#planner-snowman-canvas')?.remove();
+      inputWrap.querySelector('#planner-snow-hitbox')?.remove();
+      inputWrap.querySelector('#planner-snowman-hint')?.remove();
+      inputWrap.insertAdjacentHTML('afterbegin', renderPlannerSnowmanLayerHtml('opacity-0'));
+      snowmanCanvas = inputWrap.querySelector('#planner-snowman-canvas');
+      snowmanHitbox = inputWrap.querySelector('#planner-snow-hitbox');
     }
     let cornerFrost = inputShell?.querySelector('#planner-winter-corner-frost');
     if (!cornerFrost && inputShell) {
@@ -227,21 +326,29 @@ function applyPlannerWinterModeState(nextWinter) {
     requestAnimationFrame(() => {
       atmosphere?.classList.remove('opacity-0');
       atmosphere?.classList.add('opacity-100');
-      snowCap?.classList.remove('opacity-0');
-      snowCap?.classList.add('opacity-100');
+      snowmanCanvas?.classList.remove('opacity-0');
+      snowmanCanvas?.classList.add('opacity-100');
+      snowmanHitbox?.classList.remove('opacity-0');
+      snowmanHitbox?.classList.add('opacity-100');
       cornerFrost?.classList.remove('opacity-0');
       cornerFrost?.classList.add('opacity-100');
     });
   } else {
     cleanupPlannerWinterSnowfall();
     const atmosphere = card.querySelector('#planner-winter-atmosphere');
-    const snowCap = inputWrap?.querySelector('#planner-winter-snow-cap');
+    const snowmanCanvas = inputWrap?.querySelector('#planner-snowman-canvas');
+    const snowmanHitbox = inputWrap?.querySelector('#planner-snow-hitbox');
+    const snowmanHint = inputWrap?.querySelector('#planner-snowman-hint');
     const cornerFrost = inputShell?.querySelector('#planner-winter-corner-frost');
 
     atmosphere?.classList.remove('opacity-100');
     atmosphere?.classList.add('opacity-0');
-    snowCap?.classList.remove('opacity-100');
-    snowCap?.classList.add('opacity-0');
+    snowmanCanvas?.classList.remove('opacity-100');
+    snowmanCanvas?.classList.add('opacity-0');
+    snowmanHitbox?.classList.remove('opacity-100');
+    snowmanHitbox?.classList.add('opacity-0');
+    snowmanHint?.classList.remove('opacity-100');
+    snowmanHint?.classList.add('opacity-0');
     cornerFrost?.classList.remove('opacity-100');
     cornerFrost?.classList.add('opacity-0');
 
@@ -249,7 +356,9 @@ function applyPlannerWinterModeState(nextWinter) {
       plannerWinterFadeOutTimer = null;
       if (!loadWinterModePref()) {
         atmosphere?.remove();
-        snowCap?.remove();
+        snowmanCanvas?.remove();
+        snowmanHitbox?.remove();
+        snowmanHint?.remove();
         cornerFrost?.remove();
       }
     }, 290);
@@ -867,7 +976,7 @@ export function renderPlannerView(state, ui = store.getUI()) {
           <div id="planner-rag-search-wrap" class="relative z-40 pt-1">
             <form id="planner-rag-search-form" class="flex flex-col sm:flex-row items-stretch gap-2.5" autocomplete="off">
               <div id="planner-rag-input-wrap" class="relative flex-1 min-w-0">
-                ${isWinterMode ? renderPlannerWideSnowCapHtml() : ''}
+                ${isWinterMode ? renderPlannerSnowmanLayerHtml() : ''}
                 <div
                   id="planner-rag-input-shell"
                   class="planner-winter-input-pill flex items-center min-h-[46px] w-full"
@@ -901,9 +1010,9 @@ export function renderPlannerView(state, ui = store.getUI()) {
                       type="button"
                       id="planner-winter-toggle"
                       data-action="toggle-planner-winter-mode"
-                      aria-label="Toggle winter snowfall effect"
+                      aria-label="Toggle winter snowfall and snowman game"
                       aria-pressed="${isWinterMode ? 'true' : 'false'}"
-                      title="${isWinterMode ? 'Winter Snow: ON' : 'Winter Snow: OFF'}"
+                      title="${isWinterMode ? 'Winter Snow & Game: ON' : 'Winter Snow & Game: OFF'}"
                       class="${getPlannerWinterToggleClasses(isWinterMode)}"
                     >
                       ${icon('snowflake', 'w-4 h-4')}
@@ -1402,6 +1511,7 @@ export function bindPlannerViewEvents(root) {
     bindDropdownItemClicks();
 
     if (show) {
+      clearPlannerSnowmanHint();
       dropdown.classList.remove('hidden');
       searchInput?.setAttribute('aria-expanded', 'true');
       if (store.getUI().plannerRag) {
