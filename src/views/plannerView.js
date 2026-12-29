@@ -925,10 +925,11 @@ export function renderPlannerView(state, ui = store.getUI()) {
             type="button"
             id="planner-weekly-card-btn"
             data-action="open-weekly-nutricard"
-            class="px-4 py-2.5 rounded-full border border-[#658C0A]/45 dark:border-[#B8FF2C]/55 bg-[#B8FF2C]/15 dark:bg-gradient-to-r dark:from-[#B8FF2C]/15 dark:to-cyan-400/15 hover:bg-[#B8FF2C]/25 dark:hover:from-[#B8FF2C]/25 dark:hover:to-cyan-400/25 text-[#496900] dark:text-[#DCFF84] text-xs font-bold inline-flex items-center gap-1.5 shadow-[0_0_16px_rgba(184,255,44,0.16)] backdrop-blur-md transition-all cursor-pointer whitespace-nowrap"
+            aria-label="Open NutriCard Studio"
+            title="Open NutriCard Studio"
+            class="px-4 py-2.5 rounded-full border border-[#658C0A]/45 dark:border-lime-400/40 bg-[#B8FF2C]/15 dark:bg-lime-400/[0.12] hover:bg-[#B8FF2C]/25 dark:hover:bg-lime-400/20 hover:border-[#658C0A]/75 dark:hover:border-lime-300/70 hover:shadow-[0_0_16px_rgba(184,255,44,0.22)] text-[#456300] dark:text-lime-300 text-xs font-semibold tracking-tight inline-flex items-center justify-center backdrop-blur-md transition-all cursor-pointer whitespace-nowrap"
           >
-            ${icon('sparkles', 'w-3.5 h-3.5')}
-            <span>Weekly Card</span>
+            NutriCard
           </button>
         </div>
       </div>

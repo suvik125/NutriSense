@@ -85,10 +85,11 @@ export function renderHomeView(state) {
                 <button
                   type="button"
                   data-action="open-weekly-nutricard"
-                  class="px-3 py-1.5 rounded-full bg-[#B8FF2C]/15 border border-[#658C0A]/30 dark:border-[#B8FF2C]/40 text-xs font-bold text-[#496900] dark:text-[#DCFF84] hover:bg-[#B8FF2C]/25 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  aria-label="Open NutriCard Studio"
+                  title="Open NutriCard Studio"
+                  class="px-4 py-1.5 rounded-full border border-[#658C0A]/40 dark:border-lime-400/40 bg-[#B8FF2C]/15 dark:bg-lime-400/[0.12] hover:bg-[#B8FF2C]/25 dark:hover:bg-lime-400/20 hover:border-[#658C0A]/70 dark:hover:border-lime-300/70 hover:shadow-[0_0_16px_rgba(184,255,44,0.22)] text-[#456300] dark:text-lime-300 text-xs font-semibold tracking-tight inline-flex items-center justify-center transition-all cursor-pointer whitespace-nowrap"
                 >
-                  ${icon('sparkles', 'w-3.5 h-3.5')}
-                  <span>Weekly Card</span>
+                  NutriCard
                 </button>
                 <button
                   type="button"
