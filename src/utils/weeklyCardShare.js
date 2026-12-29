@@ -164,3 +164,33 @@ export async function copyPngBlobToClipboard(
     return { ok: false, reason: err?.name || 'clipboard_denied' };
   }
 }
+
+/**
+ * Produces clear persistent in-sheet banner copy for desktop app sharing.
+ */
+export function buildDesktopShareBannerCopy({
+  appName = 'the opened app',
+  clipboardCopied = false,
+  downloaded = false,
+} = {}) {
+  if (clipboardCopied) {
+    return {
+      mode: 'copied',
+      message: `HD Card PNG copied! Just press Ctrl + V (Cmd + V on Mac) inside ${appName} to attach your image.`,
+      showSaveFallback: true,
+    };
+  }
+  if (downloaded) {
+    return {
+      mode: 'downloaded',
+      message: `HD Card PNG downloaded! Upload the saved PNG image in the opened ${appName} tab.`,
+      showSaveFallback: false,
+    };
+  }
+  return {
+    mode: 'fallback',
+    message: `Opened ${appName}. Click Save PNG below to attach your HD Weekly NutriCard.`,
+    showSaveFallback: true,
+  };
+}
+

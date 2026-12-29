@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildDesktopShareBannerCopy,
   buildShareAppDestinations,
   copyPngBlobToClipboard,
   detectShareEnvironment,
@@ -154,3 +155,26 @@ test('copyPngBlobToClipboard handles supported and unsupported clipboard environ
   assert.equal(unsupportedRes.ok, false);
   assert.equal(unsupportedRes.reason, 'unsupported');
 });
+
+test('buildDesktopShareBannerCopy produces clear persistent guidance for copied and downloaded states', () => {
+  const copied = buildDesktopShareBannerCopy({
+    appName: 'Facebook',
+    clipboardCopied: true,
+    downloaded: false,
+  });
+  assert.equal(copied.mode, 'copied');
+  assert.equal(copied.showSaveFallback, true);
+  assert.ok(copied.message.includes('Ctrl + V'));
+  assert.ok(copied.message.includes('Facebook'));
+
+  const downloaded = buildDesktopShareBannerCopy({
+    appName: 'Instagram',
+    clipboardCopied: false,
+    downloaded: true,
+  });
+  assert.equal(downloaded.mode, 'downloaded');
+  assert.equal(downloaded.showSaveFallback, false);
+  assert.ok(downloaded.message.includes('downloaded'));
+  assert.ok(downloaded.message.includes('Instagram'));
+});
+

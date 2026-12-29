@@ -1001,30 +1001,38 @@
 }
 
 .nutricard-frame-story {
-  width: 256px;
+  width: min(252px, 74vw);
+  max-width: 100%;
   aspect-ratio: 9 / 16;
 }
 
 .nutricard-frame-post {
-  width: 286px;
+  width: min(286px, 82vw);
+  max-width: 100%;
   aspect-ratio: 4 / 5;
 }
 
-@media (min-width: 640px) {
+@media (min-width: 640px) and (max-width: 1023px) {
   .nutricard-frame-story {
-    width: 296px;
+    width: min(276px, 60vw);
   }
   .nutricard-frame-post {
-    width: 356px;
+    width: min(336px, 72vw);
   }
 }
 
 @media (min-width: 1024px) {
   .nutricard-frame-story {
-    width: 314px;
+    height: min(62vh, 520px);
+    width: auto;
+    max-width: 100%;
+    aspect-ratio: 9 / 16;
   }
   .nutricard-frame-post {
-    width: 396px;
+    height: min(60vh, 500px);
+    width: auto;
+    max-width: 100%;
+    aspect-ratio: 4 / 5;
   }
 }
 

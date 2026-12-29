@@ -20,6 +20,7 @@ import {
   renderWeeklyNutriCardToCanvas,
 } from '../utils/weeklyCardRenderer.js';
 import {
+  buildDesktopShareBannerCopy,
   buildShareAppDestinations,
   copyPngBlobToClipboard,
   getRuntimeShareEnvironment,
@@ -44,8 +45,9 @@ let cachedPngAsset = null; // { seq, blob, file, filename }
 let pendingBlobPromise = null;
 let pendingBlobSeq = -1;
 
-// Lightweight DOM-synced state for the Custom NutriSense App Share Sheet overlay
+// Persisted across background store re-renders (e.g. Supabase visibility/token refresh on tab return)
 let shareSheetOpen = false;
+let shareSheetBanner = null; // { mode, message, showSaveFallback } | null
 
 function loadStudioPrefs() {
   if (typeof localStorage === 'undefined') return;
@@ -104,6 +106,7 @@ export function openWeeklyNutriCardModal({ useSampleData } = {}) {
     studioState.useSampleData = useSampleData;
   }
   shareSheetOpen = false;
+  shareSheetBanner = null;
   // Begin preloading the brand logo immediately before modal finishes mounting
   preloadBrandLogo();
   store.setUI({ weeklyCardModalOpen: true });
@@ -111,6 +114,7 @@ export function openWeeklyNutriCardModal({ useSampleData } = {}) {
 
 export function closeWeeklyNutriCardModal() {
   shareSheetOpen = false;
+  shareSheetBanner = null;
   syncModalBodyScrollLock(false);
   if (store.getUI().weeklyCardModalOpen) {
     store.setUI({ weeklyCardModalOpen: false });
@@ -124,6 +128,7 @@ export function closeWeeklyNutriCardModal() {
 export function closeWeeklyShareSheetIfOpen() {
   if (!shareSheetOpen) return false;
   shareSheetOpen = false;
+  shareSheetBanner = null;
   if (typeof document !== 'undefined') {
     const sheetOverlay = document.getElementById('weekly-nutricard-share-sheet');
     if (sheetOverlay) {
@@ -296,6 +301,46 @@ function renderShareSheetOverlay(stats) {
       )
       .join('') + eighthTileHtml;
 
+  const bannerHtml = shareSheetBanner
+    ? `
+      <div
+        id="weekly-share-status-banner"
+        data-testid="weekly-share-status-banner"
+        data-banner-mode="${shareSheetBanner.mode}"
+        role="status"
+        aria-live="polite"
+        class="rounded-2xl p-3 bg-[#B8FF2C]/14 dark:bg-[#B8FF2C]/[0.11] border border-[#658C0A]/40 dark:border-[#B8FF2C]/45 flex items-start gap-2.5"
+      >
+        <span class="w-5 h-5 rounded-full bg-[#B8FF2C] text-zinc-950 font-black text-xs inline-flex items-center justify-center shrink-0 mt-0.5" aria-hidden="true">✓</span>
+        <div class="flex-1 min-w-0">
+          <p class="text-xs font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">${shareSheetBanner.message}</p>
+          ${
+            shareSheetBanner.showSaveFallback
+              ? `<div class="mt-2 flex items-center gap-2">
+                   <button
+                     type="button"
+                     data-action="sheet-download-png"
+                     class="px-2.5 py-1 rounded-lg bg-zinc-900 dark:bg-white/15 hover:bg-zinc-800 dark:hover:bg-white/25 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                   >
+                     ${icon('download', 'w-3 h-3 shrink-0')}
+                     <span>Save PNG</span>
+                   </button>
+                 </div>`
+              : ''
+          }
+        </div>
+        <button
+          type="button"
+          data-action="dismiss-share-banner"
+          aria-label="Dismiss share status message"
+          class="w-6 h-6 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-zinc-600 dark:text-zinc-300 inline-flex items-center justify-center shrink-0 cursor-pointer"
+        >
+          ${icon('x', 'w-3.5 h-3.5')}
+        </button>
+      </div>
+    `
+    : `<div id="weekly-share-status-banner" data-testid="weekly-share-status-banner" class="hidden" role="status" aria-live="polite"></div>`;
+
   return `
     <div
       id="weekly-nutricard-share-sheet"
@@ -303,8 +348,8 @@ function renderShareSheetOverlay(stats) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="weekly-share-sheet-title"
-      aria-hidden="true"
-      class="hidden fixed inset-0 z-[70] bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 sm:p-5"
+      aria-hidden="${shareSheetOpen ? 'false' : 'true'}"
+      class="${shareSheetOpen ? '' : 'hidden '}fixed inset-0 z-[70] bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-3 sm:p-5"
     >
       <div
         id="weekly-nutricard-share-sheet-panel"
@@ -319,8 +364,8 @@ function renderShareSheetOverlay(stats) {
             >
               Share Weekly NutriCard
             </h3>
-            <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-              Choose an app — HD card copies automatically for instant paste
+            <p class="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 leading-snug">
+              Mobile shares the PNG directly · On desktop, your HD PNG copies automatically — just press Ctrl+V in the opened app.
             </p>
           </div>
           <button
@@ -336,6 +381,9 @@ function renderShareSheetOverlay(stats) {
         </div>
 
         <div class="p-5 space-y-4">
+          <!-- Persistent Action Status Banner (stays visible when returning from external tab) -->
+          ${bannerHtml}
+
           <!-- Top Link Bar (Android/iOS-style Sharing Link bar) -->
           <div class="flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl bg-zinc-100/90 dark:bg-[#171D2A] border border-zinc-200 dark:border-[#263042]">
             <div class="flex items-center gap-2.5 min-w-0">
@@ -498,8 +546,8 @@ export function renderWeeklyNutriCardModal(state, ui) {
 
         <!-- 2-Column Studio Workspace (Desktop) / Stacked Scroll (Mobile) -->
         <div class="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-          <!-- Left: Live High-DPI Poster Preview Stage -->
-          <div class="lg:col-span-7 relative flex flex-col items-center justify-center px-4 sm:px-8 py-5 sm:py-6 bg-zinc-100/90 dark:bg-[#080B10] border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-[#1D212B]">
+          <!-- Left: Live High-DPI Poster Preview Stage (strictly constrained to viewport so metadata line NEVER clips) -->
+          <div class="lg:col-span-7 relative flex-1 min-h-0 flex flex-col items-center justify-center p-4 sm:p-5 overflow-hidden bg-zinc-100/90 dark:bg-[#080B10] border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-[#1D212B]">
             <div
               id="weekly-nutricard-stage"
               data-testid="weekly-nutricard-stage"
@@ -512,7 +560,7 @@ export function renderWeeklyNutriCardModal(state, ui) {
               data-sample-mode="${studioState.useSampleData ? 'true' : 'false'}"
               data-blob-ready="false"
               data-render-status="rendering"
-              class="relative w-full flex items-center justify-center"
+              class="relative flex-1 min-h-0 w-full flex items-center justify-center"
             >
               <!-- Phone / Feed Frame Wrapper -->
               <div
@@ -526,14 +574,17 @@ export function renderWeeklyNutriCardModal(state, ui) {
                     width="${fmt.width}"
                     height="${fmt.height}"
                     aria-label="Weekly NutriCard HD graphic preview"
-                    class="w-full h-full block"
+                    class="w-full h-full block object-contain"
                   ></canvas>
                 </div>
               </div>
             </div>
 
-            <!-- Quiet Resolution Metadata Bar -->
-            <div class="mt-3.5 flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 font-mono-num">
+            <!-- Quiet Resolution Metadata Bar (always visible & never clipped) -->
+            <div
+              id="weekly-nutricard-meta-bar"
+              class="shrink-0 mt-3 text-center flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-xs text-zinc-500 dark:text-zinc-400 font-mono-num"
+            >
               <span id="weekly-nutricard-format-meta">${fmt.shortLabel}</span>
               <span aria-hidden="true">·</span>
               <span id="weekly-nutricard-res-meta">${fmt.resolutionLabel} px PNG</span>
@@ -749,6 +800,79 @@ function syncShareSheetLinks(root) {
   return { stats, caption, dest };
 }
 
+function updateShareStatusBannerDom(root, bannerObj, onDownloadClick) {
+  shareSheetBanner = bannerObj || null;
+  const el = root.querySelector('#weekly-share-status-banner');
+  if (!el) return;
+
+  if (!shareSheetBanner) {
+    el.className = 'hidden';
+    el.removeAttribute('data-banner-mode');
+    el.innerHTML = '';
+    return;
+  }
+
+  el.className =
+    'rounded-2xl p-3 bg-[#B8FF2C]/14 dark:bg-[#B8FF2C]/[0.11] border border-[#658C0A]/40 dark:border-[#B8FF2C]/45 flex items-start gap-2.5';
+  el.setAttribute('data-banner-mode', shareSheetBanner.mode);
+  el.innerHTML = `
+    <span class="w-5 h-5 rounded-full bg-[#B8FF2C] text-zinc-950 font-black text-xs inline-flex items-center justify-center shrink-0 mt-0.5" aria-hidden="true">✓</span>
+    <div class="flex-1 min-w-0">
+      <p class="text-xs font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">${shareSheetBanner.message}</p>
+      ${
+        shareSheetBanner.showSaveFallback
+          ? `<div class="mt-2 flex items-center gap-2">
+               <button
+                 type="button"
+                 data-action="sheet-banner-download-png"
+                 class="px-2.5 py-1 rounded-lg bg-zinc-900 dark:bg-white/15 hover:bg-zinc-800 dark:hover:bg-white/25 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+               >
+                 ${icon('download', 'w-3 h-3 shrink-0')}
+                 <span>Save PNG</span>
+               </button>
+             </div>`
+          : ''
+      }
+    </div>
+    <button
+      type="button"
+      data-action="dismiss-share-banner"
+      aria-label="Dismiss share status message"
+      class="w-6 h-6 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-zinc-600 dark:text-zinc-300 inline-flex items-center justify-center shrink-0 cursor-pointer"
+    >
+      ${icon('x', 'w-3.5 h-3.5')}
+    </button>
+  `;
+
+  el.querySelector('[data-action="dismiss-share-banner"]')?.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    updateShareStatusBannerDom(root, null, onDownloadClick);
+  });
+
+  if (onDownloadClick) {
+    el.querySelector('[data-action="sheet-banner-download-png"]')?.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      onDownloadClick();
+    });
+  }
+}
+
+function openExternalShareUrl(url, isMailto = false) {
+  if (!url || typeof document === 'undefined') return;
+  const link = document.createElement('a');
+  link.href = url;
+  if (!isMailto) {
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+  }
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 function openShareSheet(root) {
   const overlay = root.querySelector('#weekly-nutricard-share-sheet');
   if (!overlay) return;
@@ -760,10 +884,12 @@ function openShareSheet(root) {
 
 function closeShareSheet(root) {
   shareSheetOpen = false;
+  shareSheetBanner = null;
   const overlay = root.querySelector('#weekly-nutricard-share-sheet');
   if (!overlay) return;
   overlay.classList.add('hidden');
   overlay.setAttribute('aria-hidden', 'true');
+  updateShareStatusBannerDom(root, null);
 }
 
 async function redrawWeeklyCardCanvasInPlace(root) {
@@ -914,16 +1040,31 @@ export function bindWeeklyNutriCardModalEvents(root) {
     btn.addEventListener('click', () => closeWeeklyNutriCardModal())
   );
 
-  // Share Sheet overlay backdrop & close button
+  // Share Sheet overlay backdrop & close button (strictly click-only; zero hover/blur/auto-close)
   const shareSheetOverlay = root.querySelector('#weekly-nutricard-share-sheet');
+  const shareSheetPanel = root.querySelector('#weekly-nutricard-share-sheet-panel');
+  shareSheetPanel?.addEventListener('click', (e) => {
+    // Keep clicks inside the sheet from ever reaching outer backdrops
+    e.stopPropagation();
+  });
   shareSheetOverlay?.addEventListener('click', (e) => {
-    if (e.target === shareSheetOverlay) {
+    e.stopPropagation();
+    if (e.target === e.currentTarget) {
       closeShareSheet(root);
     }
   });
   root.querySelectorAll('[data-action="close-weekly-share-sheet"]').forEach((btn) =>
-    btn.addEventListener('click', () => closeShareSheet(root))
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeShareSheet(root);
+    })
   );
+  root.querySelector('[data-action="dismiss-share-banner"]')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    updateShareStatusBannerDom(root, null);
+  });
 
   // Format switch buttons (Story 9:16 | Post 4:5)
   root.querySelectorAll('[data-card-format-btn]').forEach((btn) =>
@@ -1067,6 +1208,8 @@ export function bindWeeklyNutriCardModalEvents(root) {
 
   // Share Sheet: Copy Card Image utility button
   root.querySelector('[data-action="sheet-copy-image"]')?.addEventListener('click', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
     const btn = e.currentTarget;
     const asset =
       cachedPngAsset?.seq === renderSeq && cachedPngAsset.blob
@@ -1079,7 +1222,16 @@ export function bindWeeklyNutriCardModalEvents(root) {
 
     const res = await copyPngBlobToClipboard(asset.blob);
     if (res.ok) {
-      showToast('Card image copied! Press Ctrl+V in any chat to paste.');
+      updateShareStatusBannerDom(
+        root,
+        buildDesktopShareBannerCopy({
+          appName: 'any post or chat',
+          clipboardCopied: true,
+          downloaded: false,
+        }),
+        handleDownloadPng
+      );
+      showToast('HD Card PNG copied! Press Ctrl + V to paste.');
       const span = btn?.querySelector('span');
       if (span) {
         const prev = span.textContent;
@@ -1091,21 +1243,40 @@ export function bindWeeklyNutriCardModalEvents(root) {
     } else {
       // Graceful fallback when browser/iframe restricts ClipboardItem image writes
       triggerBlobDownload(asset.blob, asset.filename);
-      showToast('HD PNG saved — ready to drag or upload directly!');
+      updateShareStatusBannerDom(
+        root,
+        buildDesktopShareBannerCopy({
+          appName: 'your social app',
+          clipboardCopied: false,
+          downloaded: true,
+        }),
+        handleDownloadPng
+      );
+      showToast('HD PNG saved — upload directly in your app!');
     }
   });
 
   // Share Sheet: Save PNG & Copy Full Caption utility buttons
-  root
-    .querySelector('[data-action="sheet-download-png"]')
-    ?.addEventListener('click', handleDownloadPng);
+  root.querySelectorAll('[data-action="sheet-download-png"]').forEach((btn) =>
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      handleDownloadPng();
+    })
+  );
 
   root
     .querySelector('[data-action="sheet-copy-caption"]')
-    ?.addEventListener('click', (e) => handleCopyCaption(e.currentTarget, 'Full caption copied!'));
+    ?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      handleCopyCaption(e.currentTarget, 'Full caption copied!');
+    });
 
   // Share Sheet: Optional System Share button (strictly non-Windows mobile/macOS Safari only)
-  root.querySelector('[data-share-system="true"]')?.addEventListener('click', async () => {
+  root.querySelector('[data-share-system="true"]')?.addEventListener('click', async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
     const asset =
       cachedPngAsset?.seq === renderSeq && cachedPngAsset.blob
         ? cachedPngAsset
@@ -1139,88 +1310,73 @@ export function bindWeeklyNutriCardModalEvents(root) {
   });
 
   // Share Sheet: App Suggestion Tiles (WhatsApp, Facebook, Instagram, Messenger, LinkedIn, X, Telegram, Email)
-  // Uses native <a target="_blank" rel="noopener noreferrer"> so popup blockers & iframe constraints never block navigation,
-  // while immediately using the pre-cached HD PNG blob + helpful toast guidance.
+  // CRITICAL ORDERING:
+  //   1) preventDefault() so the external tab does NOT steal focus before clipboard write completes!
+  //   2) AWAIT navigator.clipboard.write([ClipboardItem({ 'image/png': blob })]) while this tab still has focus.
+  //   3) Download PNG fallback if clipboard copy was blocked (or for Instagram / Email file upload).
+  //   4) Show persistent in-sheet status banner (survives tab-switching!).
+  //   5) Open the target app in a new tab cleanly AFTER copy/save finishes.
+  const APP_LABELS = {
+    whatsapp: 'WhatsApp',
+    facebook: 'Facebook',
+    instagram: 'Instagram',
+    messenger: 'Messenger',
+    linkedin: 'LinkedIn',
+    x: 'X',
+    telegram: 'Telegram',
+    email: 'Email',
+  };
+
   root.querySelectorAll('[data-share-app]').forEach((anchor) =>
-    anchor.addEventListener('click', async () => {
+    anchor.addEventListener('click', async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+
       const appId = anchor.getAttribute('data-share-app');
-      const { caption } = syncShareSheetLinks(root);
+      const appName = APP_LABELS[appId] || 'the opened app';
+      const { dest } = syncShareSheetLinks(root);
+      const targetUrl = dest.links[appId] || anchor.getAttribute('href');
       const asset =
         cachedPngAsset?.seq === renderSeq && cachedPngAsset.blob
           ? cachedPngAsset
           : await getReadyPngAsset(root);
 
+      let clipboardCopied = false;
+      let downloaded = false;
+
       if (appId === 'instagram') {
-        if (asset?.blob) triggerBlobDownload(asset.blob, asset.filename);
-        await copyTextToClipboard(caption);
-        showToast('HD Story PNG saved & caption copied — upload directly to Instagram!');
-        return;
-      }
-
-      if (appId === 'facebook') {
-        if (asset?.blob) triggerBlobDownload(asset.blob, asset.filename);
-        await copyTextToClipboard(caption);
-        showToast('HD PNG saved & caption copied — upload your NutriCard on Facebook!');
-        return;
-      }
-
-      if (appId === 'whatsapp') {
-        const imgCopy = asset?.blob ? await copyPngBlobToClipboard(asset.blob) : { ok: false };
-        showToast(
-          imgCopy.ok
-            ? 'Card image copied! Press Ctrl+V in WhatsApp to attach.'
-            : 'Opening WhatsApp — use Save PNG to attach your HD card!'
-        );
-        return;
-      }
-
-      if (appId === 'messenger') {
-        const imgCopy = asset?.blob ? await copyPngBlobToClipboard(asset.blob) : { ok: false };
-        showToast(
-          imgCopy.ok
-            ? 'Card image copied! Press Ctrl+V in Messenger to attach.'
-            : 'Opening Messenger — use Save PNG to attach your HD card!'
-        );
-        return;
-      }
-
-      if (appId === 'linkedin') {
-        const imgCopy = asset?.blob ? await copyPngBlobToClipboard(asset.blob) : { ok: false };
-        if (!imgCopy.ok && asset?.blob) {
+        // Instagram web upload requires a file, while also trying image copy for convenience
+        if (asset?.blob) {
           triggerBlobDownload(asset.blob, asset.filename);
+          downloaded = true;
         }
-        showToast(
-          imgCopy.ok
-            ? 'Card image copied! Press Ctrl+V in LinkedIn to attach.'
-            : 'HD PNG saved — attach your NutriCard on LinkedIn!'
-        );
-        return;
+      } else if (appId === 'email') {
+        if (asset?.blob) {
+          triggerBlobDownload(asset.blob, asset.filename);
+          downloaded = true;
+        }
+      } else {
+        // Facebook, WhatsApp, Telegram, Messenger, LinkedIn, X:
+        // Copy HD PNG image to clipboard FIRST while document is focused so Ctrl+V pastes the real card image!
+        if (asset?.blob) {
+          const imgCopy = await copyPngBlobToClipboard(asset.blob);
+          clipboardCopied = imgCopy.ok;
+          if (!clipboardCopied) {
+            triggerBlobDownload(asset.blob, asset.filename);
+            downloaded = true;
+          }
+        }
       }
 
-      if (appId === 'x') {
-        const imgCopy = asset?.blob ? await copyPngBlobToClipboard(asset.blob) : { ok: false };
-        showToast(
-          imgCopy.ok
-            ? 'Card image copied! Press Ctrl+V on X to attach.'
-            : 'Opening X — use Save PNG to attach your HD card!'
-        );
-        return;
-      }
+      const banner = buildDesktopShareBannerCopy({
+        appName,
+        clipboardCopied,
+        downloaded,
+      });
+      updateShareStatusBannerDom(root, banner, handleDownloadPng);
 
-      if (appId === 'telegram') {
-        const imgCopy = asset?.blob ? await copyPngBlobToClipboard(asset.blob) : { ok: false };
-        showToast(
-          imgCopy.ok
-            ? 'Card image copied! Press Ctrl+V in Telegram to attach.'
-            : 'Opening Telegram — use Save PNG to attach your HD card!'
-        );
-        return;
-      }
-
-      if (appId === 'email') {
-        if (asset?.blob) triggerBlobDownload(asset.blob, asset.filename);
-        showToast('Opening Email & saved HD PNG so you can attach it!');
-      }
+      // Open external app AFTER clipboard copy / download & persistent banner are complete
+      openExternalShareUrl(targetUrl, appId === 'email');
     })
   );
 }
