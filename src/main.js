@@ -9,7 +9,10 @@ import {
 } from './components/modals.js';
 import { closeRecipeItemsModal } from './components/recipeItemsModal.js';
 import { closeMealDatePicker } from './components/mealActionStrip.js';
-import { closeWeeklyNutriCardModal } from './components/weeklyNutriCardModal.js';
+import {
+  closeWeeklyNutriCardModal,
+  closeWeeklyShareSheetIfOpen,
+} from './components/weeklyNutriCardModal.js';
 import { renderHomeView, bindHomeViewEvents } from './views/homeView.js';
 import { renderCalculatorView, bindCalculatorViewEvents } from './views/calculatorView.js';
 import {
@@ -276,6 +279,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     const ui = store.getUI();
     if (ui.weeklyCardModalOpen) {
+      if (closeWeeklyShareSheetIfOpen()) return;
       closeWeeklyNutriCardModal();
       return;
     }
