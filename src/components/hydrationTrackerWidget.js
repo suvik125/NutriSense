@@ -61,8 +61,8 @@ export function renderHydrationTrackerWidget(state) {
   const isDocHidden = typeof document !== 'undefined' && document.hidden;
 
   const cardSurfaceClass = isGoalReached
-    ? 'border-cyan-400/55 dark:border-cyan-400/45 shadow-[0_0_26px_rgba(34,211,238,0.18),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_0_26px_rgba(34,211,238,0.18),inset_0_1px_0_rgba(255,255,255,0.12)]'
-    : 'border-zinc-200/90 dark:border-white/10 shadow-[0_6px_24px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)]';
+    ? 'border-cyan-400/35 dark:border-cyan-400/25 shadow-[0_0_24px_rgba(34,211,238,0.12),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_0_24px_rgba(34,211,238,0.10),inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-18px_28px_rgba(0,0,0,0.35)]'
+    : 'border-zinc-200/90 dark:border-white/10 shadow-[0_6px_24px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.75)] dark:shadow-[0_12px_32px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08),inset_0_-18px_28px_rgba(0,0,0,0.35)]';
 
   const segmentsHtml = Array.from({ length: targetGlasses }, (_, idx) => {
     const glassNum = idx + 1;
@@ -76,8 +76,8 @@ export function renderHydrationTrackerWidget(state) {
         aria-label="Set daily hydration to ${glassNum} of ${targetGlasses} glasses (${mlMark} ml)"
         class="flex-1 h-2 rounded-full transition-all duration-200 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
           filled
-            ? 'bg-gradient-to-r from-cyan-400 to-sky-300 shadow-[0_0_8px_rgba(56,189,248,0.45)]'
-            : 'bg-zinc-900/12 dark:bg-white/12 hover:bg-sky-400/40 dark:hover:bg-sky-300/30'
+            ? 'bg-gradient-to-r from-cyan-400 to-teal-300 shadow-[0_0_8px_rgba(34,211,238,0.45)]'
+            : 'bg-zinc-900/14 dark:bg-white/12 hover:bg-sky-400/40 dark:hover:bg-cyan-300/30'
         }"
       ></button>
     `;
@@ -119,16 +119,21 @@ export function renderHydrationTrackerWidget(state) {
       data-paused="${isDocHidden ? 'true' : 'false'}"
       data-wave-energy="0.00"
       data-active-bubbles="0"
-      class="relative overflow-hidden rounded-2xl bg-white dark:bg-[#0B0F14] border ${cardSurfaceClass} transition-all duration-500"
+      data-visual-fill-pct="0"
+      class="relative overflow-hidden rounded-2xl bg-white dark:bg-[#0C1016] border ${cardSurfaceClass} transition-all duration-500"
     >
-      <!-- Upper Obsidian Glass Vessel with 2D Spring-Column Fluid Physics Canvas -->
+      <!-- Upper Smoked Obsidian Glass Vessel with 72-Column 2D Fluid Physics Canvas -->
       <div
         id="planner-hydration-vessel"
         class="relative overflow-hidden sm:min-h-[112px] flex flex-col justify-center"
       >
-        <!-- Subtle top inner glass highlight reflection -->
+        <!-- Subtle top inner glass highlight + architectural diagonal glass sheen -->
         <div
-          class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/35 dark:via-white/15 to-transparent z-[1]"
+          class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/40 dark:via-white/12 to-transparent z-[2]"
+          aria-hidden="true"
+        ></div>
+        <div
+          class="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.03] via-transparent to-transparent z-[1]"
           aria-hidden="true"
         ></div>
 
@@ -143,13 +148,13 @@ export function renderHydrationTrackerWidget(state) {
         <!-- Foreground Interactive Content (always crisp & high-contrast on z-10) -->
         <div class="relative z-10 px-4 sm:px-5 py-4 space-y-3.5">
           <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <!-- Left Cluster: Droplet + Aligned Stats & Frosted Personalized Breakdown Pill -->
+            <!-- Left Cluster: Droplet + Aligned Stats & Frosted Dark-Glass Pills -->
             <div class="flex items-start gap-2.5 sm:gap-3 min-w-0">
               <span
-                class="mt-0.5 w-8 h-8 rounded-xl flex items-center justify-center shrink-0 backdrop-blur-sm transition-colors duration-300 ${
+                class="mt-0.5 w-8 h-8 rounded-xl flex items-center justify-center shrink-0 backdrop-blur-md transition-colors duration-300 ${
                   isGoalReached
-                    ? 'bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 border border-cyan-400/45'
-                    : 'bg-sky-500/12 dark:bg-[#0B1117]/60 text-sky-700 dark:text-sky-300 border border-sky-400/30 dark:border-sky-300/25'
+                    ? 'bg-cyan-500/15 dark:bg-[#081018]/70 text-cyan-700 dark:text-cyan-300 border border-cyan-500/35 dark:border-cyan-300/25'
+                    : 'bg-sky-500/12 dark:bg-[#081018]/70 text-sky-700 dark:text-sky-300 border border-sky-400/30 dark:border-cyan-300/20'
                 }"
               >
                 ${icon('droplet', 'w-4 h-4')}
@@ -168,15 +173,15 @@ export function renderHydrationTrackerWidget(state) {
 
                   <span
                     data-planner-hydration-ml
-                    class="font-mono-num tabular-nums text-xs font-medium text-zinc-700 dark:text-zinc-200"
+                    class="font-mono-num tabular-nums text-xs font-medium text-zinc-700 dark:text-slate-200"
                   >(${currentMl.toLocaleString()} / ${targetMl.toLocaleString()} ml · ${pct}%)</span>
 
                   ${
                     isGoalReached
                       ? `<span
                           data-testid="hydration-goal-badge"
-                          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 dark:bg-cyan-500/15 text-emerald-800 dark:text-cyan-200 border border-emerald-500/35 dark:border-cyan-400/40 backdrop-blur-sm whitespace-nowrap"
-                        >${icon('check', 'w-3 h-3')}<span>Goal Reached · Well Hydrated</span></span>`
+                          class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white/85 dark:bg-[#081018]/70 text-emerald-800 dark:text-cyan-200 border border-emerald-500/35 dark:border-cyan-300/25 backdrop-blur-md whitespace-nowrap"
+                        >${icon('check', 'w-3 h-3 text-emerald-600 dark:text-cyan-300')}<span>Goal Reached · Well Hydrated</span></span>`
                       : ''
                   }
                 </div>
@@ -188,7 +193,7 @@ export function renderHydrationTrackerWidget(state) {
                     data-action="toggle-hydration-breakdown"
                     aria-expanded="${breakdownExpanded ? 'true' : 'false'}"
                     aria-controls="planner-hydration-breakdown"
-                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/80 dark:bg-[#0B1117]/65 backdrop-blur-md text-sky-800 dark:text-sky-200 border border-sky-400/40 dark:border-sky-300/25 hover:border-sky-500 dark:hover:border-sky-300/50 transition-colors cursor-pointer whitespace-nowrap"
+                    class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/85 dark:bg-[#081018]/70 backdrop-blur-md text-sky-800 dark:text-cyan-100 border border-sky-400/40 dark:border-cyan-300/25 hover:border-sky-500 dark:hover:border-cyan-300/45 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <span>Personalized · Why ${plan.targetLiters}L?</span>
                     ${icon('info', 'w-3.5 h-3.5 shrink-0')}
@@ -201,7 +206,7 @@ export function renderHydrationTrackerWidget(state) {
                     plan.symptomBadgeText
                       ? `<span
                           data-testid="hydration-symptom-boost"
-                          class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/15 dark:bg-amber-500/15 backdrop-blur-sm text-amber-800 dark:text-amber-300 border border-amber-500/35 whitespace-nowrap"
+                          class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50/90 dark:bg-[#1B150A]/75 backdrop-blur-md text-amber-800 dark:text-amber-300 border border-amber-500/35 whitespace-nowrap"
                         >${esc(plan.symptomBadgeText)}</span>`
                       : ''
                   }
@@ -245,8 +250,8 @@ export function renderHydrationTrackerWidget(state) {
                 ${glasses <= 0 ? 'disabled' : ''}
                 class="w-9 h-9 rounded-full flex items-center justify-center border backdrop-blur-md transition-all duration-150 ${
                   glasses <= 0
-                    ? 'border-zinc-200/80 dark:border-white/10 text-zinc-400 dark:text-zinc-600 cursor-not-allowed bg-white/50 dark:bg-[#0B1117]/40'
-                    : 'border-zinc-300/90 dark:border-white/15 bg-white/85 dark:bg-[#0B1117]/70 text-zinc-800 dark:text-zinc-100 hover:border-sky-400 hover:text-sky-600 dark:hover:text-cyan-300 active:scale-95 cursor-pointer'
+                    ? 'border-zinc-200/80 dark:border-white/10 text-zinc-400 dark:text-zinc-600 cursor-not-allowed bg-white/50 dark:bg-[#081018]/45'
+                    : 'border-zinc-300/90 dark:border-white/15 bg-white/85 dark:bg-[#081018]/70 text-zinc-800 dark:text-slate-100 hover:border-sky-400 hover:text-sky-600 dark:hover:text-cyan-300 active:scale-95 cursor-pointer'
                 }"
               >
                 ${icon('minus', 'w-4 h-4')}
@@ -255,7 +260,7 @@ export function renderHydrationTrackerWidget(state) {
               <button
                 type="button"
                 data-action="planner-add-water"
-                class="min-h-[38px] px-3.5 py-1.5 rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] active:scale-95 text-zinc-950 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.18)] dark:shadow-[0_4px_14px_rgba(0,0,0,0.38)] transition-all duration-150 cursor-pointer whitespace-nowrap"
+                class="min-h-[38px] px-3.5 py-1.5 rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] active:scale-95 text-zinc-950 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-[0_4px_14px_rgba(0,0,0,0.22)] dark:shadow-[0_6px_18px_rgba(0,0,0,0.45)] transition-all duration-150 cursor-pointer whitespace-nowrap"
               >
                 ${icon('plus', 'w-3.5 h-3.5')}
                 <span>+1 Glass</span>
@@ -265,14 +270,14 @@ export function renderHydrationTrackerWidget(state) {
                 type="button"
                 data-action="planner-add-bottle"
                 title="Add 1 bottle (500 ml / 2 glasses)"
-                class="min-h-[38px] px-3 py-1.5 rounded-full bg-white/85 dark:bg-[#0F1722]/75 hover:bg-sky-50 dark:hover:bg-sky-500/20 active:scale-95 text-zinc-800 dark:text-sky-100 border border-zinc-300/85 dark:border-sky-300/25 text-xs font-bold inline-flex items-center gap-1.5 backdrop-blur-md transition-all duration-150 cursor-pointer whitespace-nowrap"
+                class="min-h-[38px] px-3 py-1.5 rounded-full bg-white/85 dark:bg-[#081018]/75 hover:bg-sky-50 dark:hover:bg-[#0D1A26]/85 active:scale-95 text-zinc-800 dark:text-slate-100 border border-zinc-300/85 dark:border-cyan-300/25 text-xs font-bold inline-flex items-center gap-1.5 backdrop-blur-md transition-all duration-150 cursor-pointer whitespace-nowrap"
               >
                 ${icon('bottle', 'w-3.5 h-3.5 text-sky-600 dark:text-cyan-300')}
                 <span>+Bottle (500ml)</span>
               </button>
 
               <div class="flex flex-wrap items-center gap-2 pl-0.5 sm:pl-1.5">
-                <label class="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-zinc-800 dark:text-zinc-100 whitespace-nowrap select-none">
+                <label class="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-zinc-800 dark:text-slate-100 dark:[text-shadow:0_1px_2px_rgba(0,0,0,0.55)] whitespace-nowrap select-none">
                   <input
                     type="checkbox"
                     data-planner-hydration-interval
@@ -286,7 +291,7 @@ export function renderHydrationTrackerWidget(state) {
                     ? `<span
                         id="planner-hydration-countdown"
                         data-testid="hydration-countdown"
-                        class="font-mono-num tabular-nums text-[11px] font-semibold text-sky-800 dark:text-cyan-300 whitespace-nowrap"
+                        class="font-mono-num tabular-nums text-[11px] font-semibold text-sky-800 dark:text-cyan-200 dark:[text-shadow:0_1px_2px_rgba(0,0,0,0.55)] whitespace-nowrap"
                       >· ${esc(countdownText)}</span>`
                     : ''
                 }
@@ -294,9 +299,9 @@ export function renderHydrationTrackerWidget(state) {
             </div>
           </div>
 
-          <!-- Adaptive Interactive Segmented Glass Track inside Frosted Dark Glass Rail -->
+          <!-- Adaptive Interactive Segmented Glass Track inside Dark Smoked-Glass Container -->
           <div
-            class="p-1 rounded-full bg-zinc-900/[0.07] dark:bg-black/25 backdrop-blur-xs border border-zinc-900/10 dark:border-white/10 flex items-center gap-1 sm:gap-1.5"
+            class="px-2 py-1 rounded-full bg-zinc-900/[0.08] dark:bg-[#070B10]/55 backdrop-blur-sm border border-zinc-900/10 dark:border-white/10 flex items-center gap-1 sm:gap-1.5"
             role="group"
             aria-label="Daily water glass progress (${glasses} of ${targetGlasses} glasses)"
           >

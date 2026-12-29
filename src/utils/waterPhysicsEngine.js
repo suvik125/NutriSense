@@ -1,15 +1,26 @@
 // src/utils/waterPhysicsEngine.js
-// Pure 1D shallow-water spring-column fluid simulation + rising micro-bubble physics
-// + DPR-scaled HTML5 Canvas renderer for NutriSense's Obsidian Glass Daily Hydration card.
+// Refined 72-column 1D shallow-water spring-column fluid simulation + hollow glass micro-bubbles
+// + smoky obsidian-glass DPR-scaled HTML5 Canvas renderer for NutriSense's Daily Hydration card.
 
-export const WATER_COLUMN_COUNT = 64;
-export const WATER_SPRING_TENSION = 0.022;
-export const WATER_SPRING_DAMPING = 0.032;
-export const WATER_WAVE_SPREAD = 0.18;
+export const WATER_COLUMN_COUNT = 72;
+export const WATER_SPRING_TENSION = 0.032;
+export const WATER_SPRING_DAMPING = 0.045;
+export const WATER_WAVE_SPREAD = 0.19;
 export const WATER_PROPAGATION_PASSES = 5;
+
+// Map 0%..100% daily hydration onto 5%..78% visual height inside the card vessel
+// so 100% goal leaves ~22% calm obsidian glass headroom at the top.
+export const WATER_VISUAL_MIN_FRAC = 0.05;
+export const WATER_VISUAL_MAX_FRAC = 0.78;
+export const BUBBLE_POP_DURATION_SEC = 0.18;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
+}
+
+export function mapFillPctToVisualHeightFrac(fillPct) {
+  const pct = clamp(Number(fillPct) || 0, 0, 100);
+  return WATER_VISUAL_MIN_FRAC + (pct / 100) * (WATER_VISUAL_MAX_FRAC - WATER_VISUAL_MIN_FRAC);
 }
 
 export class WaterFluidSimulation {
@@ -33,6 +44,7 @@ export class WaterFluidSimulation {
 
     this.isGoalReached = this.targetFillPct >= 100;
     this.time = 0;
+    this.surfaceRefHeightPx = 116;
     this.bubbles = [];
     this.pops = [];
     this.ambientBubbleCooldown = 0;
@@ -50,11 +62,17 @@ export class WaterFluidSimulation {
     }
   }
 
+  setReferenceHeightPx(heightPx) {
+    if (Number.isFinite(heightPx) && heightPx >= 40) {
+      this.surfaceRefHeightPx = heightPx;
+    }
+  }
+
   /**
    * Injects a smooth Gaussian-weighted vertical velocity impulse across neighboring columns.
-   * normalizedX in [0, 1], strength > 0 pushes downward (like a pour), < 0 lifts upward.
+   * normalizedX in [0, 1], strength > 0 pushes downward (pour), < 0 lifts upward.
    */
-  splashAt(normalizedX, strength, radiusColumns = 3) {
+  splashAt(normalizedX, strength, radiusColumns = 3, maxVelocity = 16) {
     const n = this.columnCount;
     const center = clamp(Math.round(normalizedX * (n - 1)), 0, n - 1);
     const span = Math.max(1, Math.round(radiusColumns));
@@ -65,89 +83,111 @@ export class WaterFluidSimulation {
       const weight = falloff * falloff;
       this.columns[idx].velocity = clamp(
         this.columns[idx].velocity + strength * weight,
-        -26,
-        26
+        -maxVelocity,
+        maxVelocity
       );
     }
   }
 
   /**
-   * Spawns translucent rising micro-bubbles inside the water volume.
+   * Spawns translucent hollow glass micro-bubbles strictly inside the water volume.
    */
   spawnBubbles(count, { centerX = 0.78, spreadX = 0.2, speedScale = 1, ambient = false } = {}) {
-    const maxTotal = 56;
+    const maxTotal = 46;
     const toAdd = Math.min(count, Math.max(0, maxTotal - this.bubbles.length));
+    const visualFrac = mapFillPctToVisualHeightFrac(this.currentFillPct);
+    const maxSpawnYNorm = Math.max(0.02, visualFrac * 0.55);
+
     for (let i = 0; i < toAdd; i += 1) {
       const xNorm = ambient
         ? 0.05 + Math.random() * 0.9
         : clamp(centerX + (Math.random() - 0.5) * spreadX, 0.04, 0.96);
+      // Hollow glass bubble radii: 1.4px - 3.8px
       const radius = ambient
-        ? 1.2 + Math.random() * 1.8
-        : 1.2 + Math.random() * 2.2; // 1.2px - 3.4px
-      // yNorm: 0 is bottom of card, 1 is top of card
-      const maxStartDepth = Math.max(0.06, (this.currentFillPct / 100) * 0.65);
+        ? 1.4 + Math.random() * 1.9
+        : 1.4 + Math.random() * 2.4;
+      // yNorm: 0 is bottom of vessel, 1 is top of vessel
       const yNorm = ambient
-        ? 0.02 + Math.random() * 0.08
-        : 0.04 + Math.random() * maxStartDepth;
+        ? 0.015 + Math.random() * Math.min(0.06, maxSpawnYNorm)
+        : 0.02 + Math.random() * maxSpawnYNorm;
       this.bubbles.push({
         xNorm,
         yNorm,
         radius,
-        riseSpeed: (0.14 + Math.random() * 0.16) * speedScale, // normalized height/sec
+        riseSpeed: (0.12 + Math.random() * 0.14) * speedScale,
         wobblePhase: Math.random() * Math.PI * 2,
-        wobbleFreq: 2.2 + Math.random() * 2.4,
-        wobbleAmp: 0.003 + Math.random() * 0.006,
-        opacity: ambient ? 0.34 + Math.random() * 0.32 : 0.45 + Math.random() * 0.38,
+        wobbleFreq: 2.0 + Math.random() * 2.2,
+        wobbleAmp: 0.0028 + Math.random() * 0.0052,
+        alpha: ambient ? 0.65 + Math.random() * 0.3 : 0.75 + Math.random() * 0.25,
         ambient,
       });
     }
   }
 
   /**
-   * Tactile pour splash for +1 Glass, +Bottle (500ml), or gentle calm settle for Undo.
+   * Tactile pour splash for +1 Glass (10–13px), +Bottle (12–16px), or calm settle for Undo.
    */
   triggerPour(kind = 'glass') {
     if (kind === 'bottle') {
-      // Richer double-wave pour impulse near +Bottle / +1 Glass cluster
-      this.splashAt(0.78, 9.6, 4);
-      this.splashAt(0.84, 6.2, 3);
-      this.splashAt(0.71, -2.4, 2);
-      this.spawnBubbles(25, { centerX: 0.79, spreadX: 0.24, speedScale: 1.18 });
+      this.splashAt(0.78, 8.8, 3, 15);
+      this.splashAt(0.84, 5.4, 3, 14);
+      this.splashAt(0.71, -2.0, 2, 12);
+      this.spawnBubbles(24, { centerX: 0.79, spreadX: 0.24, speedScale: 1.15 });
       return;
     }
     if (kind === 'undo') {
-      // Gentle calm settle ripple across the center-right
-      this.splashAt(0.68, -2.6, 5);
-      this.splashAt(0.32, 1.4, 4);
+      this.splashAt(0.68, -2.2, 4, 8);
+      this.splashAt(0.34, 1.1, 4, 8);
       return;
     }
-    // Default: +1 Glass pour at ~78% width sending a real wave rolling left
-    this.splashAt(0.78, 7.2, 3);
-    this.splashAt(0.73, -1.6, 2);
+    // +1 Glass crisp water pour near 78% width
+    this.splashAt(0.78, 6.4, 3, 13);
+    this.splashAt(0.73, -1.4, 2, 11);
     this.spawnBubbles(14, { centerX: 0.78, spreadX: 0.18, speedScale: 1.0 });
   }
 
   /**
-   * Delicate interactive hover ripple proportional to horizontal pointer speed.
+   * Calm, classy interactive hover ripple capped tightly to ~4px–7px amplitude.
    */
   disturbPointer(normalizedX, pointerSpeedPxPerSec) {
-    const speedNorm = clamp(Math.abs(pointerSpeedPxPerSec) / 900, 0, 1);
+    const speedNorm = clamp(Math.abs(pointerSpeedPxPerSec) / 950, 0, 1);
     if (speedNorm < 0.03) return;
     const direction = pointerSpeedPxPerSec >= 0 ? 1 : -1;
-    const impulse = (0.55 + speedNorm * 2.15) * direction;
-    this.splashAt(normalizedX, impulse, 2);
+    const impulse = (0.45 + speedNorm * 1.95) * direction;
+    this.splashAt(normalizedX, impulse, 2, 6.5);
   }
 
   /**
-   * Returns current surface height offset (px) at normalized x in [0, 1].
+   * Returns current surface vertical displacement (px) at normalized x in [0, 1],
+   * including subtle dual-frequency micro-ripples during active wave motion.
    */
   sampleSurfaceOffsetPx(normalizedX) {
     const n = this.columnCount;
     const exact = clamp(normalizedX, 0, 1) * (n - 1);
     const i0 = Math.floor(exact);
     const i1 = Math.min(n - 1, i0 + 1);
-    const t = exact - i0;
-    return this.columns[i0].height * (1 - t) + this.columns[i1].height * t;
+    const frac = exact - i0;
+    const baseOffset = this.columns[i0].height * (1 - frac) + this.columns[i1].height * frac;
+
+    // Subtle dual-frequency micro-ripple shimmer that scales smoothly with live motion
+    const motionLevel = clamp(this.getWaveEnergy() / 48, 0.12, 1.0);
+    const t = this.time;
+    const microRipple =
+      (Math.sin(normalizedX * Math.PI * 11 - t * 4.4) * 0.45 +
+        Math.cos(normalizedX * Math.PI * 19 + t * 5.8) * 0.25) *
+      motionLevel;
+
+    return clamp(baseOffset + microRipple, -16, 16);
+  }
+
+  /**
+   * Returns exact live wave surface Y coordinate in canvas CSS pixels at normalizedX.
+   */
+  getWaveY(normalizedX, canvasHeight = this.surfaceRefHeightPx) {
+    const h = Math.max(40, canvasHeight);
+    const visualFrac = mapFillPctToVisualHeightFrac(this.currentFillPct);
+    const baseSurfaceY = h * (1 - visualFrac);
+    return clamp(baseSurfaceY + this.sampleSurfaceOffsetPx(normalizedX), 6, h - 2);
   }
 
   /**
@@ -162,42 +202,41 @@ export class WaterFluidSimulation {
   }
 
   /**
-   * Advances spring-column wave physics, fill-level spring, ambient swell, and bubbles.
-   * dtSec is clamped to avoid instability on slow frames or tab switches.
+   * Advances 72-column crisp water physics, fill interpolation, ambient swell, and hollow bubbles.
    */
   step(dtSec = 1 / 60) {
     const dt = clamp(Number(dtSec) || 1 / 60, 0.001, 0.05);
-    const stepScale = dt * 60; // normalized to 60fps reference constants
+    const stepScale = dt * 60;
     this.time += dt;
 
-    // 1. Smooth spring interpolation for base fill level (weighty rise/lower with gentle settle)
+    // 1. Smooth spring interpolation for base fill level with subtle natural settle
     const fillDiff = this.targetFillPct - this.currentFillPct;
-    const fillAccel = fillDiff * 0.095;
-    this.fillVelocity = (this.fillVelocity + fillAccel * stepScale) * Math.pow(0.78, stepScale);
-    this.currentFillPct = clamp(this.currentFillPct + this.fillVelocity * stepScale, -2, 104);
+    const fillAccel = fillDiff * 0.105;
+    this.fillVelocity = (this.fillVelocity + fillAccel * stepScale) * Math.pow(0.76, stepScale);
+    this.currentFillPct = clamp(this.currentFillPct + this.fillVelocity * stepScale, 0, 100);
     if (Math.abs(fillDiff) < 0.04 && Math.abs(this.fillVelocity) < 0.04) {
       this.currentFillPct = this.targetFillPct;
       this.fillVelocity = 0;
     }
 
-    // 2. Gentle continuous organic ambient micro-swell (water breathes calmly at rest)
+    // 2. Calm resting ambient micro-swell (capped naturally around 1.5px–3px)
     const n = this.columnCount;
     const t = this.time;
-    const ambientAmp = this.currentFillPct < 2 ? 0.014 : 0.028;
+    const ambientForce = this.currentFillPct < 2 ? 0.014 : 0.026;
     for (let i = 0; i < n; i += 1) {
       const col = this.columns[i];
       const u = i / (n - 1);
       const microSwell =
-        (Math.sin(u * Math.PI * 3.2 - t * 1.45) * 0.6 +
-          Math.cos(u * Math.PI * 5.4 + t * 1.95) * 0.4) *
-        ambientAmp;
+        (Math.sin(u * Math.PI * 3.4 - t * 1.65) * 0.58 +
+          Math.cos(u * Math.PI * 6.2 + t * 2.25) * 0.42) *
+        ambientForce;
       const force = -this.tension * col.height - this.damping * col.velocity + microSwell;
       col.velocity += force * stepScale;
       col.height += col.velocity * stepScale;
     }
 
-    // 3. Neighbor wave propagation with soft glass-wall reflections (4–6 passes per frame)
-    const spreadStep = this.spread * Math.min(1.25, stepScale);
+    // 3. Neighbor wave propagation with soft reflective glass boundaries
+    const spreadStep = this.spread * Math.min(1.2, stepScale);
     for (let pass = 0; pass < this.passes; pass += 1) {
       for (let i = 0; i < n; i += 1) {
         if (i > 0) {
@@ -217,45 +256,45 @@ export class WaterFluidSimulation {
         if (i < n - 1) this.columns[i + 1].height += this.rightDeltas[i];
       }
 
-      // Soft reflective glass boundaries at left & right walls
-      this.columns[0].height *= 0.992;
-      this.columns[n - 1].height *= 0.992;
+      this.columns[0].height *= 0.99;
+      this.columns[n - 1].height *= 0.99;
     }
 
-    // Clamp extreme displacements so water never visually breaks out of the card
+    // Tight crisp water amplitude clamping (max 15.5px splash crest, calm decay)
     for (let i = 0; i < n; i += 1) {
-      this.columns[i].height = clamp(this.columns[i].height, -18, 18);
-      this.columns[i].velocity = clamp(this.columns[i].velocity, -26, 26);
+      this.columns[i].height = clamp(this.columns[i].height, -15.5, 15.5);
+      this.columns[i].velocity = clamp(this.columns[i].velocity, -18, 18);
     }
 
-    // 4. Maintain serene continuous oxygen micro-bubbles at 100% Daily Goal
+    // 4. Maintain serene hollow oxygen bubbles at 100% Daily Goal
     if (this.isGoalReached) {
       this.ambientBubbleCooldown -= dt;
       const ambientCount = this.bubbles.filter((b) => b.ambient).length;
-      if (ambientCount < 12 && this.ambientBubbleCooldown <= 0) {
-        this.spawnBubbles(1, { ambient: true, speedScale: 0.72 });
-        this.ambientBubbleCooldown = 0.28 + Math.random() * 0.26;
+      if (ambientCount < 11 && this.ambientBubbleCooldown <= 0) {
+        this.spawnBubbles(1, { ambient: true, speedScale: 0.68 });
+        this.ambientBubbleCooldown = 0.3 + Math.random() * 0.28;
       }
     }
 
-    // 5. Advance rising bubbles & pop softly as they reach the moving water surface
-    const surfaceNormBase = Math.max(0.06, clamp(this.currentFillPct, 0, 100) / 100);
+    // 5. Advance rising hollow bubbles & strictly pop at live wave surface getWaveY(bubble.x)
+    const refH = this.surfaceRefHeightPx;
     const survivingBubbles = [];
     for (let i = 0; i < this.bubbles.length; i += 1) {
       const b = this.bubbles[i];
       b.yNorm += b.riseSpeed * dt;
       b.wobblePhase += b.wobbleFreq * dt;
       const xDisplay = clamp(b.xNorm + Math.sin(b.wobblePhase) * b.wobbleAmp, 0.02, 0.98);
-      // Convert column surface offset (roughly in px on a ~120px tall card) to normalized surface height
-      const localSurfaceNorm = surfaceNormBase - this.sampleSurfaceOffsetPx(xDisplay) / 120;
-      if (b.yNorm >= Math.min(0.97, localSurfaceNorm)) {
-        // Pop softly at the surface
+      const bubbleTopY = refH * (1 - b.yNorm) - b.radius;
+      const liveSurfaceY = this.getWaveY(xDisplay, refH);
+
+      if (bubbleTopY <= liveSurfaceY) {
+        // Strictly pop right at the waterline with a 180ms expanding faint surface ring
         this.pops.push({
           xNorm: xDisplay,
-          yNorm: Math.min(0.97, localSurfaceNorm),
-          radius: b.radius * 0.9,
-          maxRadius: b.radius * 2.4,
-          alpha: 0.55,
+          ageSec: 0,
+          durationSec: BUBBLE_POP_DURATION_SEC,
+          startRadius: b.radius * 0.85,
+          maxRadius: b.radius * 2.35,
         });
       } else {
         survivingBubbles.push(b);
@@ -263,13 +302,12 @@ export class WaterFluidSimulation {
     }
     this.bubbles = survivingBubbles;
 
-    // 6. Advance surface bubble pop rings
+    // 6. Advance 180ms surface pop rings
     const survivingPops = [];
     for (let i = 0; i < this.pops.length; i += 1) {
       const p = this.pops[i];
-      p.radius += dt * 11;
-      p.alpha -= dt * 2.6;
-      if (p.alpha > 0.02 && p.radius <= p.maxRadius) {
+      p.ageSec += dt;
+      if (p.ageSec < p.durationSec) {
         survivingPops.push(p);
       }
     }
@@ -324,7 +362,7 @@ export function playWaterDropletSound(kind = 'glass') {
 
 /**
  * Manages the live DPR-scaled HTML5 Canvas, ResizeObserver, rAF loop,
- * document.hidden pause, and obsidian-glass aquatic rendering.
+ * document.hidden pause, and smoky obsidian-glass aquatic rendering.
  */
 export class WaterCanvasController {
   constructor() {
@@ -408,6 +446,7 @@ export class WaterCanvasController {
     this.dpr = dpr;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
+    this.sim.setReferenceHeightPx(h);
   }
 
   startLoop() {
@@ -444,15 +483,9 @@ export class WaterCanvasController {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const fillPct = clamp(this.sim.currentFillPct, 0, 102);
-    // Keep a delicate 7px glistening waterline at 0% and a crisp 6px meniscus headroom at 100%
-    const minWaterPx = 7;
-    const maxWaterPx = Math.max(minWaterPx + 10, h - 6);
-    const waterHeightPx =
-      fillPct <= 0.1
-        ? minWaterPx
-        : minWaterPx + (clamp(fillPct, 0, 100) / 100) * (maxWaterPx - minWaterPx);
-    const baseSurfaceY = h - waterHeightPx;
+    // Visual height mapped cleanly to 5% (empty) .. 78% (100% goal) -> ~22% top headroom
+    const visualFrac = mapFillPctToVisualHeightFrac(this.sim.currentFillPct);
+    const baseSurfaceY = h * (1 - visualFrac);
 
     const cols = this.sim.columns;
     const n = cols.length;
@@ -460,27 +493,26 @@ export class WaterCanvasController {
     const t = this.sim.time;
     const isDark = this.isDark;
 
-    // Expose live telemetry attributes for automated verification without visible debug UI
     if (this.hostCard) {
       this.hostCard.setAttribute('data-wave-energy', this.sim.getWaveEnergy().toFixed(2));
       this.hostCard.setAttribute('data-active-bubbles', String(this.sim.bubbles.length));
+      this.hostCard.setAttribute('data-visual-fill-pct', String(Math.round(visualFrac * 100)));
     }
 
     // =========================================================================
-    // 1. Background Depth Wave (3D Liquid Parallax behind primary spring wave)
+    // 1. Ultra-Subtle Background Parallax Wave (depth felt, never shouted)
     // =========================================================================
     ctx.beginPath();
     ctx.moveTo(0, h);
     for (let i = 0; i < n; i += 1) {
       const x = i * stepX;
       const u = i / (n - 1);
-      // Offset phase parallax wave softly coupled to mirrored/lagged column heights
       const laggedIdx = clamp(n - 1 - i, 0, n - 1);
       const parallaxSwell =
-        Math.sin(u * Math.PI * 2.4 + t * 0.95 + 1.4) * 2.8 +
-        Math.cos(u * Math.PI * 4.1 - t * 0.72) * 1.4 +
-        cols[laggedIdx].height * 0.28;
-      const y = clamp(baseSurfaceY - 3.5 + parallaxSwell, 2, h - 2);
+        Math.sin(u * Math.PI * 2.5 + t * 0.9 + 1.3) * 1.9 +
+        Math.cos(u * Math.PI * 4.2 - t * 0.68) * 0.95 +
+        cols[laggedIdx].height * 0.22;
+      const y = clamp(baseSurfaceY - 2.2 + parallaxSwell, 4, h - 2);
       if (i === 0) {
         ctx.lineTo(x, y);
       } else {
@@ -491,17 +523,18 @@ export class WaterCanvasController {
     }
     ctx.lineTo(w, h);
     ctx.closePath();
-    ctx.fillStyle = isDark ? 'rgba(14, 165, 233, 0.14)' : 'rgba(14, 165, 233, 0.09)';
+    ctx.fillStyle = isDark ? 'rgba(14, 116, 144, 0.12)' : 'rgba(14, 165, 233, 0.07)';
     ctx.fill();
 
     // =========================================================================
-    // 2. Primary Spring-Physics Front Water Surface & Obsidian Aquatic Gradient
+    // 2. Primary 72-Column Spring-Physics Surface & Smoky Obsidian Water Fill
     // =========================================================================
     const pts = new Array(n);
     for (let i = 0; i < n; i += 1) {
+      const u = i / (n - 1);
       pts[i] = {
         x: i * stepX,
-        y: clamp(baseSurfaceY + cols[i].height, 2, h - 2),
+        y: this.sim.getWaveY(u, h),
       };
     }
 
@@ -521,32 +554,31 @@ export class WaterCanvasController {
     ctx.lineTo(0, h);
     ctx.closePath();
 
-    const bodyGrad = ctx.createLinearGradient(0, Math.max(0, baseSurfaceY - 8), 0, h);
+    const bodyGrad = ctx.createLinearGradient(0, Math.max(0, baseSurfaceY - 6), 0, h);
     if (isDark) {
-      // Obsidian Glass Aquarium multi-stop translucent aquatic gradient
-      bodyGrad.addColorStop(0, 'rgba(56, 189, 248, 0.24)');
-      bodyGrad.addColorStop(0.42, 'rgba(14, 116, 144, 0.28)');
-      bodyGrad.addColorStop(1, 'rgba(8, 47, 73, 0.42)');
+      // Smoky Obsidian Glass water palette (desaturated, deep, serene)
+      bodyGrad.addColorStop(0, 'rgba(56, 189, 248, 0.16)');
+      bodyGrad.addColorStop(0.25, 'rgba(14, 116, 144, 0.24)');
+      bodyGrad.addColorStop(1, 'rgba(6, 36, 52, 0.52)');
     } else {
-      // Airy translucent sky-aqua in Light Mode
-      bodyGrad.addColorStop(0, 'rgba(14, 165, 233, 0.16)');
-      bodyGrad.addColorStop(0.55, 'rgba(28, 177, 240, 0.20)');
-      bodyGrad.addColorStop(1, 'rgba(56, 189, 248, 0.24)');
+      // Softly translucent sky-aqua in Light Mode
+      bodyGrad.addColorStop(0, 'rgba(14, 165, 233, 0.12)');
+      bodyGrad.addColorStop(1, 'rgba(56, 189, 248, 0.20)');
     }
     ctx.fillStyle = bodyGrad;
     ctx.fill();
 
     // =========================================================================
-    // 3. Underwater Caustics + Rising Micro-Bubbles (masked strictly below surface)
+    // 3. Underwater Caustics + Hollow Glass Micro-Bubbles (strictly clipped below surface)
     // =========================================================================
     ctx.save();
     ctx.clip();
 
-    // Subtle slowly drifting caustic light bands underneath the surface
+    // Ultra-soft drifting underwater caustic bands
     const causticBands = [
-      { cx: 0.22 + Math.sin(t * 0.38) * 0.12, wFrac: 0.26, tilt: 0.28, alpha: isDark ? 0.065 : 0.16 },
-      { cx: 0.54 + Math.cos(t * 0.31 + 1.1) * 0.14, wFrac: 0.22, tilt: 0.24, alpha: isDark ? 0.055 : 0.14 },
-      { cx: 0.82 + Math.sin(t * 0.44 + 2.5) * 0.1, wFrac: 0.2, tilt: 0.3, alpha: isDark ? 0.06 : 0.15 },
+      { cx: 0.22 + Math.sin(t * 0.35) * 0.11, wFrac: 0.25, tilt: 0.28, alpha: isDark ? 0.048 : 0.14 },
+      { cx: 0.54 + Math.cos(t * 0.29 + 1.1) * 0.13, wFrac: 0.22, tilt: 0.24, alpha: isDark ? 0.042 : 0.12 },
+      { cx: 0.82 + Math.sin(t * 0.4 + 2.5) * 0.09, wFrac: 0.2, tilt: 0.3, alpha: isDark ? 0.045 : 0.13 },
     ];
     for (let i = 0; i < causticBands.length; i += 1) {
       const band = causticBands[i];
@@ -556,7 +588,7 @@ export class WaterCanvasController {
       const grad = ctx.createLinearGradient(bx, topY, bx + bw * band.tilt, h);
       const colorRgb = isDark ? '125, 211, 252' : '255, 255, 255';
       grad.addColorStop(0, `rgba(${colorRgb}, ${band.alpha})`);
-      grad.addColorStop(0.55, `rgba(${colorRgb}, ${band.alpha * 0.45})`);
+      grad.addColorStop(0.55, `rgba(${colorRgb}, ${band.alpha * 0.42})`);
       grad.addColorStop(1, `rgba(${colorRgb}, 0)`);
 
       ctx.beginPath();
@@ -569,99 +601,116 @@ export class WaterCanvasController {
       ctx.fill();
     }
 
-    // Translucent rising micro-bubbles with white specular rim highlight
+    // Hollow Glass Micro-Bubbles (thin translucent ring + faint interior + top-left glint dot)
     for (let i = 0; i < this.sim.bubbles.length; i += 1) {
       const b = this.sim.bubbles[i];
-      const bx = clamp(b.xNorm + Math.sin(b.wobblePhase) * b.wobbleAmp, 0.02, 0.98) * w;
-      const by = h - b.yNorm * h;
+      const xDisplay = clamp(b.xNorm + Math.sin(b.wobblePhase) * b.wobbleAmp, 0.02, 0.98);
+      const bx = xDisplay * w;
+      const by = h * (1 - b.yNorm);
       const r = b.radius;
+      const liveSurfaceY = this.sim.getWaveY(xDisplay, h);
+      // Extra guard: never draw a bubble above the live wave surface
+      if (by - r < liveSurfaceY) continue;
 
-      // Soft translucent body
-      const bGrad = ctx.createRadialGradient(bx - r * 0.32, by - r * 0.32, r * 0.1, bx, by, r);
-      bGrad.addColorStop(0, `rgba(255, 255, 255, ${b.opacity * 0.92})`);
-      bGrad.addColorStop(0.55, `rgba(186, 230, 253, ${b.opacity * 0.38})`);
-      bGrad.addColorStop(1, `rgba(56, 189, 248, ${b.opacity * 0.08})`);
-
+      // Faint translucent hollow interior
       ctx.beginPath();
       ctx.arc(bx, by, r, 0, Math.PI * 2);
-      ctx.fillStyle = bGrad;
+      ctx.fillStyle = isDark
+        ? `rgba(224, 242, 254, ${0.08 * b.alpha})`
+        : `rgba(255, 255, 255, ${0.18 * b.alpha})`;
       ctx.fill();
 
-      // Delicate white rim highlight
+      // Thin soft glass sphere ring stroke
       ctx.strokeStyle = isDark
-        ? `rgba(224, 242, 254, ${b.opacity * 0.72})`
-        : `rgba(14, 165, 233, ${b.opacity * 0.42})`;
+        ? `rgba(186, 230, 253, ${0.38 * b.alpha})`
+        : `rgba(14, 165, 233, ${0.36 * b.alpha})`;
       ctx.lineWidth = 0.75;
       ctx.stroke();
 
-      // Tiny crisp specular dot on top-left of bubble
+      // Tiny off-center top-left white specular glint dot (0.35 * radius)
+      const glintR = Math.max(0.45, r * 0.35);
       ctx.beginPath();
-      ctx.arc(bx - r * 0.32, by - r * 0.32, Math.max(0.45, r * 0.24), 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(255, 255, 255, ${Math.min(0.95, b.opacity * 1.15)})`;
+      ctx.arc(bx - r * 0.34, by - r * 0.34, glintR, 0, Math.PI * 2);
+      ctx.fillStyle = isDark
+        ? `rgba(255, 255, 255, ${0.72 * b.alpha})`
+        : `rgba(255, 255, 255, ${0.88 * b.alpha})`;
       ctx.fill();
+    }
+
+    // Subtle smoked bottom & side vessel inner depth vignette inside the water
+    if (isDark) {
+      const sideVig = ctx.createLinearGradient(0, 0, w, 0);
+      sideVig.addColorStop(0, 'rgba(3, 8, 14, 0.32)');
+      sideVig.addColorStop(0.06, 'rgba(3, 8, 14, 0)');
+      sideVig.addColorStop(0.94, 'rgba(3, 8, 14, 0)');
+      sideVig.addColorStop(1, 'rgba(3, 8, 14, 0.32)');
+      ctx.fillStyle = sideVig;
+      ctx.fillRect(0, 0, w, h);
     }
 
     ctx.restore();
 
     // =========================================================================
-    // 4. Surface Bubble Pop Rings (soft dissipation right on the waterline)
+    // 4. 180ms Expanding Faint Surface Ring Ripples Where Bubbles Pop
     // =========================================================================
     for (let i = 0; i < this.sim.pops.length; i += 1) {
       const p = this.sim.pops[i];
+      const progress = clamp(p.ageSec / p.durationSec, 0, 1);
+      const radius = p.startRadius + (p.maxRadius - p.startRadius) * progress;
+      const alpha = (1 - progress) * (isDark ? 0.36 : 0.3);
       const px = p.xNorm * w;
-      const py = clamp(baseSurfaceY + this.sim.sampleSurfaceOffsetPx(p.xNorm), 3, h - 3);
+      const py = this.sim.getWaveY(p.xNorm, h);
       ctx.beginPath();
-      ctx.ellipse(px, py, p.radius * 1.2, p.radius * 0.45, 0, 0, Math.PI * 2);
+      ctx.ellipse(px, py, radius * 1.25, radius * 0.42, 0, 0, Math.PI * 2);
       ctx.strokeStyle = isDark
-        ? `rgba(224, 242, 254, ${p.alpha})`
-        : `rgba(14, 165, 233, ${p.alpha * 0.75})`;
-      ctx.lineWidth = 0.8;
+        ? `rgba(186, 230, 253, ${alpha})`
+        : `rgba(14, 165, 233, ${alpha})`;
+      ctx.lineWidth = 0.7;
       ctx.stroke();
     }
 
     // =========================================================================
-    // 5. Specular Meniscus Surface Rim (Key to Liquid Glass Realism)
+    // 5. Razor-Thin 1px Realistic Meniscus Surface Highlight
     // =========================================================================
     ctx.save();
-    const shimmerShift = (Math.sin(t * 0.85) * 0.2 + 0.5);
+    const shimmerShift = Math.sin(t * 0.85) * 0.2 + 0.5;
     const rimGrad = ctx.createLinearGradient(0, 0, w, 0);
     if (isDark) {
-      rimGrad.addColorStop(0, 'rgba(125, 211, 252, 0.52)');
-      rimGrad.addColorStop(clamp(shimmerShift - 0.18, 0.05, 0.9), 'rgba(186, 230, 253, 0.72)');
-      rimGrad.addColorStop(clamp(shimmerShift, 0.1, 0.95), 'rgba(224, 242, 254, 0.88)');
-      rimGrad.addColorStop(clamp(shimmerShift + 0.18, 0.15, 0.98), 'rgba(186, 230, 253, 0.72)');
-      rimGrad.addColorStop(1, 'rgba(125, 211, 252, 0.52)');
+      rimGrad.addColorStop(0, 'rgba(186, 230, 253, 0.30)');
+      rimGrad.addColorStop(clamp(shimmerShift - 0.16, 0.05, 0.88), 'rgba(186, 230, 253, 0.48)');
+      rimGrad.addColorStop(clamp(shimmerShift, 0.1, 0.92), 'rgba(224, 242, 254, 0.62)');
+      rimGrad.addColorStop(clamp(shimmerShift + 0.16, 0.15, 0.96), 'rgba(186, 230, 253, 0.48)');
+      rimGrad.addColorStop(1, 'rgba(186, 230, 253, 0.30)');
     } else {
-      rimGrad.addColorStop(0, 'rgba(14, 165, 233, 0.44)');
-      rimGrad.addColorStop(clamp(shimmerShift, 0.1, 0.95), 'rgba(56, 189, 248, 0.78)');
-      rimGrad.addColorStop(1, 'rgba(14, 165, 233, 0.44)');
+      rimGrad.addColorStop(0, 'rgba(14, 165, 233, 0.32)');
+      rimGrad.addColorStop(clamp(shimmerShift, 0.1, 0.92), 'rgba(56, 189, 248, 0.56)');
+      rimGrad.addColorStop(1, 'rgba(14, 165, 233, 0.32)');
     }
 
     ctx.beginPath();
     traceFrontSurfacePath(ctx);
     ctx.strokeStyle = rimGrad;
-    ctx.lineWidth = 1.5;
-    ctx.shadowBlur = 8;
-    ctx.shadowColor = isDark ? 'rgba(56, 189, 248, 0.55)' : 'rgba(14, 165, 233, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.shadowBlur = 4;
+    ctx.shadowColor = isDark ? 'rgba(56, 189, 248, 0.28)' : 'rgba(14, 165, 233, 0.22)';
     ctx.stroke();
     ctx.restore();
 
     // =========================================================================
-    // 6. Delicate 0.8px Crisp White Glint Line at Moving Wave Peaks
+    // 6. Delicate 0.6px White Specular Shimmer Strictly on Wave Peaks
     // =========================================================================
     ctx.save();
-    ctx.lineWidth = 0.8;
-    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.78)' : 'rgba(255, 255, 255, 0.88)';
+    ctx.lineWidth = 0.6;
+    ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.62)' : 'rgba(255, 255, 255, 0.78)';
     ctx.lineCap = 'round';
     for (let i = 1; i < n - 2; i += 1) {
-      // Detect upward wave crest segments (height negative = higher on screen, or convex peak)
       const isPeak =
-        cols[i].height < -0.35 ||
-        (pts[i].y <= pts[i - 1].y && pts[i].y <= pts[i + 1].y);
+        cols[i].height < -0.45 ||
+        (pts[i].y < pts[i - 1].y && pts[i].y <= pts[i + 1].y);
       if (!isPeak) continue;
       ctx.beginPath();
-      ctx.moveTo(pts[i].x, pts[i].y - 0.6);
-      ctx.lineTo(pts[i + 1].x, pts[i + 1].y - 0.6);
+      ctx.moveTo(pts[i].x, pts[i].y - 0.5);
+      ctx.lineTo(pts[i + 1].x, pts[i + 1].y - 0.5);
       ctx.stroke();
     }
     ctx.restore();
