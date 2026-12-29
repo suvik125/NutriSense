@@ -38,6 +38,7 @@ import {
   renderHydrationTrackerWidget,
   bindHydrationTrackerEvents,
 } from '../components/hydrationTrackerWidget.js';
+import { openWeeklyNutriCardModal } from '../components/weeklyNutriCardModal.js';
 
 const plannerSnowfallController = new WinterSnowfallController();
 const plannerSnowmanController = new WinterSnowmanGameController();
@@ -920,6 +921,15 @@ export function renderPlannerView(state, ui = store.getUI()) {
             ${icon('bell', 'w-3.5 h-3.5')}
             <span>Meal Reminders</span>
           </button>
+          <button
+            type="button"
+            id="planner-weekly-card-btn"
+            data-action="open-weekly-nutricard"
+            class="px-4 py-2.5 rounded-full border border-[#658C0A]/45 dark:border-[#B8FF2C]/55 bg-[#B8FF2C]/15 dark:bg-gradient-to-r dark:from-[#B8FF2C]/15 dark:to-cyan-400/15 hover:bg-[#B8FF2C]/25 dark:hover:from-[#B8FF2C]/25 dark:hover:to-cyan-400/25 text-[#496900] dark:text-[#DCFF84] text-xs font-bold inline-flex items-center gap-1.5 shadow-[0_0_16px_rgba(184,255,44,0.16)] backdrop-blur-md transition-all cursor-pointer whitespace-nowrap"
+          >
+            ${icon('sparkles', 'w-3.5 h-3.5')}
+            <span>Weekly Card</span>
+          </button>
         </div>
       </div>
 
@@ -1216,6 +1226,10 @@ export function bindPlannerViewEvents(root) {
 
   root.querySelector('[data-action="open-meal-reminders"]')?.addEventListener('click', () => {
     store.setUI({ notificationsOpen: true });
+  });
+
+  root.querySelector('[data-action="open-weekly-nutricard"]')?.addEventListener('click', () => {
+    openWeeklyNutriCardModal();
   });
 
   bindHydrationTrackerEvents(root);

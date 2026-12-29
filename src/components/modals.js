@@ -14,6 +14,10 @@ import {
 import { renderRagChatbot, bindRagChatbotEvents } from './ragChatbot.js';
 import { renderRecipeItemsModal, bindRecipeItemsModalEvents } from './recipeItemsModal.js';
 import { renderMealDatePickerModal, bindMealDatePickerEvents } from './mealActionStrip.js';
+import {
+  renderWeeklyNutriCardModal,
+  bindWeeklyNutriCardModalEvents,
+} from './weeklyNutriCardModal.js';
 
 let setupDraftBio = null;
 let setupDraftConditions = null;
@@ -64,6 +68,7 @@ export function renderModalsAndAssistant(state, ui) {
     ${renderNotificationsDrawer(state, ui)}
     ${renderRecipeItemsModal(state, ui)}
     ${renderMealDatePickerModal(ui)}
+    ${renderWeeklyNutriCardModal(state, ui)}
     ${renderRagChatbot(state, ui)}
   `;
 }
@@ -1011,6 +1016,9 @@ export function bindModalsAndAssistantEvents(root) {
 
   // Unified Date Picker Modal & Trigger Buttons
   bindMealDatePickerEvents(root);
+
+  // Weekly NutriCard Studio Modal
+  bindWeeklyNutriCardModalEvents(root);
 
   // Agentic RAG AI Copilot
   bindRagChatbotEvents(root);

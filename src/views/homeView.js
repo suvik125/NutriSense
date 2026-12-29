@@ -11,6 +11,7 @@ import { formatNumber, getTodayISO, summarizeDailyLogs } from '../utils/nutritio
 import { getRealTimeGreeting, getRealTimeTodayShort } from '../utils/dateTime.js';
 import { showToast } from '../components/toast.js';
 import { openProfileMcpTab } from './profileView.js';
+import { openWeeklyNutriCardModal } from '../components/weeklyNutriCardModal.js';
 
 export function renderHomeView(state) {
   const targets = state.nutritionTargets;
@@ -80,14 +81,24 @@ export function renderHomeView(state) {
                   ${state.isAuthenticated ? state.profile.name : 'Athlete Preview'}
                 </h2>
               </div>
-              <button
-                type="button"
-                data-nav="scanner"
-                class="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-[#1E2128] text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:text-[#658C0A] dark:hover:text-[#B8F527] inline-flex items-center gap-1.5 transition-colors"
-              >
-                ${icon('scan', 'w-3.5 h-3.5')}
-                <span>Scan Dish</span>
-              </button>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-action="open-weekly-nutricard"
+                  class="px-3 py-1.5 rounded-full bg-[#B8FF2C]/15 border border-[#658C0A]/30 dark:border-[#B8FF2C]/40 text-xs font-bold text-[#496900] dark:text-[#DCFF84] hover:bg-[#B8FF2C]/25 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  ${icon('sparkles', 'w-3.5 h-3.5')}
+                  <span>Weekly Card</span>
+                </button>
+                <button
+                  type="button"
+                  data-nav="scanner"
+                  class="px-3 py-1.5 rounded-full bg-zinc-100 dark:bg-[#1E2128] text-xs font-semibold text-zinc-800 dark:text-zinc-200 hover:text-[#658C0A] dark:hover:text-[#B8F527] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                >
+                  ${icon('scan', 'w-3.5 h-3.5')}
+                  <span>Scan Dish</span>
+                </button>
+              </div>
             </div>
 
             <!-- Neon Lime Daily Challenge Card (matching top-left screenshot) -->
@@ -456,5 +467,9 @@ export function bindHomeViewEvents(root) {
 
   root.querySelector('[data-action="home-open-auth"]')?.addEventListener('click', () => {
     store.setUI({ authModalOpen: true, authModalTab: 'login' });
+  });
+
+  root.querySelector('[data-action="open-weekly-nutricard"]')?.addEventListener('click', () => {
+    openWeeklyNutriCardModal();
   });
 }

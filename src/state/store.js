@@ -662,6 +662,7 @@ class NutriStore {
       isLoggingOut: false,
       logoutError: '',
       notificationsOpen: false,
+      weeklyCardModalOpen: false,
       chatOpen: false,
       chatExpanded: false,
       chatFullPage: false,

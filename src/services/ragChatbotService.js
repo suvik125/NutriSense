@@ -63,6 +63,7 @@ const COMPACT_ACTION_SCHEMA = `AVAILABLE APP ACTIONS (emit in "actions" array ON
 - {"type":"log_water","glasses":1..8,"reset":false}
 - {"type":"log_food","foodName":"exact dish name","mealType":"Breakfast"|"Lunch"|"Snack"|"Dinner","grams":optional_number}
 - {"type":"open_notifications"} | {"type":"mark_notifications_read"}
+- {"type":"open_weekly_nutricard"}
 - {"type":"export_pdf","reportType":"meal_plan"|"food_logs"|"nutrition_profile"|"full_report"}`;
 
 const BANGLISH_WORD_REGEX =
@@ -304,8 +305,17 @@ export function detectDeterministicActions(userMessage, state) {
       q
     );
 
+  // 0. Weekly NutriCard Studio (English + Banglish + Bangla)
+  const wantsWeeklyNutriCard =
+    /\b(weekly\s*nutri\s*card|nutri\s*card|weekly\s*(?:summary\s*|nutrition\s*|story\s*|share\s*)?card|wrapped\s*card|share\s*my\s*week|saptahik\s*card|weekly\s*card)\b|সাপ্তাহিক\s*(?:নিউট্রিকার্ড|নিউট্রি\s*কার্ড|কার্ড)|উইকলি\s*(?:নিউট্রিকার্ড|কার্ড)|নিউট্রিকার্ড/i.test(
+      q
+    );
+  if (wantsWeeklyNutriCard) {
+    actions.push({ type: 'open_weekly_nutricard' });
+  }
+
   // 1. PDF Export (English + Banglish + Bangla)
-  if (/\b(pdf|download|export|print)\b|পিডিএফ|ডাউনলোড|প্রিন্ট/i.test(q)) {
+  if (!wantsWeeklyNutriCard && /\b(pdf|download|export|print)\b|পিডিএফ|ডাউনলোড|প্রিন্ট/i.test(q)) {
     const wantsMealPlan = /\b(meal\s*plan|weekly|diet\s*plan|routine)\b|মিল\s*প্ল্যান|রুটিন/i.test(q);
     const wantsFoodLogs = /\b(food\s*log|history|intake|eaten|logged)\b|ফুড\s*লগ|হিস্ট্রি/i.test(q);
     const wantsProfile = /\b(profile|target|bmi|macro|biometric)\b|প্রোফাইল/i.test(q);
@@ -476,6 +486,7 @@ function getActionSignature(act) {
     case 'regenerate_meal_plan':
     case 'open_notifications':
     case 'mark_notifications_read':
+    case 'open_weekly_nutricard':
       return act.type;
     case 'regenerate_day_plan':
       return `regenerate_day_plan:${normalizeDay(act.day)}`;
@@ -626,6 +637,17 @@ async function executeSystemActions(rawActions = [], storeInstance) {
       case 'mark_notifications_read': {
         storeInstance.markAllNotificationsRead();
         executed.push('Marked all notifications as read');
+        break;
+      }
+
+      case 'open_weekly_nutricard': {
+        storeInstance.setUI({
+          weeklyCardModalOpen: true,
+          chatFullPage: false,
+          chatDrawerOpen: false,
+        });
+        executed.push('Opened Weekly NutriCard Studio');
+        showToast('Opened Weekly NutriCard Studio');
         break;
       }
 

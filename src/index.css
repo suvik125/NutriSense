@@ -973,8 +973,148 @@
   will-change: transform, opacity;
 }
 
+/* ============================================================================
+   Weekly NutriCard Studio — Crisp 9:16 Story & 4:5 Feed Frame + Controls
+   ============================================================================ */
+.nutricard-frame-base {
+  position: relative;
+  border-radius: 26px;
+  padding: 6px;
+  max-width: 100%;
+  box-shadow: 0 24px 65px rgba(0, 0, 0, 0.42);
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.34),
+    rgba(255, 255, 255, 0.1) 45%,
+    rgba(255, 255, 255, 0.04)
+  );
+}
 
+.dark .nutricard-frame-base {
+  background: linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.16),
+    rgba(255, 255, 255, 0.05) 45%,
+    transparent
+  );
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.6);
+}
 
+.nutricard-frame-story {
+  width: 256px;
+  aspect-ratio: 9 / 16;
+}
 
+.nutricard-frame-post {
+  width: 286px;
+  aspect-ratio: 4 / 5;
+}
 
+@media (min-width: 640px) {
+  .nutricard-frame-story {
+    width: 296px;
+  }
+  .nutricard-frame-post {
+    width: 356px;
+  }
+}
 
+@media (min-width: 1024px) {
+  .nutricard-frame-story {
+    width: 314px;
+  }
+  .nutricard-frame-post {
+    width: 396px;
+  }
+}
+
+.nutricard-format-btn {
+  color: #52525b;
+  background-color: transparent;
+  box-shadow: none;
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.nutricard-format-btn:hover {
+  color: #18181b;
+}
+
+.dark .nutricard-format-btn {
+  color: #9ca3af;
+}
+
+.dark .nutricard-format-btn:hover {
+  color: #ffffff;
+}
+
+.nutricard-format-btn[aria-pressed='true'] {
+  background-color: #ffffff;
+  color: #09090b;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08), inset 0 0 0 1.5px rgba(101, 140, 10, 0.45);
+}
+
+.dark .nutricard-format-btn[aria-pressed='true'] {
+  background-color: #232a3a;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35), inset 0 0 0 1.5px rgba(184, 245, 39, 0.55);
+}
+
+.nutricard-theme-btn {
+  border: 1px solid #e4e4e7;
+  background-color: rgba(250, 250, 250, 0.85);
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.nutricard-theme-btn:hover {
+  border-color: #a1a1aa;
+}
+
+.dark .nutricard-theme-btn {
+  border-color: #242834;
+  background-color: #151922;
+}
+
+.dark .nutricard-theme-btn:hover {
+  border-color: #4b5563;
+}
+
+.nutricard-theme-btn[aria-pressed='true'] {
+  border-color: #658c0a;
+  background-color: rgba(184, 245, 39, 0.12);
+  box-shadow: 0 0 0 1px rgba(101, 140, 10, 0.28);
+}
+
+.dark .nutricard-theme-btn[aria-pressed='true'] {
+  border-color: #b8f527;
+  background-color: rgba(184, 245, 39, 0.09);
+  box-shadow: 0 0 0 1px rgba(184, 245, 39, 0.35);
+}
+
+.nutricard-switch {
+  background-color: #e4e4e7;
+  border-color: #d4d4d8;
+}
+
+.dark .nutricard-switch {
+  background-color: #232732;
+  border-color: #323847;
+}
+
+.nutricard-switch[aria-checked='true'] {
+  background-color: #b8f527;
+  border-color: #b8f527;
+}
+
+.nutricard-switch-knob {
+  transform: translateX(3px);
+  background-color: #ffffff;
+}
+
+.dark .nutricard-switch-knob {
+  background-color: #9ca3af;
+}
+
+.nutricard-switch[aria-checked='true'] .nutricard-switch-knob {
+  transform: translateX(22px);
+  background-color: #09090b;
+}
