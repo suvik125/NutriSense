@@ -947,196 +947,32 @@
 }
 
 /* ============================================================================
-   Meal Plan — Personalized Liquid Wave Hydration Tracker
-   Dual-layer GPU SVG sine waves, slosh impulse, 100% rising micro-bubbles,
-   and automatic pause when document.hidden === true.
+   Meal Plan — Daily Hydration Tracker Floating +250ml / +500ml Micro-Pop
+   (All 64-column water fluid physics, caustics & bubbles run on the 60fps Canvas)
    ============================================================================ */
-@keyframes hydrationWaveDriftLeft {
-  0% {
-    transform: translate3d(0, 0, 0);
-  }
-  100% {
-    transform: translate3d(-50%, 0, 0);
-  }
-}
-
-@keyframes hydrationWaveDriftRight {
-  0% {
-    transform: translate3d(-50%, 0, 0);
-  }
-  100% {
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-@keyframes hydrationSloshImpulse {
-  0% {
-    transform: translate3d(0, 0, 0) scaleY(1);
-  }
-  28% {
-    transform: translate3d(0, -4px, 0) scaleY(1.06);
-  }
-  60% {
-    transform: translate3d(0, 2px, 0) scaleY(0.98);
-  }
-  100% {
-    transform: translate3d(0, 0, 0) scaleY(1);
-  }
-}
-
 @keyframes hydrationMicroPop {
   0% {
     opacity: 0;
-    transform: translate3d(0, 6px, 0) scale(0.86);
+    transform: translate3d(0, 8px, 0) scale(0.88);
   }
-  22% {
+  24% {
     opacity: 1;
-    transform: translate3d(0, -6px, 0) scale(1.04);
+    transform: translate3d(0, -2px, 0) scale(1.04);
   }
   100% {
     opacity: 0;
-    transform: translate3d(0, -24px, 0) scale(0.98);
+    transform: translate3d(0, -14px, 0) scale(0.98);
   }
-}
-
-@keyframes hydrationBubbleRise {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.65);
-  }
-  18% {
-    opacity: 0.62;
-  }
-  80% {
-    opacity: 0.42;
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(6px, -110px, 0) scale(1.08);
-  }
-}
-
-.hydration-liquid-fill {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  min-height: 6px;
-  transform-origin: bottom center;
-  transition: height 650ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: height, transform;
-}
-
-.hydration-liquid-fill.hydration-slosh-active {
-  animation: hydrationSloshImpulse 460ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.hydration-wave-track {
-  position: absolute;
-  left: 0;
-  top: -18px;
-  width: 200%;
-  height: 26px;
-  will-change: transform;
-}
-
-.hydration-liquid-empty .hydration-wave-track {
-  top: -9px;
-  height: 13px;
-  opacity: 0.7;
-}
-
-.hydration-wave-back {
-  animation: hydrationWaveDriftLeft 7s linear infinite;
-}
-
-.hydration-wave-front {
-  top: -16px;
-  animation: hydrationWaveDriftRight 4.5s linear infinite;
-}
-
-.hydration-wave-back-fill {
-  fill: rgba(14, 165, 233, 0.16);
-}
-
-.dark .hydration-wave-back-fill {
-  fill: rgba(14, 165, 233, 0.22);
-}
-
-.hydration-wave-crest {
-  stroke: rgba(14, 165, 233, 0.54);
-}
-
-.dark .hydration-wave-crest {
-  stroke: rgba(186, 230, 253, 0.72);
-}
-
-.hydration-liquid-body {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 8px;
-  bottom: 0;
-  background: linear-gradient(
-    to bottom,
-    rgba(56, 189, 248, 0.24) 0%,
-    rgba(6, 182, 212, 0.12) 100%
-  );
-}
-
-.dark .hydration-liquid-body {
-  background: linear-gradient(
-    to bottom,
-    rgba(56, 189, 248, 0.28) 0%,
-    rgba(6, 182, 212, 0.12) 100%
-  );
-}
-
-.hydration-liquid-empty .hydration-liquid-body {
-  top: 3px;
-  background: linear-gradient(
-    to bottom,
-    rgba(56, 189, 248, 0.26) 0%,
-    rgba(6, 182, 212, 0.06) 100%
-  );
-}
-
-.hydration-bubbles-layer {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-}
-
-.hydration-bubble {
-  position: absolute;
-  bottom: -6px;
-  border-radius: 9999px;
-  background: radial-gradient(
-    circle at 32% 32%,
-    rgba(255, 255, 255, 0.9),
-    rgba(125, 211, 252, 0.45) 60%,
-    rgba(56, 189, 248, 0.12) 100%
-  );
-  border: 1px solid rgba(186, 230, 253, 0.55);
-  animation-name: hydrationBubbleRise;
-  animation-timing-function: ease-in;
-  animation-iteration-count: infinite;
-  will-change: transform, opacity;
 }
 
 .hydration-micro-pop {
   position: absolute;
-  left: 52px;
-  top: -10px;
+  left: 56px;
+  top: -2px;
   animation: hydrationMicroPop 760ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   will-change: transform, opacity;
 }
 
-/* Pause GPU animations automatically when tab is hidden */
-.hydration-wave-card[data-paused='true'] .hydration-wave-track,
-.hydration-wave-card[data-paused='true'] .hydration-bubble {
-  animation-play-state: paused !important;
-}
 
 
 
