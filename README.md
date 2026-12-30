@@ -1,7 +1,7 @@
 <div align="center">
 
 <a href="https://nutri-sense-gamma.vercel.app">
-  <img src="public/assets/aistudio/nutrisense-copilot-logo-cropped.png" alt="NutriSense Logo" width="128" height="128" />
+  <img src="public/assets/readme-logo-transparent.png" alt="NutriSense Logo" width="148" height="148" />
 </a>
 
 # NutriSense
@@ -22,6 +22,8 @@
 
 <p>
   <a href="#features">Features</a>
+  &nbsp;·&nbsp;
+  <a href="#scanner-business-model">Scanner &amp; Business Model</a>
   &nbsp;·&nbsp;
   <a href="#data-lifecycle">Data Lifecycle</a>
   &nbsp;·&nbsp;
@@ -59,6 +61,7 @@
 
 - [Why NutriSense?](#why-nutrisense)
 - [Core Features & Engineering Highlights](#features)
+- [Flagship Engine & Core Business Model: Scan-to-Recipe-to-Shop](#scanner-business-model)
 - [Visual Showcase & Video Demos](#visual-showcase)
 - [Data Engineering & Full Data Lifecycle](#data-lifecycle)
 - [AI Architecture Deep Dive & Anti-Hallucination Verification](#ai-verification)
@@ -131,6 +134,61 @@ Most calorie trackers are built exclusively around packaged Western foods, rely 
 ### ❄️ 8. Interactive Micro-Delights, Docs Studio & Community
 - **Winter Snowfall & Interactive Snowman Mini-Game (`winterSnowfall.js`, `snowmanGame.js`):** Layered 60fps 3-depth snowfall + interactive **"Roll · Stack · Throw" Snowman Mini-Game** perched above both the AI Copilot composer and the Meal Plan Smart Recipe Finder, controlled by a single `❄️` toggle with strict **0% background CPU/GPU pause** when off or tab-hidden.
 - **Obsidian + Neon Lime Design System:** Full Dark & Light mode support, responsive mobile/desktop navigation, in-app **Docs & Architecture Studio** (`docsView.js`), and the **NutriSense Community** hub (`communityView.js`, `communityButton.js`).
+
+---
+
+<a id="scanner-business-model"></a>
+## 📸 Flagship Engine & Core Business Model: Scan-to-Recipe-to-Shop
+
+Most nutrition apps stop at a passive calorie number — leaving users asking *"Okay, now how much should I actually eat, what should I cook tomorrow, and where do I buy the ingredients?"* NutriSense turns the **AI Food Photo Scanner** into an end-to-end **clinical guidance and health-commerce conversion engine** backed directly by production code.
+
+### How the NutriSense AI Food Scanner Works (Verified 5-Step Pipeline)
+
+1. **Capture or Upload (`src/views/scannerView.js`, `src/services/geminiVisionScanner.js`):**
+   Users either **snap a live dish photo with their camera** (`openCameraCaptureModal` with rear/front camera toggle and mobile `capture="environment"` fallback), **upload/drop any meal image**, or test instantaneously with **4 built-in Bangladeshi sample dish presets** (`ANALYZER_PRESETS`). Every photo is downscaled and compressed client-side (`compressImageForVision`: **`max 1280px`**, **`88%` JPEG**) before calling the zero-secret proxy **`POST /api/scan`**.
+2. **Multi-Dish Vision Detection & Bilingual Grounding (`api/scan.js`, `yoloFoodCatalog.js`, `ragFoodRecipeKb.js`):**
+   Powered by **Google Gemini Vision** via `@google/genai` Interactions API (`gemini-3.5-flash-lite` primary, `gemini-helium` fallback), `/api/scan` inventories **every distinct dish on a plate** (up to 14 items per photo) with tight `0–1000` `box_2d` bounding boxes, bilingual English + Bengali names (e.g., *Steamed White Rice (সাদা ভাত)*, *Rui Fish Curry (রুই মাছের ঝোল)*, *Bhuna Khichuri (ভুনা খিচুড়ি)*, *Aloo Bhorta (আলু ভর্তা)*), estimated cooked weight (`estimatedWeightG`), calories, protein, carbs, fat, fiber, sodium, iron, confidence scores, and 8 standard allergens — grounded against our local food catalog (`yoloFoodCatalog.js` + `ragFoodRecipeKb.js`) with Step-1 item confirmation and live daily-target SVG macro rings (`scannerRings.js`).
+3. **Portion-Aware Personalized Calorie Guidance (`src/utils/portionAdvisor.js`):**
+   Instead of dumping raw calories, `computeMealSlotBudget()` and `recommendMealPortions()` calculate the user's remaining calorie budget for the selected meal slot (**`Breakfast 25%`**, **`Lunch 35%`**, **`Snack 10%`**, **`Dinner 30%`**, capped by today's remaining daily intake), evaluate biometrics (age, weight, BMI, fitness goal), clinical health conditions (`Diabetes / Blood Sugar`, `PCOS`, `Hypertension`, `High Cholesterol`, `GYM / Muscle Focus`, `Anemia`, `Asthma`), active illness recovery mode, and allergies (`findAllergyConflicts` → automatic **`0g Avoid`** block). The advisor tells the user **exact personalized gram portions to eat, reduce, or increase** — and offers 1-click healthier local swaps (`pickHealthySwap`).
+4. **Instant 5-Pillar Healthy Recipes (`smartFoodMenuWidget.js`, `foodPriorityEngine.js`, `recipeItemsModal.js`):**
+   Any detected or swapped dish links directly into the **Personalized Menus** studio (`matchDetectedFoodToRagKb`), dynamically ranking **5+ tailored recipe variations** across 5 synced health pillars (**`Allergy Trigger`**, **`GYM Priority`**, **`Diabetic (Low GI)`**, **`Pressure (Low Salt)`**, **`Asthma Safe`**) with match percentages, macro strips, step-by-step cooking instructions (`openRecipeModal`), and 1-tap date-aware food logging.
+5. **Direct Grocery Purchase Links — Live Commerce Conversion (`recipeItemsModal.js`, `ragFoodRecipeKb.js`, `api/_lib/mcpTools.js`):**
+   Every recipe card opens a dedicated **Purchase Ingredients** popup (`openPurchaseModal`) listing exact required ingredients and quantities paired with **1-click online grocery purchase deep links** (`buildShwapnoPurchaseUrl()` → live **Shwapno** online grocery integration). The exact same Scan → Portion → 5-Pillar Recipe → Shwapno Grocery pipeline is also exposed to **ChatGPT, Claude, Cursor, Windsurf, and Gemini CLI** via MCP tools `analyze_detected_food_plate` and `get_personalized_recipes_and_grocery`.
+
+### The Core Business Model: Closed-Loop Growth & Monetization Flywheel
+
+```text
+📸 Photo Scan (High Daily Intent)
+       │
+       ▼
+⚖️ Exact Gram Portion & Healthy Swaps (Clinical Trust via portionAdvisor.js)
+       │
+       ▼
+🍲 5-Pillar Health-Matched Recipes (Allergy · GYM · Diabetic · BP · Asthma)
+       │
+       ▼
+🛒 1-Click Grocery Purchase Links (Live Shwapno Deep Links → Affiliate / Commerce Revenue)
+       │
+       ▼
+🎴 Weekly NutriCard Studio (Branded 9:16 QR Story Share → Near-Zero-CAC Viral Acquisition)
+```
+
+NutriSense converts everyday meal curiosity into four compounding, asset-light revenue and acquisition streams grounded in this live product architecture:
+
+- **Stream 1 — High-Intent Grocery Affiliate & Health-Commerce (Primary Engine):** Every photo scan and 5-pillar recipe naturally produces a medically or fitness-matched ingredient basket routed through direct **Purchase** links (live today with **Shwapno**, engineered to expand across **Chaldal, Pandamart, Daraz Mart**, and D2C organic/health-food brands) — capturing affiliate commission / CPA revenue with **zero inventory or warehousing overhead**.
+- **Stream 2 — Freemium-to-Pro Subscription (SaaS):** The free tier builds daily habit with core food scanning, tracking, and adaptive meal planning; the **Pro tier** unlocks unlimited HD multi-dish plate scans, deep clinical portion & micronutrient analytics, FitJourney automated email digests, and priority external MCP API quotas.
+- **Stream 3 — B2B Partner & Ethical Health-Brand Placements:** Verified low-GI grains, high-protein staples, cold-pressed oils, and allergy-safe local food brands can sponsor health-matched swap suggestions inside the recommendation engine — strictly gated behind NutriSense's programmatic allergy and clinical guardrails so user safety is never compromised.
+- **Stream 4 — Organic Viral Loop (`Weekly NutriCard Studio`):** Built-in Spotify Wrapped–style `1080×1920` story posters with a real scannable QR code turn weekly nutrition streaks into shareable social proof, driving near-zero-CAC user acquisition straight back into the AI Food Scanner funnel.
+
+### Competitive Edge: Why NutriSense Beats Legacy Calorie Trackers
+
+| Capability | Traditional Calorie Trackers (Generic Western Apps) | NutriSense |
+| :--- | :--- | :--- |
+| **Food Recognition** | Packaged Western barcodes & single-item generic labels; fails on home-cooked South Asian plates. | **Multi-dish plate Vision (`/api/scan`)** recognizing Bangladeshi, South Asian & global cooked dishes with `box_2d` boxes & bilingual names. |
+| **Post-Scan Action** | Passive calorie dump (*"640 kcal"*) with zero portion guidance. | **Deterministic Meal-Slot Portion Advisor (`portionAdvisor.js`)** giving exact gram targets (`25%/35%/10%/30%` budget), allergy `0g` blocks & local swaps. |
+| **Cooking & Shopping Loop** | Dead end immediately after logging a meal. | **5-Pillar Clinical Recipes (`foodPriorityEngine.js`)** + **1-click Shwapno grocery purchase links** closing the loop from plate to kitchen. |
+| **Revenue Model** | High-churn paywall-only subscriptions that block casual users. | **Closed-Loop Scan-to-Shop Health Commerce** + Freemium SaaS + Ethical Health-Brand Placements + Viral NutriCard QR loop. |
+| **Ecosystem Lock-in** | Closed, siloed mobile/web database inaccessible to users' AI tools. | **Open 15-Tool Dynamic MCP Server (`/api/mcp`)** connecting live nutrition, Vision plate advisor & FitJourney to ChatGPT, Claude & Cursor. |
 
 ---
 
