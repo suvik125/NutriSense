@@ -51,6 +51,7 @@
   <img src="https://img.shields.io/badge/Supabase_Postgres-3ECF8E?style=flat-square&logo=supabase&logoColor=white" alt="Supabase" />
   <img src="https://img.shields.io/badge/MCP_JSON--RPC_2.0-111827?style=flat-square" alt="MCP Server" />
   <img src="https://img.shields.io/badge/Vercel_Serverless-000000?style=flat-square&logo=vercel&logoColor=white" alt="Vercel" />
+  <img src="https://img.shields.io/badge/License-MIT-B8F527?style=flat-square" alt="MIT License" />
 </p>
 
 </div>
@@ -609,4 +610,4 @@ Join fellow NutriSense users to share healthy South Asian & global recipes, meal
 NutriSense provides informational nutrition estimates, workout planning, and wellness meal adaptations only. It is **not** a substitute for professional medical diagnosis, advice, or treatment. Always consult a qualified physician or registered dietitian regarding medical conditions, allergies, or fluid restrictions.
 
 ### 📄 License
-Developed for educational, research, and competition demonstration purposes. All rights reserved by the NutriSense project team unless otherwise specified.
+NutriSense is open-source software licensed under the [MIT License](./LICENSE). Contributions are welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md) and our [Security Policy](./SECURITY.md).
