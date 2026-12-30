@@ -510,7 +510,7 @@ export function renderWeeklyNutriCardModal(state, ui) {
     >
       <div
         id="weekly-nutricard-panel"
-        class="relative w-full max-w-5xl max-h-[92vh] rounded-3xl bg-white dark:bg-[#0E1117] border border-zinc-200 dark:border-[#242834] shadow-[0_28px_90px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden modal-card-enter"
+        class="relative w-full max-w-5xl max-h-[92dvh] rounded-3xl bg-white dark:bg-[#0E1117] border border-zinc-200 dark:border-[#242834] shadow-[0_28px_90px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden modal-card-enter"
       >
         <!-- Sticky Top Header -->
         <div class="shrink-0 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-zinc-200 dark:border-[#1E222D] flex items-center justify-between gap-3 bg-white/95 dark:bg-[#0E1117]/95 backdrop-blur-md">
@@ -546,10 +546,13 @@ export function renderWeeklyNutriCardModal(state, ui) {
           </button>
         </div>
 
-        <!-- 2-Column Studio Workspace (Desktop) / Stacked Scroll (Mobile) -->
-        <div class="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-          <!-- Left: Live High-DPI Poster Preview Stage (strictly constrained to viewport so metadata line NEVER clips) -->
-          <div class="lg:col-span-7 relative flex-1 min-h-0 flex flex-col items-center justify-center p-4 sm:p-5 overflow-hidden bg-zinc-100/90 dark:bg-[#080B10] border-b lg:border-b-0 lg:border-r border-zinc-200 dark:border-[#1D212B]">
+        <!-- 2-Column Studio Workspace (Desktop) / Single Smooth Vertical Scroll (Mobile) -->
+        <div
+          id="weekly-nutricard-body"
+          class="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col lg:flex-row lg:overflow-hidden scanner-thin-scroll"
+        >
+          <!-- Left: Live High-DPI Poster Preview Stage (full uncut card on mobile; viewport-fitted on desktop) -->
+          <div class="relative shrink-0 h-auto overflow-visible flex flex-col items-center justify-start px-4 pt-4 pb-5 lg:w-[58.333333%] lg:flex-1 lg:min-h-0 lg:overflow-hidden lg:justify-center lg:p-5 bg-zinc-100/90 dark:bg-[#080B10]">
             <div
               id="weekly-nutricard-stage"
               data-testid="weekly-nutricard-stage"
@@ -562,7 +565,7 @@ export function renderWeeklyNutriCardModal(state, ui) {
               data-sample-mode="${studioState.useSampleData ? 'true' : 'false'}"
               data-blob-ready="false"
               data-render-status="rendering"
-              class="relative flex-1 min-h-0 w-full flex items-center justify-center"
+              class="relative shrink-0 lg:flex-1 lg:min-h-0 w-full flex items-center justify-center"
             >
               <!-- Phone / Feed Frame Wrapper -->
               <div
@@ -596,7 +599,7 @@ export function renderWeeklyNutriCardModal(state, ui) {
           </div>
 
           <!-- Right: Studio Customization & Share Controls -->
-          <div class="lg:col-span-5 lg:overflow-y-auto px-4 sm:px-6 py-5 space-y-5 scanner-thin-scroll">
+          <div class="shrink-0 h-auto overflow-visible border-t border-zinc-200 dark:border-white/10 lg:border-t-0 lg:border-l lg:border-zinc-200 lg:dark:border-[#1D212B] lg:w-[41.666667%] lg:min-h-0 lg:overflow-y-auto px-4 pt-4 pb-6 sm:px-6 lg:py-5 space-y-5 scanner-thin-scroll">
             <!-- Contextual Day 1 / Demo Preview Banner -->
             <div
               id="weekly-nutricard-kickoff-banner"

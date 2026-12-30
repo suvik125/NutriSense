@@ -1001,23 +1001,27 @@
 }
 
 .nutricard-frame-story {
-  width: min(252px, 74vw);
+  width: min(290px, 74vw);
+  height: auto;
   max-width: 100%;
   aspect-ratio: 9 / 16;
 }
 
 .nutricard-frame-post {
-  width: min(286px, 82vw);
+  width: min(320px, 82vw);
+  height: auto;
   max-width: 100%;
   aspect-ratio: 4 / 5;
 }
 
 @media (min-width: 640px) and (max-width: 1023px) {
   .nutricard-frame-story {
-    width: min(276px, 60vw);
+    width: min(290px, 60vw);
+    height: auto;
   }
   .nutricard-frame-post {
-    width: min(336px, 72vw);
+    width: min(320px, 72vw);
+    height: auto;
   }
 }
 
