@@ -40,6 +40,18 @@ import {
   groupChatSessionsByDate,
   splitPinnedAndRecentSessions,
 } from '../utils/chatSessions.js';
+import { openVoiceAgent } from './voiceAgentOverlay.js';
+import { formatVoiceTimer, loadVoicePrefs } from '../utils/voiceSpeech.js';
+import {
+  advanceTurnId,
+  createTurnAbortController,
+  getActiveTurnId,
+  isMicrophoneSupported,
+  setInlineCaptureActive,
+  startMicrophoneRecording,
+  transcribeAudioBlob,
+  unlockAudioPlayback,
+} from '../services/voiceAudioEngine.js';
 
 const CHAT_SIDEBAR_DESKTOP_BREAKPOINT = 768;
 const CUSTOM_COPILOT_LOGO_SRC =
@@ -176,6 +188,316 @@ function renderWinterSnowCanvasHtml(extraOpacityClass = 'opacity-100') {
 
 // Preserve user's unsent text across full-app re-renders (e.g. 30s reminder timer)
 let chatInputDraft = '';
+
+// Isolated inline voice dictation state (survives any background re-render cleanly)
+let inlineVoiceState = 'idle'; // 'idle' | 'recording' | 'transcribing'
+let inlineVoiceElapsedMs = 0;
+let inlineVoiceLevels = new Array(18).fill(0.14);
+let inlineVoiceRecorder = null;
+
+function renderInlineDictationBarHtml(isFullPage) {
+  const isTranscribing = inlineVoiceState === 'transcribing';
+  const barsHtml = inlineVoiceLevels
+    .map((lvl, idx) => {
+      const pct = Math.max(16, Math.min(100, Math.round(lvl * 100)));
+      return `<span data-voice-bar="${idx}" class="voice-inline-wave-bar w-[2.5px] rounded-full bg-[#B8FF2C] dark:bg-[#B8FF2C] opacity-90" style="height:${pct}%"></span>`;
+    })
+    .join('');
+
+  return `
+    <div
+      id="assistant-voice-dictation-bar"
+      data-voice-control="true"
+      data-voice-inline-state="${inlineVoiceState}"
+      class="relative z-10 flex-1 min-w-0 min-h-[40px] flex items-center justify-between gap-2 py-0.5"
+    >
+      <button
+        type="button"
+        id="assistant-voice-cancel-btn"
+        data-voice-control="true"
+        aria-label="Cancel voice recording"
+        title="Cancel recording"
+        class="${
+          isFullPage ? 'w-8 h-8' : 'w-7 h-7'
+        } rounded-full bg-zinc-200/80 dark:bg-white/[0.08] hover:bg-rose-500/20 text-zinc-700 dark:text-zinc-200 hover:text-rose-500 dark:hover:text-rose-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+      >
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+
+      ${
+        isTranscribing
+          ? `
+        <div class="flex-1 min-w-0 flex items-center justify-center gap-2 text-xs font-semibold text-zinc-700 dark:text-zinc-200">
+          <span class="w-3.5 h-3.5 rounded-full border-2 border-[#B8FF2C] border-t-transparent animate-spin shrink-0"></span>
+          <span class="truncate">Transcribing...</span>
+        </div>
+      `
+          : `
+        <div class="flex-1 min-w-0 flex items-center gap-2.5 px-1 overflow-hidden">
+          <span class="voice-rec-dot w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>
+          <div id="assistant-voice-waveform" class="flex-1 min-w-0 h-6 flex items-center justify-center gap-[3px] overflow-hidden" aria-hidden="true">
+            ${barsHtml}
+          </div>
+          <span id="assistant-voice-timer" class="text-[11px] font-mono font-semibold tabular-nums text-zinc-600 dark:text-zinc-300 shrink-0">${formatVoiceTimer(inlineVoiceElapsedMs)}</span>
+        </div>
+      `
+      }
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          id="assistant-voice-insert-btn"
+          data-voice-control="true"
+          ${isTranscribing ? 'disabled' : ''}
+          aria-label="Stop and insert text"
+          title="Stop & insert into input"
+          class="${
+            isFullPage ? 'w-8 h-8' : 'w-7 h-7'
+          } rounded-full bg-zinc-200/90 dark:bg-white/[0.1] hover:bg-zinc-300 dark:hover:bg-white/[0.18] text-zinc-800 dark:text-zinc-100 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <svg class="w-3 h-3" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
+        </button>
+        <button
+          type="button"
+          id="assistant-voice-send-btn"
+          data-voice-control="true"
+          ${isTranscribing ? 'disabled' : ''}
+          aria-label="Stop, transcribe and send"
+          title="Transcribe & send now"
+          class="${
+            isFullPage ? 'w-9 h-9' : 'w-8 h-8'
+          } rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] text-zinc-950 flex items-center justify-center shrink-0 transition-all cursor-pointer shadow-[0_0_12px_rgba(184,255,44,0.28)] disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function updateLiveInlineWaveformDom() {
+  try {
+    const waveWrap = document.getElementById('assistant-voice-waveform');
+    if (waveWrap) {
+      const bars = waveWrap.querySelectorAll('[data-voice-bar]');
+      bars.forEach((bar, idx) => {
+        const lvl = inlineVoiceLevels[idx] ?? 0.14;
+        const pct = Math.max(16, Math.min(100, Math.round(lvl * 100)));
+        bar.style.height = `${pct}%`;
+      });
+    }
+    const timerEl = document.getElementById('assistant-voice-timer');
+    if (timerEl) {
+      timerEl.textContent = formatVoiceTimer(inlineVoiceElapsedMs);
+    }
+  } catch {
+    // Ignore transient DOM updates
+  }
+}
+
+function refreshComposerInlineVoiceUi() {
+  try {
+    const form = document.getElementById('assistant-form');
+    if (!form) return;
+    const isFullPage = Boolean(store.getUI()?.chatFullPage);
+    const input = form.querySelector('#assistant-input');
+    const rightCluster = form.querySelector('#assistant-composer-actions');
+    const existingBar = form.querySelector('#assistant-voice-dictation-bar');
+
+    if (inlineVoiceState === 'idle') {
+      if (existingBar) existingBar.remove();
+      if (input) {
+        input.classList.remove('hidden');
+        input.value = chatInputDraft;
+        autoResizeTextarea(input);
+      }
+      if (rightCluster) {
+        rightCluster.classList.remove('hidden');
+        const hasDraftNow = Boolean(String(chatInputDraft || '').trim());
+        const sendBtn = form.querySelector('#assistant-send-btn');
+        const voiceBtn = form.querySelector('#assistant-voice-agent-btn');
+        if (sendBtn) {
+          sendBtn.classList.toggle('hidden', !hasDraftNow);
+          sendBtn.classList.toggle('flex', hasDraftNow);
+          sendBtn.disabled = Boolean(store.getUI()?.chatTyping) || !hasDraftNow;
+        }
+        if (voiceBtn) {
+          voiceBtn.classList.toggle('hidden', hasDraftNow);
+          voiceBtn.classList.toggle('flex', !hasDraftNow);
+        }
+      }
+      return;
+    }
+
+    if (input) input.classList.add('hidden');
+    if (rightCluster) rightCluster.classList.add('hidden');
+    if (existingBar) existingBar.remove();
+    form.insertAdjacentHTML('beforeend', renderInlineDictationBarHtml(isFullPage));
+    bindInlineDictationBarEvents(form);
+  } catch {
+    // Never break composer UI
+  }
+}
+
+function cancelInlineDictation() {
+  try {
+    advanceTurnId();
+    if (inlineVoiceRecorder) {
+      inlineVoiceRecorder.cancel();
+      inlineVoiceRecorder = null;
+    }
+    inlineVoiceState = 'idle';
+    inlineVoiceElapsedMs = 0;
+    inlineVoiceLevels = new Array(18).fill(0.14);
+    setInlineCaptureActive(false);
+    refreshComposerInlineVoiceUi();
+  } catch {
+    inlineVoiceState = 'idle';
+    setInlineCaptureActive(false);
+  }
+}
+
+async function finishInlineDictation({ autoSend = false } = {}) {
+  if (inlineVoiceState !== 'recording' || !inlineVoiceRecorder) return;
+  const turnId = getActiveTurnId();
+  const rec = inlineVoiceRecorder;
+  inlineVoiceRecorder = null;
+  inlineVoiceState = 'transcribing';
+  refreshComposerInlineVoiceUi();
+
+  try {
+    const recorded = await rec.stop();
+    if (turnId !== getActiveTurnId()) return;
+
+    if (recorded?.cancelled || !recorded?.blob || recorded.durationMs < 300 || recorded.peakRms < 0.004) {
+      inlineVoiceState = 'idle';
+      inlineVoiceElapsedMs = 0;
+      setInlineCaptureActive(false);
+      refreshComposerInlineVoiceUi();
+      showToast('No speech detected. Please try speaking a little closer to your mic.', 'error');
+      return;
+    }
+
+    const prefs = loadVoicePrefs();
+    const { controller, release } = createTurnAbortController();
+    let sttRes;
+    try {
+      sttRes = await transcribeAudioBlob(recorded.blob, {
+        language: prefs.language || 'auto',
+        signal: controller.signal,
+      });
+    } finally {
+      release();
+    }
+
+    if (turnId !== getActiveTurnId()) return;
+
+    const transcript = String(sttRes?.text || '').trim();
+    inlineVoiceState = 'idle';
+    inlineVoiceElapsedMs = 0;
+    setInlineCaptureActive(false);
+
+    if (!transcript) {
+      refreshComposerInlineVoiceUi();
+      showToast('Could not detect clear words. Please try again.', 'error');
+      return;
+    }
+
+    const combined = chatInputDraft.trim()
+      ? `${chatInputDraft.trim()} ${transcript}`
+      : transcript;
+
+    if (autoSend && !store.getUI()?.chatTyping) {
+      chatInputDraft = '';
+      refreshComposerInlineVoiceUi();
+      store.sendChatMessage(combined);
+    } else {
+      chatInputDraft = combined;
+      refreshComposerInlineVoiceUi();
+      const inputEl = document.getElementById('assistant-input');
+      if (inputEl) {
+        inputEl.focus();
+        try {
+          inputEl.setSelectionRange(combined.length, combined.length);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError' || turnId !== getActiveTurnId()) return;
+    inlineVoiceState = 'idle';
+    inlineVoiceElapsedMs = 0;
+    setInlineCaptureActive(false);
+    refreshComposerInlineVoiceUi();
+    showToast(String(err?.message || 'Voice transcription failed. Please type instead.'), 'error');
+  }
+}
+
+async function startInlineDictation() {
+  try {
+    if (store.getUI()?.chatTyping || inlineVoiceState !== 'idle') return;
+    unlockAudioPlayback();
+    if (!isMicrophoneSupported()) {
+      showToast('Microphone dictation is not supported in this browser.', 'error');
+      return;
+    }
+    // Blur textarea so mobile virtual keyboard stays out of the way during recording
+    const inputEl = document.getElementById('assistant-input');
+    inputEl?.blur?.();
+
+    const turnId = advanceTurnId();
+    inlineVoiceElapsedMs = 0;
+    inlineVoiceLevels = new Array(18).fill(0.14);
+    inlineVoiceState = 'recording';
+    setInlineCaptureActive(true);
+    refreshComposerInlineVoiceUi();
+
+    inlineVoiceRecorder = await startMicrophoneRecording({
+      vadEnabled: false,
+      onLevel: (level) => {
+        if (turnId !== getActiveTurnId() || inlineVoiceState !== 'recording') return;
+        inlineVoiceLevels = [...inlineVoiceLevels.slice(1), Math.max(0.14, level)];
+        updateLiveInlineWaveformDom();
+      },
+      onTick: (elapsedMs) => {
+        if (turnId !== getActiveTurnId() || inlineVoiceState !== 'recording') return;
+        inlineVoiceElapsedMs = elapsedMs;
+      },
+      onAutoStop: () => {
+        if (turnId === getActiveTurnId() && inlineVoiceState === 'recording') {
+          finishInlineDictation({ autoSend: false });
+        }
+      },
+    });
+  } catch (err) {
+    inlineVoiceRecorder = null;
+    inlineVoiceState = 'idle';
+    inlineVoiceElapsedMs = 0;
+    setInlineCaptureActive(false);
+    refreshComposerInlineVoiceUi();
+    showToast(String(err?.message || 'Could not start microphone.'), 'error');
+  }
+}
+
+function bindInlineDictationBarEvents(scopeRoot) {
+  if (!scopeRoot) return;
+  scopeRoot.querySelector('#assistant-voice-cancel-btn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    cancelInlineDictation();
+  });
+  scopeRoot.querySelector('#assistant-voice-insert-btn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    finishInlineDictation({ autoSend: false });
+  });
+  scopeRoot.querySelector('#assistant-voice-send-btn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    finishInlineDictation({ autoSend: true });
+  });
+}
 
 // Track body scroll lock cleanly for Full-Page chatbot mode
 let chatBodyScrollLocked = false;
@@ -1577,11 +1899,18 @@ function renderAssistantPanelHtml(state, ui) {
                   rows="1"
                   placeholder="Ask in বাংলা, Banglish, or English — portions, logs, or nutrition..."
                   ${ui.chatTyping ? 'disabled' : ''}
-                  class="relative z-10 flex-1 min-w-0 min-h-[40px] bg-transparent border-0 py-2 ${
+                  class="${
+                    inlineVoiceState !== 'idle' ? 'hidden ' : ''
+                  }relative z-10 flex-1 min-w-0 min-h-[40px] bg-transparent border-0 py-2 ${
                     isFullPage ? 'text-sm sm:text-[15px]' : 'text-xs sm:text-[13.5px]'
                   } leading-snug text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none resize-none max-h-[112px] overflow-y-auto scanner-thin-scroll disabled:opacity-60"
                 >${escapeHtml(chatInputDraft)}</textarea>
-                <div class="relative z-10 flex items-center gap-1.5 shrink-0 pb-0.5">
+                <div
+                  id="assistant-composer-actions"
+                  class="${
+                    inlineVoiceState !== 'idle' ? 'hidden ' : 'flex '
+                  }relative z-10 items-center gap-1.5 shrink-0 pb-0.5"
+                >
                   <button
                     type="button"
                     id="assistant-winter-toggle"
@@ -1592,16 +1921,45 @@ function renderAssistantPanelHtml(state, ui) {
                     class="${getWinterToggleButtonClasses(isWinterMode)}"
                   >${icon('snowflake', 'w-4 h-4')}</button>
                   <button
+                    type="button"
+                    id="assistant-mic-btn"
+                    data-voice-control="true"
+                    ${ui.chatTyping ? 'disabled' : ''}
+                    aria-label="Dictate message with microphone"
+                    title="Voice dictation (বাংলা / Banglish / English)"
+                    class="h-8 w-8 rounded-full flex items-center justify-center shrink-0 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-200/70 dark:hover:bg-white/[0.08] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+                  </button>
+                  <button
+                    type="button"
+                    id="assistant-voice-agent-btn"
+                    data-voice-control="true"
+                    ${ui.chatTyping ? 'disabled' : ''}
+                    aria-label="Open Hands-Free Voice Agent"
+                    title="Hands-Free Voice Mode"
+                    class="${
+                      hasDraft ? 'hidden' : 'flex'
+                    } ${
+                      isFullPage ? 'w-9 h-9' : 'w-8 h-8'
+                    } rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] disabled:bg-zinc-200 dark:disabled:bg-white/[0.08] disabled:text-zinc-400 text-zinc-950 items-center justify-center shrink-0 transition-all duration-150 cursor-pointer disabled:cursor-not-allowed shadow-[0_0_12px_rgba(184,255,44,0.28)] disabled:shadow-none"
+                  >
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v4"/><path d="M8 6v12"/><path d="M12 3v18"/><path d="M16 7v10"/><path d="M20 10v4"/></svg>
+                  </button>
+                  <button
                     type="submit"
                     id="assistant-send-btn"
                     aria-label="Send message"
                     title="Send message (Enter)"
                     ${ui.chatTyping || !hasDraft ? 'disabled' : ''}
                     class="${
+                      hasDraft ? 'flex' : 'hidden'
+                    } ${
                       isFullPage ? 'w-9 h-9' : 'w-8 h-8'
-                    } rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] disabled:bg-zinc-200 dark:disabled:bg-white/[0.08] disabled:text-zinc-400 dark:disabled:text-zinc-500 text-zinc-950 flex items-center justify-center shrink-0 transition-all duration-150 cursor-pointer disabled:cursor-not-allowed shadow-[0_0_12px_rgba(184,255,44,0.28)] disabled:shadow-none"
+                    } rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] disabled:bg-zinc-200 dark:disabled:bg-white/[0.08] disabled:text-zinc-400 dark:disabled:text-zinc-500 text-zinc-950 items-center justify-center shrink-0 transition-all duration-150 cursor-pointer disabled:cursor-not-allowed shadow-[0_0_12px_rgba(184,255,44,0.28)] disabled:shadow-none"
                   >${icon('send', 'w-4 h-4')}</button>
                 </div>
+                ${inlineVoiceState !== 'idle' ? renderInlineDictationBarHtml(isFullPage) : ''}
               </form>
             </div>
 
@@ -2266,9 +2624,40 @@ export function bindRagChatbotEvents(root) {
 
   const syncSendButtonState = () => {
     if (!sendBtn || !input) return;
-    const isDisabled = Boolean(store.getUI().chatTyping) || !String(input.value || '').trim();
-    sendBtn.disabled = isDisabled;
+    const hasText = Boolean(String(input.value || '').trim());
+    const isTyping = Boolean(store.getUI().chatTyping);
+    sendBtn.disabled = isTyping || !hasText;
+    sendBtn.classList.toggle('hidden', !hasText);
+    sendBtn.classList.toggle('flex', hasText);
+    const voiceAgentBtn = root.querySelector('#assistant-voice-agent-btn');
+    if (voiceAgentBtn) {
+      voiceAgentBtn.classList.toggle('hidden', hasText);
+      voiceAgentBtn.classList.toggle('flex', !hasText);
+      voiceAgentBtn.disabled = isTyping;
+    }
   };
+
+  // Fail-safe Voice Dictation & Hands-Free Voice Agent button listeners
+  try {
+    root.querySelector('#assistant-mic-btn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      startInlineDictation();
+    });
+    root.querySelector('#assistant-voice-agent-btn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (inlineVoiceState !== 'idle') {
+        cancelInlineDictation();
+      }
+      openVoiceAgent();
+    });
+    if (inlineVoiceState !== 'idle') {
+      bindInlineDictationBarEvents(root);
+    }
+  } catch {
+    // Fail-safe: never disrupt normal chatbot binding
+  }
 
   if (input) {
     autoResizeTextarea(input);

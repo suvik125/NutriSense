@@ -34,6 +34,8 @@ import {
 } from './components/communityButton.js';
 import { supabase } from './supabaseClient.js';
 import { getMsUntilNextLocalMidnight, getRealTimeGreeting } from './utils/dateTime.js';
+import { isVoiceAgentOpen, closeVoiceAgent } from './components/voiceAgentOverlay.js';
+import { isVoiceCaptureActive } from './services/voiceAudioEngine.js';
 
 const appRoot = document.getElementById('app');
 
@@ -277,6 +279,14 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (e.key === 'Escape') {
+    try {
+      if (isVoiceAgentOpen()) {
+        closeVoiceAgent();
+        return;
+      }
+    } catch {
+      // Fail-safe: never block Escape for other modals
+    }
     const ui = store.getUI();
     if (ui.weeklyCardModalOpen) {
       if (closeWeeklyShareSheetIfOpen()) return;
@@ -429,11 +439,21 @@ if (typeof window !== 'undefined') {
 
   // Lightweight 60-second drift check for real-time local day & greeting rollover
   window.setInterval(() => {
+    try {
+      if (isVoiceCaptureActive()) return;
+    } catch {
+      // ignore
+    }
     store.syncRealTimeDay();
     syncRealTimeGreeting();
   }, 60000);
 
   window.setInterval(() => {
+    try {
+      if (isVoiceCaptureActive()) return;
+    } catch {
+      // ignore
+    }
     store.checkScheduledReminders();
   }, 30000);
 }

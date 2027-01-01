@@ -1003,7 +1003,7 @@ async function fetchWithTimeout(url, options, timeoutMs = API_TIMEOUT_MS) {
   }
 }
 
-function buildPrompts(userMessage, budgetedContext, plan, state) {
+function buildPrompts(userMessage, budgetedContext, plan, state, { voiceMode = false } = {}) {
   const useBangla = wantsBanglaScriptReply(userMessage);
   const recentHistory = buildCompactHistory(state?.chatHistory, plan.historyLimit, 240);
 
@@ -1011,9 +1011,14 @@ function buildPrompts(userMessage, budgetedContext, plan, state) {
     ? `LANGUAGE RULE (STRICT): The user wrote in Bangla or Banglish (Romanized Bengali). You MUST write the entire "reply" in natural, warm, clear Bangladeshi বাংলা হরফ (Bengali Unicode script). Do NOT reply in Romanized Banglish and do NOT reply in English (except short units/labels like kcal, g, mg, BMI, PDF, [S1]). Never mix Hindi words.`
     : `LANGUAGE RULE (STRICT): The user wrote in English. Write the entire "reply" in clear, concise English.`;
 
+  const voiceStyleRule = voiceMode
+    ? `VOICE AGENT MODE (STRICT): Your reply will be spoken aloud. Keep "reply" concise and natural (2-3 short spoken sentences, under 55 words). Do NOT use Markdown bullets, headings, **bold**, or [S1] tags.`
+    : '';
+
   const systemPrompt = [
     `You are NutriSense AI Copilot, a clinical-grade Bangladeshi & global nutrition assistant with live app control.`,
     languageRule,
+    voiceStyleRule,
     `GROUNDING & PORTION RULES:`,
     `1. Base all nutrition numbers, user biometrics, health conditions, remaining daily calories, and recommended gram portions (in grams) strictly on CONTEXT below; cite sources like [S1], [S2].`,
     `2. When CONTEXT contains [Smart Portion Advisor] or user asks how much/how many grams to eat, highlight the exact recommended gram amount (in grams), its calories/macros, why it fits their profile/diseases & meal-slot budget, and any HealthySwap.`,
@@ -1021,7 +1026,9 @@ function buildPrompts(userMessage, budgetedContext, plan, state) {
     `4. Format "reply" cleanly using concise Markdown bullets and **bold** key numbers.`,
     COMPACT_ACTION_SCHEMA,
     `OUTPUT FORMAT: Return ONLY a valid JSON object matching {"reply":"markdown string","actions":[]}.`,
-  ].join('\n\n');
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 
   const userParts = [`CONTEXT:\n${budgetedContext.contextText || 'None'}`];
   if (recentHistory) {
@@ -1036,12 +1043,13 @@ function buildPrompts(userMessage, budgetedContext, plan, state) {
 }
 
 async function callRagLlmEngine(userMessage, budgetedContext, plan, state, options = {}) {
-  const { onChunk } = options;
+  const { onChunk, voiceMode = false } = options;
   const { systemPrompt, userPrompt, fullPrompt } = buildPrompts(
     userMessage,
     budgetedContext,
     plan,
-    state
+    state,
+    { voiceMode }
   );
   const startedAt = Date.now();
 
@@ -1319,6 +1327,7 @@ export async function processRagChatMessage(userMessage, storeInstance, options 
   onStatus?.('Thinking...');
   const llmResult = await callRagLlmEngine(userMessage, budgeted, plan, stateBefore, {
     onChunk,
+    voiceMode: Boolean(options?.voiceMode),
   });
 
   const combinedActions = [

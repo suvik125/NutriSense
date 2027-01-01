@@ -19,6 +19,7 @@ import {
   RECOVERY_MEALS,
 } from '../data/catalog.js';
 import { supabase } from '../supabaseClient.js';
+import { isVoiceCaptureActive } from '../services/voiceAudioEngine.js';
 import {
   clearAllChatSessionRows,
   clearNotificationRows,
@@ -986,6 +987,11 @@ class NutriStore {
       this.ui.isLoggingOut
     ) {
       return;
+    }
+    try {
+      if (isVoiceCaptureActive()) return;
+    } catch {
+      // Fail-safe: never block normal sync if voice module errors
     }
 
     const nowMs = Date.now();
@@ -2432,9 +2438,9 @@ class NutriStore {
     });
   }
 
-  async sendChatMessage(text) {
+  async sendChatMessage(text, options = {}) {
     const trimmed = String(text || '').trim();
-    if (!trimmed || this.ui.chatTyping) return;
+    if (!trimmed || this.ui.chatTyping) return null;
 
     const nowIso = new Date().toISOString();
     const nowLabel = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
@@ -2561,8 +2567,9 @@ class NutriStore {
     }
 
     // 2. Generate AI Copilot reply & persist assistant row into the exact same session
+    let turnResult = null;
     try {
-      const result = await processRagChatMessage(trimmed, this);
+      const result = await processRagChatMessage(trimmed, this, options);
       const replyIso = new Date().toISOString();
       const replyTime = new Date().toLocaleTimeString('en-US', {
         hour: '2-digit',
@@ -2623,6 +2630,12 @@ class NutriStore {
           this.setState({ chatSessions: nextLocal });
         }
       }
+      turnResult = {
+        ok: true,
+        text: result.text,
+        meta: result.meta || null,
+        assistantMsg,
+      };
     } catch {
       const replyIso = new Date().toISOString();
       const replyTime = new Date().toLocaleTimeString('en-US', {
@@ -2649,6 +2662,7 @@ class NutriStore {
     } finally {
       this.setUI({ chatTyping: false });
     }
+    return turnResult;
   }
 
   cycleNutriNote(delta = 1) {

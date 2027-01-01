@@ -8,6 +8,8 @@ import scanHandler from './api/scan.js';
 import chatHandler from './api/chat.js';
 import fitjourneyAutomationHandler from './api/fitjourney-automation.js';
 import mcpHandler from './api/mcp.js';
+import sttHandler from './api/stt.js';
+import ttsHandler from './api/tts.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -39,6 +41,8 @@ async function startServer() {
   app.all('/api/chat', wrapHandler(chatHandler));
   app.all('/api/fitjourney-automation', wrapHandler(fitjourneyAutomationHandler));
   app.all('/api/mcp', wrapHandler(mcpHandler));
+  app.all('/api/stt', wrapHandler(sttHandler));
+  app.all('/api/tts', wrapHandler(ttsHandler));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });

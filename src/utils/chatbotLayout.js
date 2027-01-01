@@ -30,6 +30,7 @@ const INTERACTIVE_SELECTOR = [
   '[data-chat-history-surface]',
   '[data-chat-history-backdrop]',
   '[data-action="toggle-winter-mode"]',
+  '[data-voice-control]',
   '[role="button"]',
   '[role="menu"]',
   '[role="menuitem"]',
