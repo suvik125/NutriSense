@@ -309,10 +309,16 @@ export function sanitizeTextForSpeech(rawText = '', options = {}) {
   // Strip emojis & dingbats while preserving Latin, Bangla (\u0980-\u09FF), numbers & punctuation
   text = text.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '');
 
-  // Normalize math symbols and expand English nutrition units
+  // Normalize math symbols and expand Bangla/English nutrition units cleanly for natural TTS
   const isBangla = /[\u0980-\u09FF]/.test(text);
   text = normalizeMathSymbols(text, isBangla);
-  if (!isBangla) {
+  if (isBangla) {
+    text = text.replace(/([0-9\u09E6-\u09EF]+(?:[.,][0-9\u09E6-\u09EF]+)*)\s*kcal\b/gi, '$1 ক্যালোরি');
+    text = text.replace(/([0-9\u09E6-\u09EF]+(?:[.,][0-9\u09E6-\u09EF]+)*)\s*kg\b/gi, '$1 কেজি');
+    text = text.replace(/([0-9\u09E6-\u09EF]+(?:[.,][0-9\u09E6-\u09EF]+)*)\s*mg\b/gi, '$1 মিলিগ্রাম');
+    text = text.replace(/([0-9\u09E6-\u09EF]+(?:[.,][0-9\u09E6-\u09EF]+)*)\s*ml\b/gi, '$1 মিলিলিটার');
+    text = text.replace(/([0-9\u09E6-\u09EF]+(?:[.,][0-9\u09E6-\u09EF]+)*)\s*g\b/g, '$1 গ্রাম');
+  } else {
     text = text.replace(/(\d+(?:\.\d+)?)\s*kcal\b/gi, '$1 calories');
     text = text.replace(/(\d+(?:\.\d+)?)\s*g\b/g, '$1 grams');
     text = text.replace(/(\d+(?:\.\d+)?)\s*mg\b/gi, '$1 milligrams');

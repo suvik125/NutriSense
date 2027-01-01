@@ -424,6 +424,11 @@ if (typeof window !== 'undefined') {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
+      try {
+        if (isVoiceCaptureActive()) return;
+      } catch {
+        // ignore
+      }
       store.syncRealTimeDay();
       syncRealTimeGreeting();
       scheduleNextLocalMidnightRollover();
@@ -432,6 +437,11 @@ if (typeof window !== 'undefined') {
   });
 
   window.addEventListener('focus', () => {
+    try {
+      if (isVoiceCaptureActive()) return;
+    } catch {
+      // ignore
+    }
     store.syncRealTimeDay();
     syncRealTimeGreeting();
     store.refreshWorkspaceSilentlyOnFocus(15000);

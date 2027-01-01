@@ -10,7 +10,7 @@ const GEMINI_GENERATE_CONTENT_URL = `https://generativelanguage.googleapis.com/v
 
 const MAX_TTS_CHARS = 500;
 const UPSTREAM_TIMEOUT_MS = 10000;
-const SECONDARY_FALLBACK_MAX_ELAPSED_MS = 8000;
+const SECONDARY_FALLBACK_MAX_ELAPSED_MS = 7500;
 
 const ALLOWED_VOICES = new Set(['Kore', 'Puck', 'Zephyr', 'Charon', 'Fenrir']);
 const ALLOWED_LANGUAGES = new Set(['bn-BD', 'en-US']);
@@ -51,7 +51,19 @@ function checkRateLimit(ip) {
   return { allowed: true };
 }
 
-function hasRiffWavHeader(base64) {
+function redactSecrets(text, secrets = []) {
+  let out = String(text || '');
+  for (const s of secrets) {
+    if (s && s.length > 6) {
+      out = out.split(s).join('[REDACTED]');
+    }
+  }
+  return out
+    .replace(/gsk_[A-Za-z0-9_-]{12,}/g, '[REDACTED_GROQ_KEY]')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_GEMINI_KEY]');
+}
+
+export function hasRiffWavHeader(base64) {
   if (typeof base64 !== 'string') return false;
   const clean = base64.trim();
   if (clean.length < 60) return false;
@@ -70,6 +82,79 @@ function hasRiffWavHeader(base64) {
     );
   } catch {
     return false;
+  }
+}
+
+export function parsePcmSampleRate(mimeType = '') {
+  const match = String(mimeType || '').match(/rate\s*=\s*(\d{4,6})/i);
+  const parsed = match ? Number(match[1]) : 24000;
+  if (!Number.isFinite(parsed) || parsed < 8000 || parsed > 96000) {
+    return 24000;
+  }
+  return Math.round(parsed);
+}
+
+/**
+ * Wraps raw signed 16-bit little-endian mono PCM base64 (e.g. Gemini generateContent audio/L16)
+ * with a valid 44-byte RIFF/WAVE header. If the payload already has a RIFF/WAVE header, returns it as-is.
+ */
+export function ensureWavBase64(base64, mimeType = '') {
+  if (typeof base64 !== 'string') return null;
+  const clean = base64.replace(/\s+/g, '').trim();
+  if (clean.length < 44) return null;
+
+  if (hasRiffWavHeader(clean)) {
+    return { data: clean, mimeType: 'audio/wav', wrapped: false };
+  }
+
+  const lowerMime = String(mimeType || '').trim().toLowerCase();
+  const isPcmLike =
+    !lowerMime ||
+    lowerMime.startsWith('audio/l16') ||
+    lowerMime.startsWith('audio/pcm') ||
+    lowerMime.includes('codec=pcm');
+
+  if (!isPcmLike) {
+    return null;
+  }
+
+  try {
+    const pcmBuf = Buffer.from(clean, 'base64');
+    if (pcmBuf.length < 32) return null;
+
+    const sampleRate = parsePcmSampleRate(mimeType);
+    const numChannels = 1;
+    const bitsPerSample = 16;
+    const blockAlign = (numChannels * bitsPerSample) / 8;
+    const byteRate = sampleRate * blockAlign;
+    const dataSize = pcmBuf.length;
+
+    const header = Buffer.alloc(44);
+    header.write('RIFF', 0, 4, 'ascii');
+    header.writeUInt32LE(36 + dataSize, 4);
+    header.write('WAVE', 8, 4, 'ascii');
+    header.write('fmt ', 12, 4, 'ascii');
+    header.writeUInt32LE(16, 16); // PCM fmt chunk size
+    header.writeUInt16LE(1, 20); // AudioFormat = 1 (PCM)
+    header.writeUInt16LE(numChannels, 22);
+    header.writeUInt32LE(sampleRate, 24);
+    header.writeUInt32LE(byteRate, 28);
+    header.writeUInt16LE(blockAlign, 32);
+    header.writeUInt16LE(bitsPerSample, 34);
+    header.write('data', 36, 4, 'ascii');
+    header.writeUInt32LE(dataSize, 40);
+
+    const wavBase64 = Buffer.concat([header, pcmBuf]).toString('base64');
+    if (!hasRiffWavHeader(wavBase64)) return null;
+
+    return {
+      data: wavBase64,
+      mimeType: 'audio/wav',
+      wrapped: true,
+      sampleRate,
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -136,13 +221,13 @@ function classifyHttpReason(status) {
   return `http_${status}`;
 }
 
-function sendFallback(res, { reason, stage, startedAt, textLen, upstreamStatus = null }) {
+function sendFallback(res, { reason, stage, startedAt, textLen, upstreamStatus = null, secrets = [] }) {
   if (res.writableEnded) return;
   return res.status(200).json({
     ok: false,
     fallback: 'browser',
-    reason,
-    stage,
+    reason: redactSecrets(reason, secrets),
+    stage: redactSecrets(stage, secrets),
     elapsedMs: startedAt ? Math.max(0, Date.now() - startedAt) : 0,
     textLen,
     upstreamStatus,
@@ -284,11 +369,12 @@ export default async function handler(req, res) {
     if (primaryRes.ok) {
       const parsed = await primaryRes.json().catch(() => null);
       const audio = extractAudioFromInteractions(parsed);
-      if (audio?.data && hasRiffWavHeader(audio.data)) {
+      const wav = audio?.data ? ensureWavBase64(audio.data, audio.mimeType) : null;
+      if (wav?.data) {
         if (clientDisconnected || res.writableEnded) return;
         return res.status(200).json({
           ok: true,
-          audioBase64: audio.data,
+          audioBase64: wav.data,
           mimeType: 'audio/wav',
           provider: `gemini:${GEMINI_TTS_MODEL}`,
           stage: 'interactions',
@@ -298,13 +384,14 @@ export default async function handler(req, res) {
         });
       }
 
-      // Primary succeeded HTTP 200 but returned empty or non-RIFF audio
+      // Primary succeeded HTTP 200 but returned empty or invalid audio
       return sendFallback(res, {
         reason: 'empty_audio',
         stage: 'interactions_decode',
         startedAt,
         textLen,
         upstreamStatus,
+        secrets: [geminiKey],
       });
     }
 
@@ -354,11 +441,12 @@ export default async function handler(req, res) {
     if (secondaryRes.ok) {
       const parsed = await secondaryRes.json().catch(() => null);
       const audio = extractAudioFromGenerateContent(parsed);
-      if (audio?.data && hasRiffWavHeader(audio.data)) {
+      const wav = audio?.data ? ensureWavBase64(audio.data, audio.mimeType) : null;
+      if (wav?.data) {
         if (clientDisconnected || res.writableEnded) return;
         return res.status(200).json({
           ok: true,
-          audioBase64: audio.data,
+          audioBase64: wav.data,
           mimeType: 'audio/wav',
           provider: `gemini:${GEMINI_TTS_MODEL}`,
           stage: 'generateContent',
@@ -374,6 +462,7 @@ export default async function handler(req, res) {
         startedAt,
         textLen,
         upstreamStatus,
+        secrets: [geminiKey],
       });
     }
 
@@ -383,6 +472,7 @@ export default async function handler(req, res) {
       startedAt,
       textLen,
       upstreamStatus,
+      secrets: [geminiKey],
     });
   } catch (err) {
     if (clientDisconnected || res.writableEnded) {
@@ -395,6 +485,7 @@ export default async function handler(req, res) {
       startedAt,
       textLen,
       upstreamStatus,
+      secrets: [geminiKey],
     });
   } finally {
     clearTimeout(timeoutId);

@@ -18,8 +18,10 @@ const SILENT_WAV_DATA_URI =
   'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
 const TTS_CACHE_MAX_ENTRIES = 16;
 const TTS_ABORT_COOLDOWN_MS = 2500;
-const VOICES_WAIT_TIMEOUT_MS = 250;
+const VOICES_WAIT_TIMEOUT_MS = 1200;
 const NO_BANGLA_VOICE_HINT = 'No Bangla voice on this device — retrying Neural next turn';
+
+export const MIN_SPEECH_PEAK_RMS = 0.0025;
 
 let activeTurnId = 0;
 let inlineCaptureActive = false;
@@ -28,6 +30,7 @@ let voiceOverlayActive = false;
 let sharedAudioContext = null;
 let sharedAudioEl = null;
 let sharedAudioUrl = '';
+let activeBufferSource = null;
 
 const activeAbortControllers = new Set();
 const ttsMemoryCache = new Map(); // key -> { audioBase64, mimeType }
@@ -198,14 +201,22 @@ export function playVoiceEarcon(kind = 'start', { enabled = true } = {}) {
 }
 
 export function stopAllPlayback() {
+  if (activeBufferSource) {
+    try {
+      activeBufferSource.onended = null;
+      activeBufferSource.stop();
+      activeBufferSource.disconnect();
+    } catch {
+      // ignore
+    }
+    activeBufferSource = null;
+  }
   if (sharedAudioEl) {
     try {
       sharedAudioEl.onended = null;
       sharedAudioEl.onerror = null;
       sharedAudioEl.pause();
       sharedAudioEl.currentTime = 0;
-      sharedAudioEl.removeAttribute('src');
-      sharedAudioEl.load?.();
     } catch {
       // ignore
     }
@@ -294,14 +305,18 @@ function blobToBase64(blob) {
   });
 }
 
-function base64ToBlob(base64, mimeType = 'audio/wav') {
+function base64ToUint8Array(base64) {
   const binary = atob(base64);
   const len = binary.length;
   const bytes = new Uint8Array(len);
   for (let i = 0; i < len; i += 1) {
     bytes[i] = binary.charCodeAt(i);
   }
-  return new Blob([bytes], { type: mimeType });
+  return bytes;
+}
+
+function base64ToBlob(base64, mimeType = 'audio/wav') {
+  return new Blob([base64ToUint8Array(base64)], { type: mimeType });
 }
 
 /**
@@ -350,7 +365,7 @@ export async function startMicrophoneRecording({
     typeof MediaRecorder.isTypeSupported === 'function' ? MediaRecorder.isTypeSupported(m) : false
   );
 
-  const recorderOptions = { audioBitsPerSecond: 28000 };
+  const recorderOptions = { audioBitsPerSecond: 48000 };
   if (mimeType) {
     recorderOptions.mimeType = mimeType;
   }
@@ -422,11 +437,11 @@ export async function startMicrophoneRecording({
     }
 
     if (vadEnabled && !autoStopFired) {
-      if (elapsedMs < 350) {
+      if (elapsedMs < 650) {
         noiseSamples += 1;
         noiseFloor = noiseFloor + (rms - noiseFloor) / noiseSamples;
       } else {
-        const threshold = Math.max(0.022, Math.min(0.09, noiseFloor * 2.4 + 0.01));
+        const threshold = Math.max(0.016, Math.min(0.055, noiseFloor * 2.2 + 0.008));
         if (rms >= threshold) {
           if (!speechDetectedAt) speechDetectedAt = now;
           lastSpeechAt = now;
@@ -748,6 +763,89 @@ async function fetchNeuralTtsSingle({ text, language, voice, signal, turnId }) {
   }
 }
 
+async function playWavViaWebAudio({ audioBase64, speechRate = 1.0, turnId, onAmplitude }) {
+  if (turnId !== activeTurnId) return { cancelled: true };
+  if (typeof window === 'undefined') return { ok: false, error: 'webaudio_unavailable' };
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return { ok: false, error: 'webaudio_unavailable' };
+
+  try {
+    if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+      sharedAudioContext = new AudioCtx();
+    }
+    if (sharedAudioContext.state === 'suspended') {
+      await sharedAudioContext.resume();
+    }
+    if (turnId !== activeTurnId) return { cancelled: true };
+    if (sharedAudioContext.state !== 'running') {
+      return { ok: false, error: 'autoplay_blocked' };
+    }
+
+    const bytes = base64ToUint8Array(audioBase64);
+    const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const decoded = await sharedAudioContext.decodeAudioData(arrayBuffer);
+    if (turnId !== activeTurnId) return { cancelled: true };
+
+    return await new Promise((resolve) => {
+      const source = sharedAudioContext.createBufferSource();
+      source.buffer = decoded;
+      source.playbackRate.value = Math.max(0.8, Math.min(1.3, Number(speechRate) || 1.0));
+      source.connect(sharedAudioContext.destination);
+      activeBufferSource = source;
+
+      let pulseTimer = 0;
+      let settled = false;
+      const finish = (outcome) => {
+        if (settled) return;
+        settled = true;
+        if (pulseTimer) {
+          clearInterval(pulseTimer);
+          pulseTimer = 0;
+        }
+        if (activeBufferSource === source) {
+          activeBufferSource = null;
+        }
+        try {
+          source.onended = null;
+          source.disconnect();
+        } catch {
+          // ignore
+        }
+        try {
+          onAmplitude?.(0);
+        } catch {
+          // ignore
+        }
+        resolve(outcome);
+      };
+
+      let phase = 0;
+      pulseTimer = setInterval(() => {
+        if (turnId !== activeTurnId || activeBufferSource !== source) {
+          finish({ cancelled: true });
+          return;
+        }
+        phase += 0.38;
+        const level = 0.28 + Math.abs(Math.sin(phase) * 0.42 + Math.cos(phase * 1.7) * 0.22);
+        try {
+          onAmplitude?.(Math.min(1, level));
+        } catch {
+          // ignore
+        }
+      }, 55);
+
+      source.onended = () => finish({ ok: true, via: 'webaudio' });
+      try {
+        source.start(0);
+      } catch {
+        finish({ ok: false, error: 'autoplay_blocked' });
+      }
+    });
+  } catch {
+    return { ok: false, error: 'autoplay_blocked' };
+  }
+}
+
 function playWavBase64({ audioBase64, mimeType, speechRate = 1.0, turnId, onAmplitude }) {
   return new Promise((resolve) => {
     if (turnId !== activeTurnId) {
@@ -770,6 +868,7 @@ function playWavBase64({ audioBase64, mimeType, speechRate = 1.0, turnId, onAmpl
     sharedAudioEl.playbackRate = Math.max(0.8, Math.min(1.3, Number(speechRate) || 1.0));
 
     let pulseTimer = 0;
+    let settled = false;
     const stopPulse = () => {
       if (pulseTimer) {
         clearInterval(pulseTimer);
@@ -782,7 +881,7 @@ function playWavBase64({ audioBase64, mimeType, speechRate = 1.0, turnId, onAmpl
       }
     };
 
-    const finish = (outcome) => {
+    const cleanupAudioEl = () => {
       stopPulse();
       if (sharedAudioEl) {
         sharedAudioEl.onended = null;
@@ -796,6 +895,12 @@ function playWavBase64({ audioBase64, mimeType, speechRate = 1.0, turnId, onAmpl
         }
         sharedAudioUrl = '';
       }
+    };
+
+    const finish = (outcome) => {
+      if (settled) return;
+      settled = true;
+      cleanupAudioEl();
       resolve(outcome);
     };
 
@@ -820,8 +925,23 @@ function playWavBase64({ audioBase64, mimeType, speechRate = 1.0, turnId, onAmpl
 
     const playAttempt = sharedAudioEl.play();
     if (playAttempt && typeof playAttempt.catch === 'function') {
-      playAttempt.catch(() => {
-        finish({ ok: false, error: 'autoplay_blocked' });
+      playAttempt.catch(async () => {
+        if (settled) return;
+        cleanupAudioEl();
+        if (turnId !== activeTurnId) {
+          settled = true;
+          resolve({ cancelled: true });
+          return;
+        }
+        // Desktop Chrome/Safari fallback: decode & play neural WAV via unlocked AudioContext
+        const webAudioRes = await playWavViaWebAudio({
+          audioBase64,
+          speechRate,
+          turnId,
+          onAmplitude,
+        });
+        settled = true;
+        resolve(webAudioRes);
       });
     }
   });
@@ -998,6 +1118,8 @@ export async function speakAssistantReply(rawText, { turnId, prefs = {}, onProvi
 
   const { controller, release } = createTurnAbortController();
 
+  let fallbackReason = '';
+
   try {
     if (!useBrowserFallback) {
       const ttsRes = await fetchNeuralTtsSingle({
@@ -1012,6 +1134,7 @@ export async function speakAssistantReply(rawText, { turnId, prefs = {}, onProvi
         return { ok: false, cancelled: true };
       }
 
+      let playFailureReason = '';
       if (ttsRes?.ok && ttsRes.audioBase64) {
         const playRes = await playWavBase64({
           audioBase64: ttsRes.audioBase64,
@@ -1026,12 +1149,14 @@ export async function speakAssistantReply(rawText, { turnId, prefs = {}, onProvi
         if (playRes?.ok) {
           return { ok: true, provider: 'neural' };
         }
+        playFailureReason = playRes?.error || 'playback_failed';
       }
 
       // Temporary fallback for this turn ONLY (never overwrites saved Neural preference)
+      fallbackReason = playFailureReason || ttsRes?.reason || 'fallback';
       useBrowserFallback = true;
       activeProvider = 'browser-fallback';
-      onProvider?.(activeProvider, ttsRes?.reason || 'fallback');
+      onProvider?.(activeProvider, fallbackReason);
     }
 
     if (turnId !== activeTurnId) {
@@ -1051,16 +1176,17 @@ export async function speakAssistantReply(rawText, { turnId, prefs = {}, onProvi
 
     if (synthRes?.reason === 'no_bangla_browser_voice') {
       activeProvider = 'caption-only';
-      onProvider?.(activeProvider, 'no_bangla_browser_voice');
+      onProvider?.(activeProvider, 'no_bangla_browser_voice', fallbackReason);
       return {
         ok: true,
         provider: activeProvider,
         reason: 'no_bangla_browser_voice',
+        fallbackReason,
         statusHint: NO_BANGLA_VOICE_HINT,
       };
     }
 
-    return { ok: true, provider: activeProvider };
+    return { ok: true, provider: activeProvider, fallbackReason };
   } finally {
     release();
     try {

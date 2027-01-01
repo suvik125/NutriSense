@@ -17,6 +17,8 @@ import {
   stripVoiceDisclaimers,
   summarizeForVoicePlayback,
 } from './voiceSpeech.js';
+import { ensureWavBase64, hasRiffWavHeader, parsePcmSampleRate } from '../../api/tts.js';
+import { evaluateWhisperSegments } from '../../api/stt.js';
 
 function createMemoryStorage() {
   const map = new Map();
@@ -245,8 +247,8 @@ test('prepareSpokenSummary strips Bangla/English disclaimers and truncates clean
   assert.doesNotMatch(summaryBn, /দ্রষ্টব্য/);
   assert.doesNotMatch(summaryBn, /চিকিৎসা পরামর্শ/);
   assert.ok(
-    summaryBn.normalize('NFC').includes('মোট প্রায় ৪৮০ kcal'.normalize('NFC')),
-    `Expected spaced approximation in summary: ${summaryBn}`
+    summaryBn.normalize('NFC').includes('মোট প্রায় ৪৮০ ক্যালোরি'.normalize('NFC')),
+    `Expected spaced approximation & Bangla calorie expansion in summary: ${summaryBn}`
   );
 
   const longEnglishWithNote =
@@ -260,4 +262,92 @@ test('prepareSpokenSummary strips Bangla/English disclaimers and truncates clean
   assert.ok(summaryEn.length <= 220, `Expected <= 220 chars, got ${summaryEn.length}: ${summaryEn}`);
   assert.doesNotMatch(summaryEn, /disclaimer/i);
   assert.doesNotMatch(summaryEn, /medical advice/i);
+});
+
+test('sanitizeTextForSpeech expands Bangla-adjacent nutrition units cleanly without breaking Latin expansion', () => {
+  const bn = sanitizeTextForSpeech('আপনার প্রোটিন ৪৫g, পানি ২৫০ml, সোডিয়াম ৫০০mg এবং মোট≈৩২০kcal।');
+  assert.ok(bn.normalize('NFC').includes('৪৫ গ্রাম'.normalize('NFC')), `Got: ${bn}`);
+  assert.ok(bn.normalize('NFC').includes('২৫০ মিলিলিটার'.normalize('NFC')), `Got: ${bn}`);
+  assert.ok(bn.normalize('NFC').includes('৫০০ মিলিগ্রাম'.normalize('NFC')), `Got: ${bn}`);
+  assert.ok(bn.normalize('NFC').includes('প্রায় ৩২০ ক্যালোরি'.normalize('NFC')), `Got: ${bn}`);
+
+  const bnLatinDigits = sanitizeTextForSpeech('আজকে 1,500kcal এবং 70kg ওজনের জন্য 60g প্রোটিন দরকার।');
+  assert.ok(bnLatinDigits.includes('1,500 ক্যালোরি'), `Got: ${bnLatinDigits}`);
+  assert.ok(bnLatinDigits.includes('70 কেজি'), `Got: ${bnLatinDigits}`);
+  assert.ok(bnLatinDigits.includes('60 গ্রাম'), `Got: ${bnLatinDigits}`);
+
+  const en = sanitizeTextForSpeech('Eat 45g protein, 250ml water, and 320kcal for lunch.');
+  assert.ok(en.includes('45 grams'), `Got: ${en}`);
+  assert.ok(en.includes('250 milliliters'), `Got: ${en}`);
+  assert.ok(en.includes('320 calories'), `Got: ${en}`);
+});
+
+test('ensureWavBase64 wraps raw Gemini L16 PCM into a valid 44-byte RIFF/WAVE payload and preserves valid WAV', () => {
+  assert.equal(parsePcmSampleRate('audio/L16;codec=pcm;rate=24000'), 24000);
+  assert.equal(parsePcmSampleRate('audio/pcm; rate=16000'), 16000);
+  assert.equal(parsePcmSampleRate('audio/L16'), 24000);
+
+  // Synthesize 64 bytes of raw 16-bit PCM silence/samples (no RIFF header)
+  const rawPcm = Buffer.alloc(64, 0x11);
+  const rawPcmBase64 = rawPcm.toString('base64');
+  assert.equal(hasRiffWavHeader(rawPcmBase64), false);
+
+  const wrapped = ensureWavBase64(rawPcmBase64, 'audio/L16;codec=pcm;rate=24000');
+  assert.ok(wrapped, 'Expected raw L16 PCM to wrap into WAV');
+  assert.equal(wrapped.wrapped, true);
+  assert.equal(wrapped.mimeType, 'audio/wav');
+  assert.equal(wrapped.sampleRate, 24000);
+  assert.equal(hasRiffWavHeader(wrapped.data), true);
+
+  const wavBuf = Buffer.from(wrapped.data, 'base64');
+  assert.equal(wavBuf.length, 44 + 64);
+  assert.equal(wavBuf.toString('ascii', 0, 4), 'RIFF');
+  assert.equal(wavBuf.toString('ascii', 8, 12), 'WAVE');
+  assert.equal(wavBuf.readUInt32LE(24), 24000);
+  assert.equal(wavBuf.readUInt16LE(34), 16);
+  assert.equal(wavBuf.readUInt32LE(40), 64);
+
+  // Passing an already-valid WAV returns it without double-wrapping
+  const passthrough = ensureWavBase64(wrapped.data, 'audio/wav');
+  assert.ok(passthrough);
+  assert.equal(passthrough.wrapped, false);
+  assert.equal(passthrough.data, wrapped.data);
+
+  // Non-PCM non-WAV MIME is rejected cleanly
+  assert.equal(ensureWavBase64(rawPcmBase64, 'audio/ogg'), null);
+});
+
+test('evaluateWhisperSegments tolerates valid Bangla desktop speech while still filtering Latin noise & silence', () => {
+  // Valid Bangla speech on a desktop mic: higher UTF-8 compression ratio (2.8) and moderate noise
+  const banglaDesktopPass = evaluateWhisperSegments(
+    [{ text: 'আজকের ক্যালোরি কত বাকি আছে?', compression_ratio: 2.8, no_speech_prob: 0.72, avg_logprob: -1.25 }],
+    'আজকের ক্যালোরি কত বাকি আছে?'
+  );
+  assert.equal(banglaDesktopPass.filtered, false);
+
+  // True Bangla silence / extreme compression loop still gets filtered
+  const banglaSilence = evaluateWhisperSegments(
+    [{ text: 'ভাত', compression_ratio: 1.8, no_speech_prob: 0.92, avg_logprob: -1.6 }],
+    'ভাত'
+  );
+  assert.equal(banglaSilence.filtered, true);
+
+  const banglaLoop = evaluateWhisperSegments(
+    [{ text: 'পানি পানি পানি', compression_ratio: 3.5, no_speech_prob: 0.2, avg_logprob: -0.4 }],
+    'পানি পানি পানি'
+  );
+  assert.equal(banglaLoop.filtered, true);
+
+  // Latin-only transcript retains strict > 2.4 compression_ratio & -1.1 avg_logprob thresholds
+  const latinGibberish = evaluateWhisperSegments(
+    [{ text: 'aaaa aaaa aaaa', compression_ratio: 2.7, no_speech_prob: 0.3, avg_logprob: -0.5 }],
+    'aaaa aaaa aaaa'
+  );
+  assert.equal(latinGibberish.filtered, true);
+
+  const latinNoisySilence = evaluateWhisperSegments(
+    [{ text: 'hmm', compression_ratio: 1.2, no_speech_prob: 0.72, avg_logprob: -1.25 }],
+    'hmm'
+  );
+  assert.equal(latinNoisySilence.filtered, true);
 });

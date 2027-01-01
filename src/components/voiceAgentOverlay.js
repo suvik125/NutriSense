@@ -181,10 +181,7 @@ function syncOverlayUI() {
   overlayEl.setAttribute('data-has-captions', showCaptions ? 'true' : 'false');
 
   if (headerPillLabel) {
-    const modePrefix =
-      voicePrefs.ttsMode === 'browser' || activeTtsProvider === 'browser-fallback'
-        ? 'Browser'
-        : voicePrefs.voice;
+    const modePrefix = voicePrefs.ttsMode === 'browser' ? 'Browser' : voicePrefs.voice;
     headerPillLabel.textContent = `${modePrefix} · ${getLanguagePillLabel(voicePrefs.language)}`;
   }
   if (headerFallbackDot) {
@@ -705,7 +702,10 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
 
   let result;
   try {
-    result = await store.sendChatMessage(trimmed, { voiceMode: true });
+    result = await store.sendChatMessage(trimmed, {
+      voiceMode: true,
+      preferredLanguage: voicePrefs.language,
+    });
   } catch {
     result = null;
   }
@@ -735,17 +735,44 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
       ? actionRouting.ctaLabel
       : '';
 
+  const buildFallbackHint = (reason, upstreamReason = '') => {
+    const primary = String(upstreamReason || reason || '').trim();
+    if (reason === 'no_bangla_browser_voice') {
+      if (primary === 'autoplay_blocked') {
+        return 'Tap orb to allow audio playback';
+      }
+      if (primary === 'http_429') {
+        return 'Gemini quota reached & no Bangla voice on this device — tap orb when ready';
+      }
+      if (primary === 'timeout_10s') {
+        return 'Neural voice timed out & no Bangla voice on this device — tap orb when ready';
+      }
+      return 'No Bangla voice on this device — retrying Neural next turn · tap orb to continue';
+    }
+    if (primary === 'autoplay_blocked') {
+      return 'Tap orb to allow audio playback';
+    }
+    if (primary === 'http_429') {
+      return 'Gemini quota reached — using browser voice this turn';
+    }
+    if (primary === 'timeout_10s') {
+      return 'Neural timed out — using browser voice this turn';
+    }
+    return '';
+  };
+
   agentState = 'SPEAKING';
   syncOverlayUI();
 
   const speakRes = await speakAssistantReply(replyText, {
     turnId,
     prefs: voicePrefs,
-    onProvider: (provider, reason) => {
+    onProvider: (provider, reason, upstreamReason) => {
       if (turnId !== getActiveTurnId()) return;
       activeTtsProvider = provider;
-      if (reason === 'no_bangla_browser_voice') {
-        statusHintText = 'No Bangla voice on this device — retrying Neural next turn';
+      const hint = buildFallbackHint(reason, upstreamReason);
+      if (hint) {
+        statusHintText = hint;
       }
       syncOverlayUI();
     },
@@ -765,9 +792,12 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
     return;
   }
 
-  // If Bangla browser TTS was skipped, keep caption & hint cleanly visible in IDLE
+  // If Bangla browser TTS was skipped, keep Bangla caption & specific hint cleanly visible in IDLE
   if (speakRes?.reason === 'no_bangla_browser_voice') {
-    statusHintText = speakRes.statusHint || 'No Bangla voice on this device — retrying Neural next turn';
+    statusHintText =
+      buildFallbackHint('no_bangla_browser_voice', speakRes.fallbackReason) ||
+      speakRes.statusHint ||
+      'No Bangla voice on this device — retrying Neural next turn · tap orb to continue';
     agentState = 'IDLE';
     syncOverlayUI();
     return;
@@ -796,7 +826,7 @@ async function finalizeListeningTurn(turnId) {
   const recorded = await rec.stop();
   if (!isVoiceAgentOpen() || turnId !== getActiveTurnId()) return;
 
-  if (recorded?.cancelled || !recorded?.blob || recorded.durationMs < 320 || recorded.peakRms < 0.005) {
+  if (recorded?.cancelled || !recorded?.blob || recorded.durationMs < 320 || recorded.peakRms < 0.0025) {
     agentState = 'IDLE';
     orbAmplitude = 0;
     statusHintText = "Didn't catch that — try speaking closer";

@@ -369,7 +369,7 @@ async function finishInlineDictation({ autoSend = false } = {}) {
     const recorded = await rec.stop();
     if (turnId !== getActiveTurnId()) return;
 
-    if (recorded?.cancelled || !recorded?.blob || recorded.durationMs < 300 || recorded.peakRms < 0.004) {
+    if (recorded?.cancelled || !recorded?.blob || recorded.durationMs < 300 || recorded.peakRms < 0.0025) {
       inlineVoiceState = 'idle';
       inlineVoiceElapsedMs = 0;
       setInlineCaptureActive(false);
@@ -399,7 +399,10 @@ async function finishInlineDictation({ autoSend = false } = {}) {
 
     if (!transcript) {
       refreshComposerInlineVoiceUi();
-      showToast('Could not detect clear words. Please try again.', 'error');
+      const emptyMsg = sttRes?.filtered
+        ? 'Background noise filtered — please speak a little closer to your mic.'
+        : 'Could not detect clear words. Please try again.';
+      showToast(emptyMsg, 'error');
       return;
     }
 

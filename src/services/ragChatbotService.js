@@ -148,7 +148,10 @@ export function detectLanguageStyle(text) {
   return 'en';
 }
 
-export function wantsBanglaScriptReply(text) {
+export function wantsBanglaScriptReply(text, preferredLanguage = 'auto') {
+  if (String(preferredLanguage || '').trim().toLowerCase().startsWith('bn')) {
+    return true;
+  }
   const style = detectLanguageStyle(text);
   return style === 'bn' || style === 'banglish';
 }
@@ -767,25 +770,84 @@ function formatTodaySummaryBlock(state, useBangla = false) {
   ].join('\n');
 }
 
-function buildFastPathReply(userMessage, plan, state, executedActions) {
-  const useBangla = wantsBanglaScriptReply(userMessage);
+function localizeActionSummaryBangla(actionLabel) {
+  const raw = String(actionLabel || '').trim();
+  if (!raw) return '';
+
+  const waterAdd = raw.match(/^Logged \+?(\d+) glass(?:es)? water \((\d+)\/(\d+)\)/i);
+  if (waterAdd) {
+    return `${waterAdd[1]} গ্লাস পানি লগ করা হয়েছে (${waterAdd[2]}/${waterAdd[3]} গ্লাস)।`;
+  }
+  const waterSet = raw.match(/^Set daily water to (\d+)\/(\d+) glasses/i);
+  if (waterSet) {
+    return `আজকের পানি ${waterSet[1]}/${waterSet[2]} গ্লাস সেট করা হয়েছে।`;
+  }
+  if (/^Reset today's water tracker/i.test(raw)) {
+    return 'আজকের পানির হিসাব রিসেট করা হয়েছে।';
+  }
+  const foodLogged = raw.match(/^Logged (.+?) \(([^)]+)\)/i);
+  if (foodLogged) {
+    return `${foodLogged[1]} লগ করা হয়েছে (${foodLogged[2]})।`;
+  }
+  const navMatch = raw.match(/^Navigated to (.+)$/i);
+  if (navMatch) {
+    return `${navMatch[1]} পেজে নিয়ে যাওয়া হয়েছে।`;
+  }
+  const themeMatch = raw.match(/^Switched to (dark|light) theme/i);
+  if (themeMatch) {
+    return themeMatch[1].toLowerCase() === 'dark'
+      ? 'ডার্ক থিম চালু করা হয়েছে।'
+      : 'লাইট থিম চালু করা হয়েছে।';
+  }
+  const illnessMatch = raw.match(/^Activated (.+?) recovery mode/i);
+  if (illnessMatch) {
+    return `${illnessMatch[1]} রিকভারি মোড চালু করা হয়েছে।`;
+  }
+  if (/^Restored standard meal plan/i.test(raw)) {
+    return 'স্বাভাবিক মিল প্ল্যান ফিরিয়ে আনা হয়েছে।';
+  }
+  if (/^Regenerated /i.test(raw)) {
+    return 'আপনার মিল প্ল্যান নতুন করে তৈরি করা হয়েছে।';
+  }
+  if (/^Swapped /i.test(raw)) {
+    return 'খাবারটি বিকল্প স্বাস্থ্যকর খাবারের সাথে বদলানো হয়েছে।';
+  }
+  if (/^Opened /i.test(raw)) {
+    return 'অনুরোধকৃত সেকশনটি খোলা হয়েছে।';
+  }
+  return raw;
+}
+
+function buildFastPathReply(userMessage, plan, state, executedActions, options = {}) {
+  const useBangla = wantsBanglaScriptReply(userMessage, options?.preferredLanguage);
+  const voiceMode = Boolean(options?.voiceMode);
 
   if (plan.isGreeting && executedActions.length === 0) {
     const name = state?.profile?.name ? ` ${state.profile.name}` : '';
     if (useBangla) {
-      return `হ্যালো${name}! আমি আপনার **NutriSense AI Copilot**। যেকোনো খাবারের ক্যালরি, আপনার প্রোফাইল অনুযায়ী কত গ্রাম খাবার খাওয়া উচিত, মিল প্ল্যান, পানি বা ফুড লগ নিয়ে বাংলা, Banglish বা English-এ প্রশ্ন করতে পারেন।`;
+      return voiceMode
+        ? `হ্যালো${name}! আমি আপনার NutriSense AI Copilot। খাবার, ক্যালোরি, পানি বা মিল প্ল্যান নিয়ে যেকোনো প্রশ্ন করতে পারেন।`
+        : `হ্যালো${name}! আমি আপনার **NutriSense AI Copilot**। যেকোনো খাবারের ক্যালরি, আপনার প্রোফাইল অনুযায়ী কত গ্রাম খাবার খাওয়া উচিত, মিল প্ল্যান, পানি বা ফুড লগ নিয়ে বাংলা, Banglish বা English-এ প্রশ্ন করতে পারেন।`;
     }
-    return `Hello${name}! I'm your **NutriSense AI Copilot**. Ask me about food calories, personalized gram portions, meal plans, allergy-safe swaps, or quick app actions.`;
+    return voiceMode
+      ? `Hello${name}! I'm your NutriSense AI Copilot. Ask me about calories, portions, water, or your meal plan.`
+      : `Hello${name}! I'm your **NutriSense AI Copilot**. Ask me about food calories, personalized gram portions, meal plans, allergy-safe swaps, or quick app actions.`;
   }
 
   const lines = [];
   if (executedActions.length > 0) {
-    lines.push(
-      useBangla
-        ? '**সম্পন্ন হয়েছে!** আপনার নির্দেশ অনুযায়ী NutriSense আপডেট করা হয়েছে:'
-        : '**Done!** Executed on NutriSense:'
-    );
-    executedActions.forEach((a) => lines.push(`- ${a}`));
+    if (useBangla) {
+      const bnActions = executedActions.map(localizeActionSummaryBangla).filter(Boolean);
+      if (voiceMode) {
+        lines.push(`সম্পন্ন হয়েছে! ${bnActions.join(' ')}`);
+      } else {
+        lines.push('**সম্পন্ন হয়েছে!** আপনার নির্দেশ অনুযায়ী NutriSense আপডেট করা হয়েছে:');
+        bnActions.forEach((a) => lines.push(`- ${a}`));
+      }
+    } else {
+      lines.push(voiceMode ? 'Done!' : '**Done!** Executed on NutriSense:');
+      executedActions.forEach((a) => lines.push(voiceMode ? a : `- ${a}`));
+    }
   }
 
   const loggedFoodOrWater = executedActions.some(
@@ -1003,32 +1065,47 @@ async function fetchWithTimeout(url, options, timeoutMs = API_TIMEOUT_MS) {
   }
 }
 
-function buildPrompts(userMessage, budgetedContext, plan, state, { voiceMode = false } = {}) {
-  const useBangla = wantsBanglaScriptReply(userMessage);
+function buildPrompts(
+  userMessage,
+  budgetedContext,
+  plan,
+  state,
+  { voiceMode = false, preferredLanguage = 'auto' } = {}
+) {
+  const useBangla = wantsBanglaScriptReply(userMessage, preferredLanguage);
   const recentHistory = buildCompactHistory(state?.chatHistory, plan.historyLimit, 240);
 
   const languageRule = useBangla
     ? `LANGUAGE RULE (STRICT): The user wrote in Bangla or Banglish (Romanized Bengali). You MUST write the entire "reply" in natural, warm, clear Bangladeshi বাংলা হরফ (Bengali Unicode script). Do NOT reply in Romanized Banglish and do NOT reply in English (except short units/labels like kcal, g, mg, BMI, PDF, [S1]). Never mix Hindi words.`
     : `LANGUAGE RULE (STRICT): The user wrote in English. Write the entire "reply" in clear, concise English.`;
 
-  const voiceStyleRule = voiceMode
-    ? `VOICE AGENT MODE (STRICT): Your reply will be spoken aloud. Keep "reply" concise and natural (2-3 short spoken sentences, under 55 words). Do NOT use Markdown bullets, headings, **bold**, or [S1] tags.`
-    : '';
-
-  const systemPrompt = [
-    `You are NutriSense AI Copilot, a clinical-grade Bangladeshi & global nutrition assistant with live app control.`,
-    languageRule,
-    voiceStyleRule,
-    `GROUNDING & PORTION RULES:`,
-    `1. Base all nutrition numbers, user biometrics, health conditions, remaining daily calories, and recommended gram portions (in grams) strictly on CONTEXT below; cite sources like [S1], [S2].`,
-    `2. When CONTEXT contains [Smart Portion Advisor] or user asks how much/how many grams to eat, highlight the exact recommended gram amount (in grams), its calories/macros, why it fits their profile/diseases & meal-slot budget, and any HealthySwap.`,
-    `3. Always warn clearly if any dish conflicts with USER ALLERGIES or health conditions (Diabetes, Hypertension, High Cholesterol, active illness). Include a brief 1-line note that guidance is informational and not medical advice when discussing diseases/illness.`,
-    `4. Format "reply" cleanly using concise Markdown bullets and **bold** key numbers.`,
-    COMPACT_ACTION_SCHEMA,
-    `OUTPUT FORMAT: Return ONLY a valid JSON object matching {"reply":"markdown string","actions":[]}.`,
-  ]
-    .filter(Boolean)
-    .join('\n\n');
+  const systemPrompt = voiceMode
+    ? [
+        `You are NutriSense AI Copilot, a clinical-grade Bangladeshi & global nutrition voice assistant with live app control.`,
+        languageRule,
+        `VOICE AGENT MODE (STRICT): Your reply will be spoken aloud. Keep "reply" concise, warm, and natural (2-3 short spoken sentences, under 50 words). Do NOT use Markdown bullets, headings, **bold**, [S1] citation tags, or long medical disclaimers.`,
+        `GROUNDING & PORTION RULES:`,
+        `1. Base all nutrition numbers, user biometrics, health conditions, remaining daily calories, and recommended gram portions strictly on CONTEXT below.`,
+        `2. When CONTEXT contains [Smart Portion Advisor] or user asks how much to eat, state the exact recommended gram amount and its calories/macros concisely.`,
+        `3. Briefly warn if any dish conflicts with USER ALLERGIES or active health conditions.`,
+        COMPACT_ACTION_SCHEMA,
+        `OUTPUT FORMAT: Return ONLY a valid JSON object matching {"reply":"plain spoken string","actions":[]}.`,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+    : [
+        `You are NutriSense AI Copilot, a clinical-grade Bangladeshi & global nutrition assistant with live app control.`,
+        languageRule,
+        `GROUNDING & PORTION RULES:`,
+        `1. Base all nutrition numbers, user biometrics, health conditions, remaining daily calories, and recommended gram portions (in grams) strictly on CONTEXT below; cite sources like [S1], [S2].`,
+        `2. When CONTEXT contains [Smart Portion Advisor] or user asks how much/how many grams to eat, highlight the exact recommended gram amount (in grams), its calories/macros, why it fits their profile/diseases & meal-slot budget, and any HealthySwap.`,
+        `3. Always warn clearly if any dish conflicts with USER ALLERGIES or health conditions (Diabetes, Hypertension, High Cholesterol, active illness). Include a brief 1-line note that guidance is informational and not medical advice when discussing diseases/illness.`,
+        `4. Format "reply" cleanly using concise Markdown bullets and **bold** key numbers.`,
+        COMPACT_ACTION_SCHEMA,
+        `OUTPUT FORMAT: Return ONLY a valid JSON object matching {"reply":"markdown string","actions":[]}.`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
 
   const userParts = [`CONTEXT:\n${budgetedContext.contextText || 'None'}`];
   if (recentHistory) {
@@ -1043,13 +1120,13 @@ function buildPrompts(userMessage, budgetedContext, plan, state, { voiceMode = f
 }
 
 async function callRagLlmEngine(userMessage, budgetedContext, plan, state, options = {}) {
-  const { onChunk, voiceMode = false } = options;
+  const { onChunk, voiceMode = false, preferredLanguage = 'auto' } = options;
   const { systemPrompt, userPrompt, fullPrompt } = buildPrompts(
     userMessage,
     budgetedContext,
     plan,
     state,
-    { voiceMode }
+    { voiceMode, preferredLanguage }
   );
   const startedAt = Date.now();
 
@@ -1219,8 +1296,14 @@ async function callRagLlmEngine(userMessage, budgetedContext, plan, state, optio
   return null;
 }
 
-function buildLocalRagFallbackReply(userMessage, ragResult, state, executedActions) {
-  const useBangla = wantsBanglaScriptReply(userMessage);
+function buildLocalRagFallbackReply(
+  userMessage,
+  ragResult,
+  state,
+  executedActions,
+  options = {}
+) {
+  const useBangla = wantsBanglaScriptReply(userMessage, options?.preferredLanguage);
   const lines = [];
 
   if (executedActions.length > 0) {
@@ -1229,7 +1312,9 @@ function buildLocalRagFallbackReply(userMessage, ragResult, state, executedActio
         ? '**সম্পন্ন হয়েছে!** আপনার অনুরোধ অনুযায়ী NutriSense আপডেট করা হয়েছে:'
         : '**Done!** I executed the requested updates on NutriSense:'
     );
-    executedActions.forEach((a) => lines.push(`- ${a}`));
+    executedActions.forEach((a) =>
+      lines.push(`- ${useBangla ? localizeActionSummaryBangla(a) : a}`)
+    );
     lines.push('');
   }
 
@@ -1297,7 +1382,10 @@ export async function processRagChatMessage(userMessage, storeInstance, options 
   if (plan.canUseFastPath) {
     const { executed, pdfAction } = await executeSystemActions(deterministicActions, storeInstance);
     const finalState = storeInstance.getState();
-    const text = buildFastPathReply(userMessage, plan, finalState, executed);
+    const text = buildFastPathReply(userMessage, plan, finalState, executed, {
+      voiceMode: Boolean(options?.voiceMode),
+      preferredLanguage: options?.preferredLanguage,
+    });
     onChunk?.(text, text);
 
     return {
@@ -1328,6 +1416,7 @@ export async function processRagChatMessage(userMessage, storeInstance, options 
   const llmResult = await callRagLlmEngine(userMessage, budgeted, plan, stateBefore, {
     onChunk,
     voiceMode: Boolean(options?.voiceMode),
+    preferredLanguage: options?.preferredLanguage,
   });
 
   const combinedActions = [
@@ -1340,7 +1429,9 @@ export async function processRagChatMessage(userMessage, storeInstance, options 
   const finalState = storeInstance.getState();
   const text = llmResult?.reply
     ? llmResult.reply
-    : buildLocalRagFallbackReply(userMessage, ragResult, finalState, executed);
+    : buildLocalRagFallbackReply(userMessage, ragResult, finalState, executed, {
+        preferredLanguage: options?.preferredLanguage,
+      });
 
   if (!llmResult?.reply) {
     onChunk?.(text, text);

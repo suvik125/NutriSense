@@ -17,8 +17,14 @@ const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX_REQ = 25;
 const ipRateBuckets = new Map();
 
-const NUTRISENSE_WHISPER_PROMPT =
-  'NutriSense nutrition assistant in Bangla, Banglish, and English: ভাত, ডাল, মাছ, ইলিশ, মুরগি, গরু, ডিম, রুটি, পরোটা, খিচুড়ি, ভর্তা, শাক, সবজি, পানি, জ্বর, সর্দি, গ্যাস্ট্রিক, calorie, protein, carbs, meal plan, hydration, NutriCard.';
+const NUTRISENSE_WHISPER_PROMPT_BN =
+  'ভাত, ডাল, মাছ, ইলিশ, রুই, মুরগি, গরু, ডিম, রুটি, পরোটা, খিচুড়ি, ভর্তা, শাক, সবজি, পানি, গ্লাস, ক্যালোরি, প্রোটিন, খাবার, জ্বর, সর্দি, গ্যাস্ট্রিক, ডায়াবেটিস, আজকের প্রোগ্রেস, মিল প্ল্যান, NutriSense, calorie, protein, hydration.';
+const NUTRISENSE_WHISPER_PROMPT_EN =
+  'NutriSense nutrition assistant: calorie, protein, carbs, fat, fiber, meal plan, hydration, water, NutriCard, rice, chicken, fish, egg, lentil, fever, cold, gastritis.';
+
+function getWhisperPrompt(languageHint) {
+  return languageHint === 'en' ? NUTRISENSE_WHISPER_PROMPT_EN : NUTRISENSE_WHISPER_PROMPT_BN;
+}
 
 const HALLUCINATION_PATTERNS = [
   /^thank you(?: very much)?(?:\s+for\s+watching)?[.!?\s]*$/i,
@@ -166,7 +172,7 @@ function mapLanguageHint(rawLang) {
   return '';
 }
 
-function evaluateWhisperSegments(segments) {
+export function evaluateWhisperSegments(segments, transcriptText = '') {
   if (!Array.isArray(segments) || segments.length === 0) {
     return { filtered: false, reason: '' };
   }
@@ -176,9 +182,13 @@ function evaluateWhisperSegments(segments) {
   let logprobSum = 0;
   let logprobCount = 0;
   let maxCompression = 0;
+  let hasBangla = /[\u0980-\u09FF]/.test(String(transcriptText || ''));
 
   for (const seg of segments) {
     if (!seg || typeof seg !== 'object') continue;
+    if (!hasBangla && typeof seg.text === 'string' && /[\u0980-\u09FF]/.test(seg.text)) {
+      hasBangla = true;
+    }
     if (typeof seg.no_speech_prob === 'number' && Number.isFinite(seg.no_speech_prob)) {
       noSpeechSum += seg.no_speech_prob;
       noSpeechCount += 1;
@@ -197,13 +207,24 @@ function evaluateWhisperSegments(segments) {
   const avgNoSpeech = noSpeechCount > 0 ? noSpeechSum / noSpeechCount : 0;
   const avgLogprob = logprobCount > 0 ? logprobSum / logprobCount : 0;
 
-  if (maxCompression > 2.4) {
+  // Bengali UTF-8 uses 3 bytes/char with repeated vowel matras, causing naturally higher
+  // zlib compression_ratio and slightly lower avg_logprob on noisy desktop microphones.
+  const compressionLimit = hasBangla ? 3.2 : 2.4;
+  const noSpeechLogprobNoSpeechLimit = hasBangla ? 0.78 : 0.65;
+  const noSpeechLogprobScoreLimit = hasBangla ? -1.45 : -1.1;
+  const hardNoSpeechLimit = hasBangla ? 0.88 : 0.85;
+
+  if (maxCompression > compressionLimit) {
     return { filtered: true, reason: 'low_confidence_noise' };
   }
-  if (avgNoSpeech > 0.65 && logprobCount > 0 && avgLogprob < -1.1) {
+  if (
+    avgNoSpeech > noSpeechLogprobNoSpeechLimit &&
+    logprobCount > 0 &&
+    avgLogprob < noSpeechLogprobScoreLimit
+  ) {
     return { filtered: true, reason: 'low_confidence_noise' };
   }
-  if (avgNoSpeech > 0.85) {
+  if (avgNoSpeech > hardNoSpeechLimit) {
     return { filtered: true, reason: 'low_confidence_noise' };
   }
   return { filtered: false, reason: '' };
@@ -217,7 +238,7 @@ async function transcribeWithGroq({ audioBuffer, mimeType, languageHint, apiKey 
   form.append('model', GROQ_STT_MODEL);
   form.append('temperature', '0');
   form.append('response_format', 'verbose_json');
-  form.append('prompt', NUTRISENSE_WHISPER_PROMPT);
+  form.append('prompt', getWhisperPrompt(languageHint));
   if (languageHint) {
     form.append('language', languageHint);
   }
@@ -246,7 +267,8 @@ async function transcribeWithGroq({ audioBuffer, mimeType, languageHint, apiKey 
     }
 
     const data = await res.json().catch(() => ({}));
-    const segCheck = evaluateWhisperSegments(data?.segments);
+    const rawText = String(data?.text || '').trim();
+    const segCheck = evaluateWhisperSegments(data?.segments, rawText);
     if (segCheck.filtered) {
       return {
         ok: true,
@@ -256,8 +278,6 @@ async function transcribeWithGroq({ audioBuffer, mimeType, languageHint, apiKey 
         provider: `groq:${GROQ_STT_MODEL}`,
       };
     }
-
-    const rawText = String(data?.text || '').trim();
     const cleaned = cleanTranscript(rawText);
     if (rawText && !cleaned) {
       return {
@@ -419,6 +439,8 @@ export default async function handler(req, res) {
   const startedAt = Date.now();
   const errors = [];
 
+  let groqFilteredFallback = null;
+
   if (groqKey) {
     const groqRes = await transcribeWithGroq({
       audioBuffer,
@@ -427,19 +449,24 @@ export default async function handler(req, res) {
       apiKey: groqKey,
     });
     if (groqRes.ok) {
-      return res.status(200).json({
-        ok: true,
-        text: groqRes.text,
-        filtered: Boolean(groqRes.filtered),
-        reason: groqRes.reason || undefined,
-        provider: groqRes.provider,
-        durationMs: Date.now() - startedAt,
-      });
+      const hasUsableText = !groqRes.filtered && Boolean(String(groqRes.text || '').trim());
+      if (hasUsableText) {
+        return res.status(200).json({
+          ok: true,
+          text: groqRes.text,
+          filtered: false,
+          provider: groqRes.provider,
+          durationMs: Date.now() - startedAt,
+        });
+      }
+      // Groq returned filtered or empty text — remember it, but allow Gemini to rescue non-silent audio clips
+      groqFilteredFallback = groqRes;
+    } else {
+      errors.push(redactSecrets(groqRes.error, secretList));
     }
-    errors.push(redactSecrets(groqRes.error, secretList));
   }
 
-  if (geminiKey) {
+  if (geminiKey && (!groqFilteredFallback || audioBuffer.length >= 1024)) {
     const geminiRes = await transcribeWithGemini({
       cleanBase64,
       mimeType,
@@ -447,14 +474,40 @@ export default async function handler(req, res) {
       apiKey: geminiKey,
     });
     if (geminiRes.ok) {
-      return res.status(200).json({
-        ok: true,
-        text: geminiRes.text,
-        provider: geminiRes.provider,
-        durationMs: Date.now() - startedAt,
-      });
+      const geminiText = String(geminiRes.text || '').trim();
+      if (geminiText) {
+        return res.status(200).json({
+          ok: true,
+          text: geminiText,
+          filtered: false,
+          provider: geminiRes.provider,
+          rescuedFrom: groqFilteredFallback?.reason || (groqFilteredFallback ? 'empty_groq' : undefined),
+          durationMs: Date.now() - startedAt,
+        });
+      }
+      if (!groqFilteredFallback) {
+        return res.status(200).json({
+          ok: true,
+          text: '',
+          filtered: false,
+          provider: geminiRes.provider,
+          durationMs: Date.now() - startedAt,
+        });
+      }
+    } else {
+      errors.push(redactSecrets(geminiRes.error, secretList));
     }
-    errors.push(redactSecrets(geminiRes.error, secretList));
+  }
+
+  if (groqFilteredFallback) {
+    return res.status(200).json({
+      ok: true,
+      text: '',
+      filtered: Boolean(groqFilteredFallback.filtered),
+      reason: groqFilteredFallback.reason || 'empty_transcript',
+      provider: groqFilteredFallback.provider,
+      durationMs: Date.now() - startedAt,
+    });
   }
 
   return res.status(502).json({
