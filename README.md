@@ -62,7 +62,7 @@
 
 - [Why NutriSense?](#why-nutrisense)
 - [Core Features & Engineering Highlights](#features)
-  - [$0 Bilingual Voice System (Dictation + Hands-Free Agent)](#voice-system)
+- [Bilingual Voice System (Dictation & Hands-Free Agent)](#voice-system)
 - [Flagship Engine & Core Business Model: Scan-to-Recipe-to-Shop](#scanner-business-model)
 - [Visual Showcase & Video Demos](#visual-showcase)
 - [Data Engineering & Full Data Lifecycle](#data-lifecycle)
@@ -104,8 +104,46 @@ Most calorie trackers are built exclusively around packaged Western foods, rely 
 - **Live App-Control Actions (`ragChatbotService.js`):** Executes real-time UI & data commands directly from chat (`navigate`, `set_theme`, `set_illness_mode`, `regenerate_meal_plan`, `regenerate_day_plan`, `swap_meal`, `log_water`, `log_food`, `open_notifications`, `mark_notifications_read`, `open_weekly_nutricard`, `export_pdf`).
 - **Multi-Session Supabase Chat History & Workspace UI (`ragChatbot.js`):** Features a resizable floating window, double-click Full-Page mode with a ChatGPT-style auto-open session history sidebar & collapsible mini icon rail (Pinned & date-grouped conversations with search, pin, rename, delete), plus a **zero-crash deterministic local fallback** when offline.
 
+### 📸 2. AI Food Photo Scanner & Clinical Portion Advisor (`/api/scan`)
+- **Multi-Item Plate Vision (`geminiVisionScanner.js` + `api/scan.js`):** Compresses uploaded or live-camera photos (`max 1280px`, `88%` JPEG) and runs **Google Gemini Vision** (`gemini-3.5-flash-lite` primary, `gemini-helium` fallback) to detect every distinct dish on a plate with normalized `0–1000` `box_2d` bounding boxes, bilingual English + Bengali dish names, estimated cooked weights, calories, protein, carbs, fat, fiber, sodium, iron, and allergens.
+- **Grounded Food Catalog & Instant Presets:** Cross-references detected dishes against `yoloFoodCatalog.js` (40 South Asian & global profiles) and `ragFoodRecipeKb.js` (101 items across 10 categories), and includes 4 built-in sample dish presets for instant zero-upload testing.
+- **Clinical Portion Advisor (`portionAdvisor.js`) & Rings (`scannerRings.js`):** Computes the remaining calorie budget for the selected meal slot (`Breakfast 25%`, `Lunch 35%`, `Snack 10%`, `Dinner 30%`), recommends exact personalized gram adjustments, flags allergy conflicts, and supports 1-tap logging with date picker selection.
+
+### 🗓️ 3. Adaptive 7-Day Meal Planner, Illness Recovery & Smart Recipe Finder
+- **Personalized Mon–Sun Meal Plans (`plannerView.js`):** Generates balanced 4-slot daily plans (`Breakfast`, `Lunch`, `Snack`, `Dinner`) tailored to calorie/macro targets, health conditions, and 8 standard allergens (`Dairy`, `Gluten`, `Peanuts`, `Tree Nuts`, `Shellfish`, `Soy`, `Eggs`, `Fish`). Supports single-slot swaps, single-day or full-week regeneration, and customizable **Meal Reminders**.
+- **`I'm Feeling Unwell` Recovery Modes:** One-click adaptation across **5 recovery protocols** (`Fever`, `Cold & Congestion`, `Stomach Upset`, `Sore Throat`, `Fatigue`) with dedicated gentle recovery meals (`RECOVERY_MEALS`) and automatic hydration adjustments.
+- **Smart Recipe Finder (`smartFoodMenuWidget.js`, `fuzzyFoodSearch.js`, `foodPriorityEngine.js`):** Features fuzzy English/Bangla/Banglish ingredient autocomplete and a live **5-Pillar Health Priority Filter Bar** (`Allergy Trigger`, `GYM Priority`, `Diabetic (Low GI)`, `Pressure (Low Salt)`, `Asthma Safe`) that ranks 5+ recipe variations with match percentages, step-by-step instructions, and Shwapno online grocery links.
+
+### 💧 4. Photorealistic WebGL Liquid Hydration Tracker
+- **Zero-Dependency Native GLSL Fragment Shader (`webglWaterEngine.js`):** Renders photorealistic dark-glass liquid water inside the Meal Plan hydration card using 5-octave asymmetric Gerstner waves, backlit subsurface scattering, underwater Voronoi caustics, lacy foam bursts, and a 2D transient mist-spray + aerated micro-bubble overlay—with automatic graceful 2D fallback if WebGL is unavailable.
+- **GPU-Conscious Controls:** Automatically pauses via `IntersectionObserver` and `document.hidden`, and converts the top-left circular water droplet into an interactive, persistent **Neon Water Animation ON/OFF Toggle** (`localStorage`-backed).
+- **Deterministic Profile-Driven Hydration Math (`hydrationEngine.js`):** Calculates daily targets from body weight & physiology (`35 ml/kg` male, `31 ml/kg` female, `33 ml/kg` standard), daily job activity (`+0` to `+600ml`), weekly exercise load (`+0` to `+700ml`), fitness goal (`+250ml` / `+300ml`), and active illness symptoms (`+500ml` Fever/Stomach Upset, `+250ml` Cold/Sore Throat/Fatigue), complete with a **fluid-restriction medical guardrail** (pausing boosts for kidney/heart-failure/edema conditions), allergy-safe drink tips, and an expandable **`Why XL?`** breakdown drawer.
+
+### 🎴 5. Weekly NutriCard Studio (Spotify Wrapped–Style Shareable Posters)
+- **Pure HTML5 2D Canvas HD Renderer (`weeklyCardRenderer.js`):** Generates ultra-crisp **`1080×1920` (9:16 Story)** and **`1080×1350` (4:5 Post)** lossless PNG graphics directly on canvas—**zero `html2canvas` dependency**, zero font-blur or CSS drift.
+- **Designer Themes & Real Scannable QR Code (`weeklyStatsEngine.js`):** Includes 3 signature themes (**Obsidian Neon**, **Aqua Depth**, **Winter Frost**), NutriSense's auto-cropped circular team-leaf-star emblem, a deterministic Weekly NutriScore ring & persona badge, top logged dishes, and a **real ISO-compliant scannable QR code** (`qrcode`, Error Correction `M`) pointing to `https://nutri-sense-gamma.vercel.app/`.
+- **Privacy, Sample & Zero-Freeze Cross-Platform Sharing (`weeklyCardShare.js`):** Includes **Hide Exact Numbers** privacy mode, **Preview Sample Full Week** demo toggle, HD PNG download, caption copy, **Web Share API Level 2** native file sharing on touch mobile browsers, and a zero-freeze **Smart Desktop App Share Sheet** (protecting Windows/iframe browsers from hanging native share dialogs).
+
+### 🏋️ 6. FitJourney Workout & Body Tracking Suite
+- **Isolated 8-Tab Fitness Workspace (`fitjourneyView.js`):** `Overview`, `My Plan`, `Workouts`, `Progress`, `Body Stats`, `Recovery`, `History`, and `Profile`, backed by a dedicated onboarding wizard (`onboardingWizard.js`).
+- **32-Exercise Structured Library (`fitjourneyExercises.js`):** Categorized across `Strength`, `Cardio`, `Mobility`, `Warm-up`, `Cool-down`, and `Recovery`, with 5 equipment tiers (`no_equipment` to `full_gym`), MET burn values, start/end visual form demos, common-mistake cues, and **automatic injury/limitation contraindication flags** (`knee`, `lower_back`, `shoulder`, `wrist`, `high_impact`).
+- **Interactive Anatomy Map, Live Workout Timer & Net Calorie Balance:** Includes a clickable SVG muscle heatmap (`anatomyMap.js`), guided set/rest live workout player (`liveWorkoutModal.js`), reviewable adaptive plan proposals (`increase_progression`, `maintain_steady`, `deload_recovery`, `rebalance_schedule`), body circumference & weight logs, muscle soreness/fatigue recovery logs, and optional **n8n + Gmail email automation** (`/api/fitjourney-automation`).
+
+### 🧮 7. Biometric Calculator, My Foods Dashboard & Zero-Dependency A4 PDF Export
+- **Clinical Biometrics (`calculatorView.js`, `nutrition.js`):** Computes **Mifflin-St Jeor BMR, TDEE, BMI** (with visual gauge), goal-adjusted macro splits (`lose`, `maintain`, `recomp`, `gain`), and micronutrient targets (fiber, iron, calcium, vitamin D, sodium) synced to `My Foods` 7-day/30-day adherence charts (`myFoodsView.js`, `charts.js`).
+- **Hidden-Iframe A4 PDF Engine (`pdfExportService.js`):** Generates clean, print-ready A4 PDF reports directly in the browser with full **Bangla + English Unicode support** across 4 report types (`7-Day Adaptive Meal Plan`, `Food Log & Intake History`, `Personal Nutrition Profile & Targets`, `Complete NutriSense Health & Diet Report`)—no heavy PDF dependencies required.
+
+### ❄️ 8. Interactive Micro-Delights, Docs Studio & Community
+- **Winter Snowfall & Interactive Snowman Mini-Game (`winterSnowfall.js`, `snowmanGame.js`):** Layered 60fps 3-depth snowfall + interactive **"Roll · Stack · Throw" Snowman Mini-Game** perched above both the AI Copilot composer and the Meal Plan Smart Recipe Finder, controlled by a single `❄️` toggle with strict **0% background CPU/GPU pause** when off or tab-hidden.
+- **Obsidian + Neon Lime Design System:** Full Dark & Light mode support, responsive mobile/desktop navigation, in-app **Docs & Architecture Studio** (`docsView.js`), and the **NutriSense Community** hub (`communityView.js`, `communityButton.js`).
+
+---
+
 <a id="voice-system"></a>
-### 🎙️ 2. $0 Bilingual Voice System (`বাংলা · Banglish · English`)
+## 🎙️ Bilingual Voice System (Dictation & Hands-Free Agent)
+
+NutriSense ships a **$0 zero-cost bilingual voice system (`বাংলা · Banglish · English`)** spanning both quick composer dictation and a full-screen conversational voice agent—reusing the existing server-side `GROQ_API_KEY` and `GEMINI_API_KEY` with zero paid voice subscriptions or client-side API keys.
+
 - **ChatGPT-Style Inline Voice Dictation (`🎤`, `ragChatbot.js`):** Renders a live multi-bar audio waveform and recording timer directly inside the AI Copilot composer (`#assistant-form`), with **`✕ Cancel`**, **`■ Stop & Insert`** (editable Bangla/Banglish/English draft), and **`↑ Stop & Auto-Send`**. Responsive **`[Voice Orb] ↔ [Send ↑]`** morphing keeps the composer crisp down to `360px` mobile viewports without disrupting the Winter Snowman canvas.
 - **Flagship Full-Screen Hands-Free Voice Agent (`🔵`, `voiceAgentOverlay.js`):** Mounted directly on `document.body` (`z-[10050]`, immune to `#app` re-renders) with:
   - Reactive **Bottom Aurora Light Effect** and **Volumetric Fluid Voice Orb** driven at 60fps across `IDLE`, `LISTENING`, `THINKING`, and `SPEAKING` states.
@@ -117,39 +155,6 @@ Most calorie trackers are built exclusively around packaged Western foods, rely 
   - **TTS Pipeline (`/api/tts`):** **Gemini `gemini-3.8-flash-lite-tts`** (`v1beta/interactions` direct REST with `10s` `AbortController`, client-disconnect upstream abort via `res.on('close')`, and secondary `generateContent` raw `audio/L16` PCM → 44-byte RIFF/WAVE wrapping). Enforces serialized concurrency (`max = 1`), `2.5s` post-abort cooldown, `<= 220` char spoken summary cap while keeping full captions on screen, and fail-safe HTTP 200 `{ ok: false, fallback: 'browser' }` diagnostics.
   - **Cross-Device Audio & Stability Safeguards:** Monotonic `turnId` + `AbortController` instant barge-in (zero ghost audio), Web Audio `decodeAudioData` playback fallback when desktop `<audio>.play()` hits autoplay restrictions, strict Bangla-only `findBestBrowserVoice` matching (`1200ms` voice-load wait for Windows Edge online Bangla voices; skips English OS voices on macOS/Windows so Bangla Unicode is never spelled aloud), desktop VAD calibration (`650ms`, `0.055` cap, `0.0025` quiet-mic RMS floor), Web Audio micro-earcons + mobile haptics, and `isVoiceCaptureActive()` guards on background timers, `focus`, and `visibilitychange`.
 - **Free-Tier & Cross-Platform Behavior Note:** `gemini-3.8-flash-lite-tts` free tier is subject to project-level quotas (`http_429`). When Neural TTS hits quota and falls back for a turn, **Android Chrome** (`bn-BD` Google Speech Services) and **Windows 11 Microsoft Edge** (online Bangla neural voices) continue speaking Bangla via browser TTS; **macOS 12 / default desktop Chrome** without installed Bangla OS voices safely skip English speech, display clean Bangla captions with a clear status hint, and automatically retry Neural TTS on the next turn.
-
-### 📸 3. AI Food Photo Scanner & Clinical Portion Advisor (`/api/scan`)
-- **Multi-Item Plate Vision (`geminiVisionScanner.js` + `api/scan.js`):** Compresses uploaded or live-camera photos (`max 1280px`, `88%` JPEG) and runs **Google Gemini Vision** (`gemini-3.5-flash-lite` primary, `gemini-helium` fallback) to detect every distinct dish on a plate with normalized `0–1000` `box_2d` bounding boxes, bilingual English + Bengali dish names, estimated cooked weights, calories, protein, carbs, fat, fiber, sodium, iron, and allergens.
-- **Grounded Food Catalog & Instant Presets:** Cross-references detected dishes against `yoloFoodCatalog.js` (40 South Asian & global profiles) and `ragFoodRecipeKb.js` (101 items across 10 categories), and includes 4 built-in sample dish presets for instant zero-upload testing.
-- **Clinical Portion Advisor (`portionAdvisor.js`) & Rings (`scannerRings.js`):** Computes the remaining calorie budget for the selected meal slot (`Breakfast 25%`, `Lunch 35%`, `Snack 10%`, `Dinner 30%`), recommends exact personalized gram adjustments, flags allergy conflicts, and supports 1-tap logging with date picker selection.
-
-### 🗓️ 4. Adaptive 7-Day Meal Planner, Illness Recovery & Smart Recipe Finder
-- **Personalized Mon–Sun Meal Plans (`plannerView.js`):** Generates balanced 4-slot daily plans (`Breakfast`, `Lunch`, `Snack`, `Dinner`) tailored to calorie/macro targets, health conditions, and 8 standard allergens (`Dairy`, `Gluten`, `Peanuts`, `Tree Nuts`, `Shellfish`, `Soy`, `Eggs`, `Fish`). Supports single-slot swaps, single-day or full-week regeneration, and customizable **Meal Reminders**.
-- **`I'm Feeling Unwell` Recovery Modes:** One-click adaptation across **5 recovery protocols** (`Fever`, `Cold & Congestion`, `Stomach Upset`, `Sore Throat`, `Fatigue`) with dedicated gentle recovery meals (`RECOVERY_MEALS`) and automatic hydration adjustments.
-- **Smart Recipe Finder (`smartFoodMenuWidget.js`, `fuzzyFoodSearch.js`, `foodPriorityEngine.js`):** Features fuzzy English/Bangla/Banglish ingredient autocomplete and a live **5-Pillar Health Priority Filter Bar** (`Allergy Trigger`, `GYM Priority`, `Diabetic (Low GI)`, `Pressure (Low Salt)`, `Asthma Safe`) that ranks 5+ recipe variations with match percentages, step-by-step instructions, and Shwapno online grocery links.
-
-### 💧 5. Photorealistic WebGL Liquid Hydration Tracker
-- **Zero-Dependency Native GLSL Fragment Shader (`webglWaterEngine.js`):** Renders photorealistic dark-glass liquid water inside the Meal Plan hydration card using 5-octave asymmetric Gerstner waves, backlit subsurface scattering, underwater Voronoi caustics, lacy foam bursts, and a 2D transient mist-spray + aerated micro-bubble overlay—with automatic graceful 2D fallback if WebGL is unavailable.
-- **GPU-Conscious Controls:** Automatically pauses via `IntersectionObserver` and `document.hidden`, and converts the top-left circular water droplet into an interactive, persistent **Neon Water Animation ON/OFF Toggle** (`localStorage`-backed).
-- **Deterministic Profile-Driven Hydration Math (`hydrationEngine.js`):** Calculates daily targets from body weight & physiology (`35 ml/kg` male, `31 ml/kg` female, `33 ml/kg` standard), daily job activity (`+0` to `+600ml`), weekly exercise load (`+0` to `+700ml`), fitness goal (`+250ml` / `+300ml`), and active illness symptoms (`+500ml` Fever/Stomach Upset, `+250ml` Cold/Sore Throat/Fatigue), complete with a **fluid-restriction medical guardrail** (pausing boosts for kidney/heart-failure/edema conditions), allergy-safe drink tips, and an expandable **`Why XL?`** breakdown drawer.
-
-### 🎴 6. Weekly NutriCard Studio (Spotify Wrapped–Style Shareable Posters)
-- **Pure HTML5 2D Canvas HD Renderer (`weeklyCardRenderer.js`):** Generates ultra-crisp **`1080×1920` (9:16 Story)** and **`1080×1350` (4:5 Post)** lossless PNG graphics directly on canvas—**zero `html2canvas` dependency**, zero font-blur or CSS drift.
-- **Designer Themes & Real Scannable QR Code (`weeklyStatsEngine.js`):** Includes 3 signature themes (**Obsidian Neon**, **Aqua Depth**, **Winter Frost**), NutriSense's auto-cropped circular team-leaf-star emblem, a deterministic Weekly NutriScore ring & persona badge, top logged dishes, and a **real ISO-compliant scannable QR code** (`qrcode`, Error Correction `M`) pointing to `https://nutri-sense-gamma.vercel.app/`.
-- **Privacy, Sample & Zero-Freeze Cross-Platform Sharing (`weeklyCardShare.js`):** Includes **Hide Exact Numbers** privacy mode, **Preview Sample Full Week** demo toggle, HD PNG download, caption copy, **Web Share API Level 2** native file sharing on touch mobile browsers, and a zero-freeze **Smart Desktop App Share Sheet** (protecting Windows/iframe browsers from hanging native share dialogs).
-
-### 🏋️ 7. FitJourney Workout & Body Tracking Suite
-- **Isolated 8-Tab Fitness Workspace (`fitjourneyView.js`):** `Overview`, `My Plan`, `Workouts`, `Progress`, `Body Stats`, `Recovery`, `History`, and `Profile`, backed by a dedicated onboarding wizard (`onboardingWizard.js`).
-- **32-Exercise Structured Library (`fitjourneyExercises.js`):** Categorized across `Strength`, `Cardio`, `Mobility`, `Warm-up`, `Cool-down`, and `Recovery`, with 5 equipment tiers (`no_equipment` to `full_gym`), MET burn values, start/end visual form demos, common-mistake cues, and **automatic injury/limitation contraindication flags** (`knee`, `lower_back`, `shoulder`, `wrist`, `high_impact`).
-- **Interactive Anatomy Map, Live Workout Timer & Net Calorie Balance:** Includes a clickable SVG muscle heatmap (`anatomyMap.js`), guided set/rest live workout player (`liveWorkoutModal.js`), reviewable adaptive plan proposals (`increase_progression`, `maintain_steady`, `deload_recovery`, `rebalance_schedule`), body circumference & weight logs, muscle soreness/fatigue recovery logs, and optional **n8n + Gmail email automation** (`/api/fitjourney-automation`).
-
-### 🧮 8. Biometric Calculator, My Foods Dashboard & Zero-Dependency A4 PDF Export
-- **Clinical Biometrics (`calculatorView.js`, `nutrition.js`):** Computes **Mifflin-St Jeor BMR, TDEE, BMI** (with visual gauge), goal-adjusted macro splits (`lose`, `maintain`, `recomp`, `gain`), and micronutrient targets (fiber, iron, calcium, vitamin D, sodium) synced to `My Foods` 7-day/30-day adherence charts (`myFoodsView.js`, `charts.js`).
-- **Hidden-Iframe A4 PDF Engine (`pdfExportService.js`):** Generates clean, print-ready A4 PDF reports directly in the browser with full **Bangla + English Unicode support** across 4 report types (`7-Day Adaptive Meal Plan`, `Food Log & Intake History`, `Personal Nutrition Profile & Targets`, `Complete NutriSense Health & Diet Report`)—no heavy PDF dependencies required.
-
-### ❄️ 9. Interactive Micro-Delights, Docs Studio & Community
-- **Winter Snowfall & Interactive Snowman Mini-Game (`winterSnowfall.js`, `snowmanGame.js`):** Layered 60fps 3-depth snowfall + interactive **"Roll · Stack · Throw" Snowman Mini-Game** perched above both the AI Copilot composer and the Meal Plan Smart Recipe Finder, controlled by a single `❄️` toggle with strict **0% background CPU/GPU pause** when off or tab-hidden.
-- **Obsidian + Neon Lime Design System:** Full Dark & Light mode support, responsive mobile/desktop navigation, in-app **Docs & Architecture Studio** (`docsView.js`), and the **NutriSense Community** hub (`communityView.js`, `communityButton.js`).
 
 ---
 
