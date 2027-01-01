@@ -1,8 +1,8 @@
 // src/utils/voiceSpeech.js
-// Pure, unit-testable speech utilities for NutriSense Voice Dictation & Hands-Free Voice Agent.
-// Handles Bangla/Banglish/English detection, TTS sanitization, sentence chunking,
-// Whisper hallucination filtering, MediaRecorder MIME negotiation, visual action routing,
-// and persisted user voice preferences.
+// Pure, unit-testable speech & caption utilities for NutriSense Voice Dictation & Hands-Free Voice Agent.
+// Handles literal \n unescaping, clean borderless caption formatting, concise TTS summarization,
+// Bangla/Banglish/English detection, sentence chunking, Whisper hallucination filtering,
+// MediaRecorder MIME negotiation, visual action routing, and persisted voice preferences.
 
 export const VOICE_PREFS_STORAGE_KEY = 'nutrisense_voice_prefs_v1';
 
@@ -21,6 +21,7 @@ export const DEFAULT_VOICE_PREFS = Object.freeze({
   captions: true,
   autoListen: true,
   handsFreeBargeIn: false, // Tap-to-interrupt default for echo safety on phones
+  soundEffects: true, // Subtle Web Audio earcons
   speechRate: 1.0, // 0.85 .. 1.25
 });
 
@@ -39,28 +40,158 @@ const WHISPER_HALLUCINATION_RE = [
   /^bye(?:[- ]bye)?[.!?\s]*$/i,
   /^[\s.,!?;:\-–—…।]+$/,
   /^ধন্যবাদ[.।!\s]*দেখার\s+জন্য/i,
+  /^সাবস্ক্রাইব\s+করুন/i,
+  /^পরবর্তী\s+ভিডিও/i,
 ];
 
+function unescapeLiteralControlSequences(raw = '') {
+  return String(raw || '')
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, ' ')
+    .replace(/\r\n/g, '\n');
+}
+
+function normalizeMathSymbols(text, isBangla) {
+  let out = String(text || '');
+  out = out.replace(/≈\s*/g, isBangla ? 'প্রায় ' : 'about ');
+  out = out.replace(/≤\s*/g, isBangla ? 'সর্বোচ্চ ' : 'up to ');
+  out = out.replace(/≥\s*/g, isBangla ? 'কমপক্ষে ' : 'at least ');
+  return out;
+}
+
+function cleanBrokenPunctuation(text) {
+  return String(text || '')
+    .replace(/:\s*,+/g, ':')
+    .replace(/,\s*:/g, ':')
+    .replace(/,\s*,+/g, ',')
+    .replace(/([.!?।])\s*,+/g, '$1')
+    .replace(/\s+([.,!?;:।])/g, '$1')
+    .replace(/([.,!?।])\s*\./g, '$1')
+    .replace(/:\s*\./g, ':');
+}
+
 /**
- * Strips Markdown formatting, RAG citations ([S1], [S2]), URLs, and emojis
- * so Neural and Browser TTS sound crisp and conversational.
+ * Formats an AI reply cleanly for borderless on-screen Voice Captions:
+ * - Unescapes literal \n / \t sequences into real newlines
+ * - Strips Markdown syntax (**bold**, ### headings, backticks, [S1] citations, URLs)
+ * - Replaces ≈ / ≤ / ≥ with natural Bangla or English phrasing
+ * - Fixes punctuation glitches like `:,` -> `:`
+ * - Formats bullets cleanly so literal `\n-` never leaks to the screen
  */
-export function sanitizeTextForSpeech(rawText = '') {
-  let text = String(rawText || '');
+export function formatCaptionText(rawText = '') {
+  let text = unescapeLiteralControlSequences(rawText);
   if (!text.trim()) return '';
 
   // Remove code blocks and inline code ticks
   text = text.replace(/```[\s\S]*?```/g, ' ');
   text = text.replace(/`([^`]+)`/g, '$1');
 
-  // Remove RAG citations like [S1], [S2, S3], [1]
+  // Remove RAG citations like [S1], [S2, S3]
+  text = text.replace(/\[S\d+(?:\s*,\s*S?\d+)*\]/gi, '');
+
+  // Convert markdown links [label](url) -> label and strip bare URLs
+  text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1');
+  text = text.replace(/https?:\/\/\S+/g, '');
+
+  // Strip headings, blockquotes, emphasis markers, and table pipes
+  text = text.replace(/^\s{0,3}#{1,6}\s+/gm, '');
+  text = text.replace(/^\s*>\s?/gm, '');
+  text = text.replace(/\*\*([^*]+)\*\*/g, '$1');
+  text = text.replace(/__([^_]+)__/g, '$1');
+  text = text.replace(/\*([^*\n]+)\*/g, '$1');
+  text = text.replace(/(^|\s)_([^_\n]+)_(?=\s|[.,!?।]|$)/g, '$1$2');
+  text = text.replace(/[|]/g, ', ');
+
+  // Normalize math symbols according to script
+  const isBangla = /[\u0980-\u09FF]/.test(text);
+  text = normalizeMathSymbols(text, isBangla);
+
+  // Strip emojis & dingbats while keeping Bangla, Latin, digits & clean punctuation
+  text = text.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '');
+
+  // Process line-by-line so bullets render cleanly without raw `- ` or `\n-` artifacts
+  const lines = text
+    .split('\n')
+    .map((line) => {
+      let l = line.replace(/\s*·\s*/g, ' · ').trim();
+      if (!l) return '';
+      if (/^[-*•]\s+/.test(l)) {
+        l = `• ${l.replace(/^[-*•]\s+/, '').trim()}`;
+      }
+      l = cleanBrokenPunctuation(l).replace(/[ \t]{2,}/g, ' ').trim();
+      return l;
+    })
+    .filter(Boolean);
+
+  return lines.join('\n').trim();
+}
+
+/**
+ * Keeps spoken TTS concise (2-4 natural spoken sentences, under maxWords) so long profile
+ * or fast-path summaries stay crisp in Voice Mode while full text remains scrollable in captions.
+ */
+export function summarizeForVoicePlayback(text = '', { maxWords = 70, maxSentences = 4 } = {}) {
+  const cleaned = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+
+  const words = cleaned.split(/\s+/);
+  if (words.length <= maxWords) {
+    return cleaned;
+  }
+
+  const sentences = cleaned
+    .split(/(?<=[.!?।])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const selected = [];
+  let wordCount = 0;
+
+  for (const sentence of sentences) {
+    const sWords = sentence.split(/\s+/).length;
+    if (selected.length >= maxSentences) break;
+    if (selected.length > 0 && wordCount + sWords > maxWords) break;
+    selected.push(sentence);
+    wordCount += sWords;
+    if (wordCount >= maxWords) break;
+  }
+
+  if (selected.length > 0) {
+    const joined = selected.join(' ').trim();
+    if (joined.split(/\s+/).length <= maxWords + 8) {
+      return joined;
+    }
+  }
+
+  // Fallback word-level trim ending cleanly without cutting a word in half
+  const trimmedWords = words.slice(0, maxWords).join(' ').replace(/[,;:\-]+$/, '').trim();
+  const isBangla = /[\u0980-\u09FF]/.test(trimmedWords);
+  return /[.!?।]$/.test(trimmedWords)
+    ? trimmedWords
+    : `${trimmedWords}${isBangla ? '।' : '.'}`;
+}
+
+/**
+ * Strips Markdown formatting, literal \n escapes, RAG citations ([S1], [S2]), URLs, and emojis,
+ * expands nutrition abbreviations & symbols, and caps spoken length cleanly for Neural/Browser TTS.
+ */
+export function sanitizeTextForSpeech(rawText = '', options = {}) {
+  let text = unescapeLiteralControlSequences(rawText);
+  if (!text.trim()) return '';
+
+  // Remove code blocks and inline code ticks
+  text = text.replace(/```[\s\S]*?```/g, ' ');
+  text = text.replace(/`([^`]+)`/g, '$1');
+
+  // Remove RAG citations like [S1], [S2, S3]
   text = text.replace(/\[S\d+(?:\s*,\s*S?\d+)*\]/gi, '');
 
   // Convert markdown links [label](url) -> label, then strip bare URLs
   text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1');
   text = text.replace(/https?:\/\/\S+/g, '');
 
-  // Remove Markdown headings, blockquotes, emphasis markers, and table pipes
+  // Remove Markdown headings, blockquotes, list markers, emphasis, and table pipes
   text = text.replace(/^\s{0,3}#{1,6}\s+/gm, '');
   text = text.replace(/^\s*>\s?/gm, '');
   text = text.replace(/^\s*[-*•]\s+/gm, '');
@@ -76,8 +207,9 @@ export function sanitizeTextForSpeech(rawText = '') {
   // Strip emojis & dingbats while preserving Latin, Bangla (\u0980-\u09FF), numbers & punctuation
   text = text.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '');
 
-  // Expand common nutrition abbreviations when paired with numbers
+  // Normalize math symbols and expand English nutrition units
   const isBangla = /[\u0980-\u09FF]/.test(text);
+  text = normalizeMathSymbols(text, isBangla);
   if (!isBangla) {
     text = text.replace(/(\d+(?:\.\d+)?)\s*kcal\b/gi, '$1 calories');
     text = text.replace(/(\d+(?:\.\d+)?)\s*g\b/g, '$1 grams');
@@ -85,12 +217,19 @@ export function sanitizeTextForSpeech(rawText = '') {
     text = text.replace(/(\d+(?:\.\d+)?)\s*ml\b/gi, '$1 milliliters');
   }
 
-  // Collapse newlines into sentence pauses and normalize whitespace
-  text = text.replace(/\n{2,}/g, '. ');
+  // Collapse newlines into natural spoken pauses without creating `:,` glitches
+  text = text.replace(/:\s*\n+/g, ': ');
+  text = text.replace(/\n{2,}/g, isBangla ? '। ' : '. ');
   text = text.replace(/\n/g, ', ');
-  text = text.replace(/\s+([.,!?।])/g, '$1');
-  text = text.replace(/([.,!?।])\s*\./g, '$1');
+  text = cleanBrokenPunctuation(text);
   text = text.replace(/\s+/g, ' ').trim();
+
+  if (options?.concise) {
+    return summarizeForVoicePlayback(text, {
+      maxWords: options.maxWords || 70,
+      maxSentences: options.maxSentences || 4,
+    });
+  }
 
   return text;
 }
@@ -281,6 +420,10 @@ export function loadVoicePrefs(storage) {
         typeof parsed?.handsFreeBargeIn === 'boolean'
           ? parsed.handsFreeBargeIn
           : DEFAULT_VOICE_PREFS.handsFreeBargeIn,
+      soundEffects:
+        typeof parsed?.soundEffects === 'boolean'
+          ? parsed.soundEffects
+          : DEFAULT_VOICE_PREFS.soundEffects,
       speechRate:
         Number.isFinite(rate) && rate >= 0.8 && rate <= 1.3
           ? Math.round(rate * 100) / 100
@@ -306,6 +449,7 @@ export function saveVoicePrefs(patch = {}, storage) {
     captions: Boolean(merged.captions),
     autoListen: Boolean(merged.autoListen),
     handsFreeBargeIn: Boolean(merged.handsFreeBargeIn),
+    soundEffects: Boolean(merged.soundEffects),
     speechRate:
       Number.isFinite(Number(merged.speechRate)) &&
       Number(merged.speechRate) >= 0.8 &&

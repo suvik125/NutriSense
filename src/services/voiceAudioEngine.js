@@ -133,6 +133,54 @@ export function unlockAudioPlayback() {
   }
 }
 
+/**
+ * Plays an ultra-subtle zero-asset Web Audio micro-earcon (65-75ms soft sine chime).
+ * Fails silently if AudioContext is locked or unavailable.
+ */
+export function playVoiceEarcon(kind = 'start', { enabled = true } = {}) {
+  if (!enabled || typeof window === 'undefined') return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!sharedAudioContext) {
+      sharedAudioContext = new AudioCtx();
+    }
+    if (sharedAudioContext.state === 'suspended') {
+      sharedAudioContext.resume().catch(() => {});
+    }
+    if (sharedAudioContext.state !== 'running') return;
+
+    const now = sharedAudioContext.currentTime;
+    const osc = sharedAudioContext.createOscillator();
+    const gain = sharedAudioContext.createGain();
+    osc.type = 'sine';
+
+    if (kind === 'start') {
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(700, now + 0.068);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.038, now + 0.014);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+      osc.connect(gain);
+      gain.connect(sharedAudioContext.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    } else {
+      osc.frequency.setValueAtTime(440, now);
+      osc.frequency.exponentialRampToValueAtTime(320, now + 0.06);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.032, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.068);
+      osc.connect(gain);
+      gain.connect(sharedAudioContext.destination);
+      osc.start(now);
+      osc.stop(now + 0.072);
+    }
+  } catch {
+    // Silent fail-safe
+  }
+}
+
 export function stopAllPlayback() {
   if (sharedAudioEl) {
     try {
@@ -526,11 +574,15 @@ export async function transcribeAudioBlob(blob, { language = 'auto', signal } = 
   }
 
   const rawText = String(data?.text || '').trim();
-  const cleanText = isLikelyWhisperHallucination(rawText) ? '' : rawText;
+  const isHallucination = rawText ? isLikelyWhisperHallucination(rawText) : false;
+  const cleanText = isHallucination ? '' : rawText;
+  const filtered = Boolean(data?.filtered || isHallucination);
 
   return {
     ok: true,
     text: cleanText,
+    filtered,
+    reason: data?.reason || (isHallucination ? 'hallucination_filtered' : undefined),
     provider: data?.provider || 'server-stt',
     durationMs: data?.durationMs || 0,
   };
@@ -780,7 +832,11 @@ function speakChunkWithBrowserSynthesis({ text, language, speechRate = 1.0, turn
  * if quota is hit, network fails, or the user selects Fast Browser mode.
  */
 export async function speakAssistantReply(rawText, { turnId, prefs = {}, onProvider, onAmplitude } = {}) {
-  const sanitized = sanitizeTextForSpeech(rawText);
+  const sanitized = sanitizeTextForSpeech(rawText, {
+    concise: true,
+    maxWords: 70,
+    maxSentences: 4,
+  });
   if (!sanitized || turnId !== activeTurnId) {
     return { ok: true, provider: 'none' };
   }

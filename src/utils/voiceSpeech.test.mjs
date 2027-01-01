@@ -4,6 +4,7 @@ import {
   DEFAULT_VOICE_PREFS,
   classifyVoiceOverlayAction,
   detectSpeechLanguage,
+  formatCaptionText,
   formatVoiceTimer,
   isLikelyWhisperHallucination,
   loadVoicePrefs,
@@ -11,6 +12,7 @@ import {
   sanitizeTextForSpeech,
   saveVoicePrefs,
   splitTextIntoSpeechChunks,
+  summarizeForVoicePlayback,
 } from './voiceSpeech.js';
 
 function createMemoryStorage() {
@@ -25,23 +27,61 @@ function createMemoryStorage() {
   };
 }
 
-test('sanitizeTextForSpeech removes markdown, RAG citations, URLs, and expands English units', () => {
+test('formatCaptionText unescapes literal \\n-, strips markdown/[S1], cleans :, and converts math symbols', () => {
+  const rawEn =
+    '**Done!** Executed on NutriSense:\\n- Logged +2 glasses\\n- Target: ≈2,100 kcal (≤2,200 kcal) [S1]\\n**Today:,** looking great';
+  const outEn = formatCaptionText(rawEn);
+  assert.doesNotMatch(outEn, /\\n/);
+  assert.doesNotMatch(outEn, /\*\*/);
+  assert.doesNotMatch(outEn, /\[S\d/);
+  assert.doesNotMatch(outEn, /:,\s*/);
+  assert.match(outEn, /• Logged \+2 glasses/);
+  assert.match(outEn, /about 2,100 kcal/);
+  assert.match(outEn, /up to 2,200 kcal/);
+
+  const rawBn = '**আজকের লক্ষ্য:**\\n- ক্যালরি: ≈২,০০০ kcal (≤২,১০০) [S2]';
+  const outBn = formatCaptionText(rawBn);
+  assert.doesNotMatch(outBn, /\\n/);
+  assert.match(outBn, /প্রায় ২,০০০/);
+  assert.match(outBn, /সর্বোচ্চ ২,১০০/);
+  assert.match(outBn, /• ক্যালরি:/);
+});
+
+test('sanitizeTextForSpeech removes markdown, literal \\n-, RAG citations, URLs, and expands English units', () => {
   const raw =
-    '### **Lunch Recommendation** 🍽️\n- Eat **180g** grilled chicken (320 kcal) [S1] · **45g** protein [S2, S3]\nSee [guide](https://example.com/guide)';
+    '### **Lunch Recommendation** 🍽️\\n- Eat **180g** grilled chicken (≈320 kcal) [S1] · **45g** protein [S2, S3]\nSee [guide](https://example.com/guide)';
   const out = sanitizeTextForSpeech(raw);
+  assert.doesNotMatch(out, /\\n/);
   assert.doesNotMatch(out, /\[S\d/);
   assert.doesNotMatch(out, /\*\*/);
+  assert.doesNotMatch(out, /:,\s*/);
   assert.doesNotMatch(out, /https?:\/\//);
   assert.match(out, /180 grams/);
-  assert.match(out, /320 calories/);
+  assert.match(out, /about 320 calories/);
   assert.match(out, /45 grams/);
   assert.match(out, /guide/);
 });
 
-test('sanitizeTextForSpeech preserves Bangla Unicode script cleanly', () => {
-  const raw = '**আজকের লক্ষ্য:** ২ গ্লাস পানি লগ করা হয়েছে [S1]। এখন মোট ৫/৮ গ্লাস।';
+test('sanitizeTextForSpeech preserves Bangla Unicode script and fixes colon-newline glitches cleanly', () => {
+  const raw = '**আজকের লক্ষ্য:**\n- ২ গ্লাস পানি লগ করা হয়েছে [S1]। এখন মোট ≈৫/৮ গ্লাস।';
   const out = sanitizeTextForSpeech(raw);
-  assert.equal(out, 'আজকের লক্ষ্য: ২ গ্লাস পানি লগ করা হয়েছে। এখন মোট ৫/৮ গ্লাস।');
+  assert.doesNotMatch(out, /:,\s*/);
+  assert.equal(out, 'আজকের লক্ষ্য: ২ গ্লাস পানি লগ করা হয়েছে। এখন মোট প্রায় ৫/৮ গ্লাস।');
+});
+
+test('summarizeForVoicePlayback keeps long replies concise for spoken TTS', () => {
+  const longProfile = [
+    'Your daily target is 2,200 calories with 150 grams of protein and 65 grams of healthy fats.',
+    'So far today you have logged 1,150 calories across breakfast and lunch.',
+    'You still have 1,050 calories and 75 grams of protein remaining for dinner and snacks.',
+    'Hydration is at 4 out of 8 glasses so try drinking two glasses before dinner.',
+    'For dinner consider 180 grams of grilled rohu fish with 150 grams of steamed rice and mixed vegetables.',
+    'Remember to avoid peanuts due to your allergy profile and keep sodium moderate for blood pressure.',
+  ].join(' ');
+  const concise = summarizeForVoicePlayback(longProfile, { maxWords: 55, maxSentences: 3 });
+  const words = concise.split(/\s+/).length;
+  assert.ok(words <= 60, `Expected concise spoken summary <= 60 words, got ${words}`);
+  assert.match(concise, /2,200 calories/);
 });
 
 test('detectSpeechLanguage selects bn-BD for Bangla script and honors explicit preferences', () => {
@@ -70,6 +110,7 @@ test('isLikelyWhisperHallucination catches silence artifacts but passes real que
   assert.equal(isLikelyWhisperHallucination('Thank you for watching.'), true);
   assert.equal(isLikelyWhisperHallucination('Subtitles by Amara.org'), true);
   assert.equal(isLikelyWhisperHallucination('...'), true);
+  assert.equal(isLikelyWhisperHallucination('সাবস্ক্রাইব করুন'), true);
   assert.equal(isLikelyWhisperHallucination('Log 2 glasses of water'), false);
   assert.equal(isLikelyWhisperHallucination('আমার জ্বর হয়েছে'), false);
   assert.equal(isLikelyWhisperHallucination('Amar dinner e 2ta dim log koro'), false);
@@ -122,6 +163,7 @@ test('loadVoicePrefs and saveVoicePrefs enforce defaults and validate persisted 
       language: 'bn-BD',
       captions: false,
       handsFreeBargeIn: true,
+      soundEffects: false,
       speechRate: 1.15,
     },
     storage
@@ -131,6 +173,7 @@ test('loadVoicePrefs and saveVoicePrefs enforce defaults and validate persisted 
   assert.equal(saved.language, 'bn-BD');
   assert.equal(saved.captions, false);
   assert.equal(saved.handsFreeBargeIn, true);
+  assert.equal(saved.soundEffects, false);
   assert.equal(saved.speechRate, 1.15);
   assert.deepEqual(loadVoicePrefs(storage), saved);
 

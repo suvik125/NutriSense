@@ -21,14 +21,18 @@ const NUTRISENSE_WHISPER_PROMPT =
   'NutriSense nutrition assistant in Bangla, Banglish, and English: ভাত, ডাল, মাছ, ইলিশ, মুরগি, গরু, ডিম, রুটি, পরোটা, খিচুড়ি, ভর্তা, শাক, সবজি, পানি, জ্বর, সর্দি, গ্যাস্ট্রিক, calorie, protein, carbs, meal plan, hydration, NutriCard.';
 
 const HALLUCINATION_PATTERNS = [
-  /^thank you(?: very much)?(?:\s+for\s+watching)?[.!]*$/i,
-  /^thanks(?:\s+for\s+watching)?[.!]*$/i,
+  /^thank you(?: very much)?(?:\s+for\s+watching)?[.!?\s]*$/i,
+  /^thanks(?:\s+for\s+watching)?[.!?\s]*$/i,
+  /^please subscribe(?:\s+to\s+my\s+channel)?[.!?\s]*$/i,
   /^subtitles?\s+by\b/i,
+  /^transcribed\s+by\b/i,
   /^amara\.org/i,
-  /^you[.!]*$/i,
-  /^bye[.!]*$/i,
-  /^\.+$/,
-  /^ধন্যবাদ[.।!]*\s*দেখার জন্য/i,
+  /^you[.!?\s]*$/i,
+  /^bye(?:[- ]bye)?[.!?\s]*$/i,
+  /^[\s.,!?;:\-–—…।]+$/,
+  /^ধন্যবাদ[.।!\s]*দেখার\s+জন্য/i,
+  /^সাবস্ক্রাইব\s+করুন/i,
+  /^পরবর্তী\s+ভিডিও/i,
 ];
 
 let cachedAudioAi = null;
@@ -162,6 +166,49 @@ function mapLanguageHint(rawLang) {
   return '';
 }
 
+function evaluateWhisperSegments(segments) {
+  if (!Array.isArray(segments) || segments.length === 0) {
+    return { filtered: false, reason: '' };
+  }
+
+  let noSpeechSum = 0;
+  let noSpeechCount = 0;
+  let logprobSum = 0;
+  let logprobCount = 0;
+  let maxCompression = 0;
+
+  for (const seg of segments) {
+    if (!seg || typeof seg !== 'object') continue;
+    if (typeof seg.no_speech_prob === 'number' && Number.isFinite(seg.no_speech_prob)) {
+      noSpeechSum += seg.no_speech_prob;
+      noSpeechCount += 1;
+    }
+    if (typeof seg.avg_logprob === 'number' && Number.isFinite(seg.avg_logprob)) {
+      logprobSum += seg.avg_logprob;
+      logprobCount += 1;
+    }
+    if (typeof seg.compression_ratio === 'number' && Number.isFinite(seg.compression_ratio)) {
+      if (seg.compression_ratio > maxCompression) {
+        maxCompression = seg.compression_ratio;
+      }
+    }
+  }
+
+  const avgNoSpeech = noSpeechCount > 0 ? noSpeechSum / noSpeechCount : 0;
+  const avgLogprob = logprobCount > 0 ? logprobSum / logprobCount : 0;
+
+  if (maxCompression > 2.4) {
+    return { filtered: true, reason: 'low_confidence_noise' };
+  }
+  if (avgNoSpeech > 0.65 && logprobCount > 0 && avgLogprob < -1.1) {
+    return { filtered: true, reason: 'low_confidence_noise' };
+  }
+  if (avgNoSpeech > 0.85) {
+    return { filtered: true, reason: 'low_confidence_noise' };
+  }
+  return { filtered: false, reason: '' };
+}
+
 async function transcribeWithGroq({ audioBuffer, mimeType, languageHint, apiKey }) {
   const ext = extensionForMime(mimeType);
   const blob = new Blob([audioBuffer], { type: mimeType });
@@ -169,7 +216,7 @@ async function transcribeWithGroq({ audioBuffer, mimeType, languageHint, apiKey 
   form.append('file', blob, `nutrisense-voice.${ext}`);
   form.append('model', GROQ_STT_MODEL);
   form.append('temperature', '0');
-  form.append('response_format', 'json');
+  form.append('response_format', 'verbose_json');
   form.append('prompt', NUTRISENSE_WHISPER_PROMPT);
   if (languageHint) {
     form.append('language', languageHint);
@@ -199,9 +246,33 @@ async function transcribeWithGroq({ audioBuffer, mimeType, languageHint, apiKey 
     }
 
     const data = await res.json().catch(() => ({}));
+    const segCheck = evaluateWhisperSegments(data?.segments);
+    if (segCheck.filtered) {
+      return {
+        ok: true,
+        text: '',
+        filtered: true,
+        reason: segCheck.reason,
+        provider: `groq:${GROQ_STT_MODEL}`,
+      };
+    }
+
+    const rawText = String(data?.text || '').trim();
+    const cleaned = cleanTranscript(rawText);
+    if (rawText && !cleaned) {
+      return {
+        ok: true,
+        text: '',
+        filtered: true,
+        reason: 'hallucination_filtered',
+        provider: `groq:${GROQ_STT_MODEL}`,
+      };
+    }
+
     return {
       ok: true,
-      text: cleanTranscript(data?.text || ''),
+      text: cleaned,
+      filtered: false,
       provider: `groq:${GROQ_STT_MODEL}`,
     };
   } catch (err) {
@@ -359,6 +430,8 @@ export default async function handler(req, res) {
       return res.status(200).json({
         ok: true,
         text: groqRes.text,
+        filtered: Boolean(groqRes.filtered),
+        reason: groqRes.reason || undefined,
         provider: groqRes.provider,
         durationMs: Date.now() - startedAt,
       });

@@ -1,7 +1,13 @@
 // src/components/voiceAgentOverlay.js
-// Full-Screen Hands-Free Voice Agent Portal mounted directly on document.body (z-[10050]).
-// 100% isolated from #app full-DOM re-renders so active audio, Voice Orb canvas, and VAD loops
-// stay buttery-smooth while NutriSense's 12 live app-control actions execute underneath.
+// Flagship Full-Screen Hands-Free Voice Agent Portal mounted directly on document.body (z-[10050]).
+// Features:
+// - Gemini-style reactive multi-layer Bottom Aurora Light Effect + dock rim bloom driven by real-time RMS
+// - Volumetric Bioluminescent Fluid Cloud Orb (layered organic plasma lobes + liquid glass core)
+// - Ultra-minimal header with centered voice/language glass pill & dynamic top action chip
+// - Idle welcome state with quick-tap Bangla/English voice suggestion chips
+// - Borderless cinema captions with CSS vertical fade mask & clean formatCaptionText()
+// - Unified frosted-glass bottom capsule with morphing Send CTA & safe-area padding
+// - Subtle Web Audio micro-earcons + mobile haptic taps + smart low-confidence noise recovery
 
 import { store } from '../state/store.js';
 import { showToast } from './toast.js';
@@ -9,8 +15,8 @@ import { classifySystemActionPill } from '../utils/chatbotLayout.js';
 import {
   VOICE_OPTIONS,
   classifyVoiceOverlayAction,
+  formatCaptionText,
   loadVoicePrefs,
-  sanitizeTextForSpeech,
   saveVoicePrefs,
 } from '../utils/voiceSpeech.js';
 import {
@@ -18,6 +24,7 @@ import {
   createTurnAbortController,
   getActiveTurnId,
   isMicrophoneSupported,
+  playVoiceEarcon,
   releaseActiveMicrophone,
   setVoiceOverlayActive,
   speakAssistantReply,
@@ -30,10 +37,17 @@ import {
 
 const OVERLAY_ID = 'nutrisense-voice-overlay';
 
+const QUICK_VOICE_CHIPS = [
+  { label: '২ গ্লাস পানি লগ করো', prompt: '২ গ্লাস পানি লগ করো' },
+  { label: 'আজকের মিল প্ল্যান', prompt: 'আজকের মিল প্ল্যান দেখাও' },
+  { label: 'Quick health check', prompt: 'Give me a quick nutrition check for today' },
+];
+
 let overlayEl = null;
 let prevBodyOverflow = '';
 let orbRafId = 0;
 let currentRecorder = null;
+let noiseResumeTimerId = 0;
 
 // Reactive module state for the portal
 let agentState = 'IDLE'; // 'IDLE' | 'LISTENING' | 'THINKING' | 'SPEAKING' | 'MUTED'
@@ -46,7 +60,8 @@ let lastUserCaption = '';
 let lastAssistantCaption = '';
 let lastExecutedActions = [];
 let pendingViewCta = '';
-let statusErrorText = '';
+let statusHintText = '';
+let hasConversationStarted = false;
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -57,8 +72,31 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function triggerHaptic(ms = 10) {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(ms);
+    }
+  } catch {
+    // Ignore unsupported haptic environments
+  }
+}
+
+function clearNoiseResumeTimer() {
+  if (noiseResumeTimerId) {
+    clearTimeout(noiseResumeTimerId);
+    noiseResumeTimerId = 0;
+  }
+}
+
 export function isVoiceAgentOpen() {
   return Boolean(overlayEl && overlayEl.isConnected);
+}
+
+function getLanguagePillLabel(lang) {
+  if (lang === 'bn-BD') return 'বাংলা';
+  if (lang === 'en-US') return 'English';
+  return 'Auto';
 }
 
 function getActionChipClasses(tone) {
@@ -81,7 +119,7 @@ function getStateStatusMeta() {
   switch (agentState) {
     case 'LISTENING':
       return {
-        label: voicePrefs.autoListen ? 'Listening · Speak naturally' : 'Listening · Tap orb when done',
+        label: voicePrefs.autoListen ? 'Listening...' : 'Listening · Tap orb to send',
         dotClass: 'bg-[#B8FF2C] shadow-[0_0_10px_#B8FF2C]',
       };
     case 'THINKING':
@@ -96,16 +134,26 @@ function getStateStatusMeta() {
       };
     case 'MUTED':
       return {
-        label: 'Microphone muted · Type below or unmute',
-        dotClass: 'bg-rose-400',
+        label: 'Muted · Type below or unmute',
+        dotClass: 'bg-zinc-400',
       };
     case 'IDLE':
     default:
       return {
         label: 'Tap orb to speak',
-        dotClass: 'bg-zinc-400',
+        dotClass: 'bg-emerald-400/80',
       };
   }
+}
+
+function syncDockSendButtonVisibility() {
+  if (!overlayEl || !overlayEl.isConnected) return;
+  const inputEl = overlayEl.querySelector('#voice-agent-text-input');
+  const sendBtn = overlayEl.querySelector('#voice-agent-send-btn');
+  if (!inputEl || !sendBtn) return;
+  const hasText = Boolean(String(inputEl.value || '').trim());
+  sendBtn.classList.toggle('hidden', !hasText);
+  sendBtn.classList.toggle('flex', hasText);
 }
 
 function syncOverlayUI() {
@@ -114,104 +162,135 @@ function syncOverlayUI() {
   const { label, dotClass } = getStateStatusMeta();
   const statusDot = overlayEl.querySelector('#voice-agent-status-dot');
   const statusLabel = overlayEl.querySelector('#voice-agent-status-label');
-  const errorLine = overlayEl.querySelector('#voice-agent-error');
-  const providerPill = overlayEl.querySelector('#voice-agent-provider-pill');
+  const hintLine = overlayEl.querySelector('#voice-agent-hint');
+  const headerPillLabel = overlayEl.querySelector('#voice-header-pill-label');
+  const headerFallbackDot = overlayEl.querySelector('#voice-header-fallback-dot');
   const captionsBtn = overlayEl.querySelector('#voice-agent-captions-btn');
   const captionsBox = overlayEl.querySelector('#voice-agent-captions-box');
+  const welcomeWrap = overlayEl.querySelector('#voice-agent-welcome');
   const actionsWrap = overlayEl.querySelector('#voice-agent-actions-wrap');
   const muteBtn = overlayEl.querySelector('#voice-agent-mute-btn');
   const orbBtn = overlayEl.querySelector('#voice-orb-btn');
   const settingsPanel = overlayEl.querySelector('#voice-agent-settings-popover');
   const settingsBtn = overlayEl.querySelector('#voice-agent-settings-btn');
+  const headerPillBtn = overlayEl.querySelector('#voice-header-pill-btn');
+
+  const showCaptions = Boolean(voicePrefs.captions && (lastUserCaption || lastAssistantCaption));
 
   overlayEl.setAttribute('data-voice-state', agentState.toLowerCase());
+  overlayEl.setAttribute('data-has-captions', showCaptions ? 'true' : 'false');
+
+  if (headerPillLabel) {
+    const modePrefix =
+      voicePrefs.ttsMode === 'browser' || activeTtsProvider === 'browser-fallback'
+        ? 'Browser'
+        : voicePrefs.voice;
+    headerPillLabel.textContent = `${modePrefix} · ${getLanguagePillLabel(voicePrefs.language)}`;
+  }
+  if (headerFallbackDot) {
+    const isActiveVoice = agentState === 'LISTENING' || agentState === 'SPEAKING';
+    headerFallbackDot.className = isActiveVoice
+      ? 'w-1.5 h-1.5 rounded-full bg-[#B8FF2C] shadow-[0_0_8px_#B8FF2C]'
+      : 'w-1.5 h-1.5 rounded-full bg-emerald-400/70';
+  }
 
   if (statusDot) {
-    statusDot.className = `w-2 h-2 rounded-full transition-colors duration-200 ${dotClass}`;
+    statusDot.className = `w-1.5 h-1.5 rounded-full transition-colors duration-200 ${dotClass}`;
   }
   if (statusLabel) {
     statusLabel.textContent = label;
   }
-  if (errorLine) {
-    errorLine.textContent = statusErrorText || '';
-    errorLine.classList.toggle('hidden', !statusErrorText);
-  }
-  if (providerPill) {
-    if (activeTtsProvider === 'neural') {
-      providerPill.textContent = `Neural · ${voicePrefs.voice}`;
-      providerPill.classList.remove('hidden');
-    } else if (activeTtsProvider === 'browser-fallback') {
-      providerPill.textContent = 'Browser Voice (Auto-Fallback)';
-      providerPill.classList.remove('hidden');
-    } else if (activeTtsProvider === 'browser') {
-      providerPill.textContent = 'Fast Browser Voice';
-      providerPill.classList.remove('hidden');
-    } else {
-      providerPill.classList.add('hidden');
-    }
+  if (hintLine) {
+    hintLine.textContent = statusHintText || '';
+    hintLine.classList.toggle('hidden', !statusHintText);
   }
 
   if (captionsBtn) {
     captionsBtn.setAttribute('aria-pressed', voicePrefs.captions ? 'true' : 'false');
-    captionsBtn.classList.toggle('bg-[#B8FF2C]/15', voicePrefs.captions);
-    captionsBtn.classList.toggle('text-[#B8FF2C]', voicePrefs.captions);
-    captionsBtn.classList.toggle('border-[#B8FF2C]/35', voicePrefs.captions);
-    captionsBtn.classList.toggle('bg-white/[0.06]', !voicePrefs.captions);
-    captionsBtn.classList.toggle('text-zinc-300', !voicePrefs.captions);
-    captionsBtn.classList.toggle('border-white/10', !voicePrefs.captions);
+    captionsBtn.className = voicePrefs.captions
+      ? 'w-9 h-9 rounded-full bg-[#B8FF2C]/15 border border-[#B8FF2C]/40 text-[#D8FF8A] flex items-center justify-center transition-colors cursor-pointer text-[11px] font-bold tracking-tight'
+      : 'w-9 h-9 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-zinc-400 hover:text-zinc-200 flex items-center justify-center transition-colors cursor-pointer text-[11px] font-bold tracking-tight';
   }
 
+  // Idle Welcome & Quick Suggestion Chips (gracefully fade away once conversation starts)
+  if (welcomeWrap) {
+    const showWelcome = !hasConversationStarted && !lastUserCaption && !lastAssistantCaption;
+    welcomeWrap.classList.toggle('hidden', !showWelcome);
+  }
+
+  // Borderless Cinema Captions
   if (captionsBox) {
-    const shouldShow = voicePrefs.captions && (lastUserCaption || lastAssistantCaption);
-    captionsBox.classList.toggle('hidden', !shouldShow);
-    if (shouldShow) {
+    captionsBox.classList.toggle('hidden', !showCaptions);
+    if (showCaptions) {
+      const formattedLines = lastAssistantCaption
+        ? lastAssistantCaption
+            .split('\n')
+            .filter(Boolean)
+            .map(
+              (line) =>
+                `<p class="text-[15px] sm:text-base text-zinc-50/95 leading-relaxed font-medium tracking-[-0.01em]">${escapeHtml(line)}</p>`
+            )
+            .join('')
+        : '';
+
       captionsBox.innerHTML = `
-        ${
-          lastUserCaption
-            ? `<p class="text-xs text-zinc-400 leading-relaxed mb-1.5"><span class="font-semibold text-zinc-300">You:</span> ${escapeHtml(lastUserCaption)}</p>`
-            : ''
-        }
-        ${
-          lastAssistantCaption
-            ? `<p class="text-sm text-zinc-100 leading-relaxed font-medium">${escapeHtml(lastAssistantCaption)}</p>`
-            : ''
-        }
+        <div class="space-y-2 py-3 text-center">
+          ${
+            lastUserCaption
+              ? `<p class="text-xs sm:text-[13px] text-zinc-400/90 leading-snug">${escapeHtml(lastUserCaption)}</p>`
+              : ''
+          }
+          ${
+            formattedLines
+              ? `<div class="space-y-1.5">${formattedLines}</div>`
+              : ''
+          }
+        </div>
       `;
+      // Smooth auto-scroll to latest line
+      try {
+        captionsBox.scrollTo({ top: captionsBox.scrollHeight, behavior: 'smooth' });
+      } catch {
+        captionsBox.scrollTop = captionsBox.scrollHeight;
+      }
     }
   }
 
+  // Dynamic Top Action Pill (below header)
   if (actionsWrap) {
     const hasChips = lastExecutedActions.length > 0 || Boolean(pendingViewCta);
     actionsWrap.classList.toggle('hidden', !hasChips);
     if (hasChips) {
       const chipsHtml = lastExecutedActions
-        .slice(0, 3)
+        .slice(0, 2)
         .map((act) => {
           const pill = classifySystemActionPill(act);
-          return `<span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold ${getActionChipClasses(pill.tone)}">✓ ${escapeHtml(pill.label)}</span>`;
+          return `<span class="voice-action-toast-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full border backdrop-blur-md text-[11px] font-semibold ${getActionChipClasses(pill.tone)}">✓ ${escapeHtml(pill.label)}</span>`;
         })
         .join('');
       const ctaHtml = pendingViewCta
-        ? `<button type="button" data-voice-view-now class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] text-zinc-950 text-[11px] font-bold transition-colors cursor-pointer shadow-[0_0_16px_rgba(184,255,44,0.3)]">${escapeHtml(pendingViewCta)}</button>`
+        ? `<button type="button" data-voice-view-now class="voice-action-toast-pill inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] text-zinc-950 text-[11px] font-bold transition-colors cursor-pointer shadow-[0_0_16px_rgba(184,255,44,0.3)]">${escapeHtml(pendingViewCta)}</button>`
         : '';
       actionsWrap.innerHTML = `${chipsHtml}${ctaHtml}`;
       actionsWrap.querySelector('[data-voice-view-now]')?.addEventListener('click', () => {
+        triggerHaptic(10);
         closeVoiceAgent();
       });
     }
   }
 
+  // Unified Bottom Glass Dock Mute Button
   if (muteBtn) {
     const isMuted = agentState === 'MUTED';
     muteBtn.setAttribute('aria-pressed', isMuted ? 'true' : 'false');
     muteBtn.setAttribute('aria-label', isMuted ? 'Unmute microphone' : 'Mute microphone');
     muteBtn.title = isMuted ? 'Unmute microphone' : 'Mute microphone';
     muteBtn.className = isMuted
-      ? 'w-12 h-12 rounded-full bg-rose-500/20 border border-rose-400/50 text-rose-300 hover:bg-rose-500/30 flex items-center justify-center shrink-0 transition-all cursor-pointer'
-      : 'w-12 h-12 rounded-full bg-white/[0.08] border border-white/15 text-zinc-100 hover:bg-white/[0.14] flex items-center justify-center shrink-0 transition-all cursor-pointer';
+      ? 'w-10 h-10 rounded-full bg-rose-500/20 border border-rose-400/40 text-rose-300 hover:bg-rose-500/30 flex items-center justify-center shrink-0 transition-all cursor-pointer'
+      : 'w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 text-zinc-100 flex items-center justify-center shrink-0 transition-all cursor-pointer';
     muteBtn.innerHTML = isMuted
-      ? `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`
-      : `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`;
+      ? `<svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`
+      : `<svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>`;
   }
 
   if (orbBtn) {
@@ -234,6 +313,11 @@ function syncOverlayUI() {
   if (settingsBtn) {
     settingsBtn.setAttribute('aria-expanded', settingsOpen ? 'true' : 'false');
   }
+  if (headerPillBtn) {
+    headerPillBtn.setAttribute('aria-expanded', settingsOpen ? 'true' : 'false');
+  }
+
+  syncDockSendButtonVisibility();
 }
 
 function renderSettingsPopoverContents(panel) {
@@ -335,9 +419,10 @@ function renderSettingsPopoverContents(panel) {
       </div>
 
       <div class="border-t border-white/10 pt-2 divide-y divide-white/[0.06]">
-        ${renderToggleRow('captions', 'Live Captions', 'Show transcript & AI reply on screen', voicePrefs.captions)}
+        ${renderToggleRow('captions', 'Live Captions', 'Show borderless transcript & AI reply', voicePrefs.captions)}
         ${renderToggleRow('autoListen', 'Auto-Listen (VAD)', 'Detect pause & reply hands-free', voicePrefs.autoListen)}
-        ${renderToggleRow('handsFreeBargeIn', 'Hands-Free Barge-In', 'Resume listening right after speech', voicePrefs.handsFreeBargeIn)}
+        ${renderToggleRow('handsFreeBargeIn', 'Continuous Loop', 'Resume listening right after speech', voicePrefs.handsFreeBargeIn)}
+        ${renderToggleRow('soundEffects', 'Subtle Earcons', 'Soft chimes on listen & send', voicePrefs.soundEffects)}
       </div>
     </div>
   `;
@@ -375,7 +460,11 @@ function renderSettingsPopoverContents(panel) {
   );
 }
 
-function startOrbCanvasLoop() {
+/**
+ * Volumetric Bioluminescent Fluid Cloud Orb + Real-Time Aurora CSS Level Driver.
+ * Replaces flat radial sphere & wireframe rings with overlapping fluid plasma lobes + inner liquid refraction.
+ */
+function startOrbAndAuroraLoop() {
   if (orbRafId) cancelAnimationFrame(orbRafId);
   let t = 0;
   let lastDrawAt = 0;
@@ -385,17 +474,34 @@ function startOrbCanvasLoop() {
       orbRafId = 0;
       return;
     }
-    const minFrameGap = 33;
+
+    // Smooth ~30fps cadence for silky visuals and low mobile battery usage
+    const minFrameGap = 32;
     if (nowMs && nowMs - lastDrawAt < minFrameGap) {
       orbRafId = requestAnimationFrame(draw);
       return;
     }
     lastDrawAt = nowMs;
 
+    // Smooth exponential lerp for real-time reactive level
+    const targetLevel =
+      agentState === 'MUTED'
+        ? 0.04
+        : agentState === 'IDLE'
+          ? 0.14 + Math.sin(t * 0.9) * 0.06
+          : agentState === 'THINKING'
+            ? 0.42 + Math.sin(t * 1.6) * 0.16
+            : Math.max(0.12, orbAmplitude);
+
+    smoothAmplitude += (targetLevel - smoothAmplitude) * 0.22;
+
+    // Drive Gemini-style Bottom Aurora Light Effect & Dock Rim Bloom in real time
+    overlayEl.style.setProperty('--voice-level', Math.max(0, Math.min(1, smoothAmplitude)).toFixed(3));
+
     const canvas = overlayEl.querySelector('#voice-orb-canvas');
     if (canvas) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const cssSize = 220;
+      const cssSize = 236;
       if (canvas.width !== cssSize * dpr || canvas.height !== cssSize * dpr) {
         canvas.width = cssSize * dpr;
         canvas.height = cssSize * dpr;
@@ -405,89 +511,154 @@ function startOrbCanvasLoop() {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, cssSize, cssSize);
 
-        t += agentState === 'THINKING' ? 0.055 : agentState === 'SPEAKING' ? 0.042 : 0.025;
-        smoothAmplitude += (orbAmplitude - smoothAmplitude) * 0.18;
+        const speed =
+          agentState === 'THINKING'
+            ? 0.065
+            : agentState === 'SPEAKING'
+              ? 0.045
+              : agentState === 'LISTENING'
+                ? 0.036
+                : 0.02;
+        t += speed;
 
         const cx = cssSize / 2;
         const cy = cssSize / 2;
-        const breath = Math.sin(t) * 3.2;
-        const baseRadius = 56 + breath + smoothAmplitude * 24;
+        const energy = smoothAmplitude;
+        const radius = 58 + Math.sin(t * 0.9) * 2.5 + energy * 22;
 
-        // Color palette adapts subtly per state while staying true to NutriSense lime/emerald/cyan
-        let primaryRgb = '184, 255, 44';
-        let secondaryRgb = '16, 185, 129';
-        if (agentState === 'THINKING') {
-          primaryRgb = '34, 211, 238';
-          secondaryRgb = '184, 255, 44';
-        } else if (agentState === 'SPEAKING') {
-          primaryRgb = '52, 211, 153';
-          secondaryRgb = '184, 255, 44';
-        } else if (agentState === 'MUTED') {
-          primaryRgb = '113, 148, 128';
-          secondaryRgb = '39, 64, 54';
+        // Palette definitions per state (NutriSense Emerald, Aqua, Neon Lime, Ice White)
+        const isMuted = agentState === 'MUTED';
+        const isThinking = agentState === 'THINKING';
+
+        // 1. Deep soft ambient bioluminescent cloud backdrop
+        const ambientGrad = ctx.createRadialGradient(cx, cy, radius * 0.18, cx, cy, radius * 1.82);
+        if (isMuted) {
+          ambientGrad.addColorStop(0, 'rgba(71, 107, 98, 0.28)');
+          ambientGrad.addColorStop(0.55, 'rgba(16, 48, 42, 0.14)');
+          ambientGrad.addColorStop(1, 'rgba(3, 5, 6, 0)');
+        } else if (isThinking) {
+          ambientGrad.addColorStop(0, 'rgba(34, 211, 238, 0.34)');
+          ambientGrad.addColorStop(0.48, 'rgba(16, 185, 129, 0.2)');
+          ambientGrad.addColorStop(1, 'rgba(3, 5, 6, 0)');
+        } else {
+          ambientGrad.addColorStop(0, `rgba(184, 255, 44, ${0.24 + energy * 0.24})`);
+          ambientGrad.addColorStop(0.45, `rgba(16, 185, 129, ${0.2 + energy * 0.18})`);
+          ambientGrad.addColorStop(0.76, `rgba(34, 211, 238, ${0.09 + energy * 0.08})`);
+          ambientGrad.addColorStop(1, 'rgba(3, 5, 6, 0)');
         }
-
-        // Outer ambient halo
-        const halo = ctx.createRadialGradient(cx, cy, baseRadius * 0.35, cx, cy, baseRadius * 1.75);
-        halo.addColorStop(0, `rgba(${primaryRgb}, ${0.34 + smoothAmplitude * 0.25})`);
-        halo.addColorStop(0.55, `rgba(${secondaryRgb}, ${0.14 + smoothAmplitude * 0.1})`);
-        halo.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = halo;
+        ctx.fillStyle = ambientGrad;
         ctx.beginPath();
-        ctx.arc(cx, cy, baseRadius * 1.75, 0, Math.PI * 2);
+        ctx.arc(cx, cy, radius * 1.82, 0, Math.PI * 2);
         ctx.fill();
 
-        // Organic fluid wave rings
-        const ringCount = agentState === 'MUTED' ? 1 : 3;
-        for (let r = 0; r < ringCount; r += 1) {
-          ctx.beginPath();
-          const ringBase = baseRadius * (0.86 + r * 0.14);
-          const steps = 64;
-          for (let i = 0; i <= steps; i += 1) {
-            const angle = (i / steps) * Math.PI * 2;
-            const wave =
-              Math.sin(angle * (3 + r) + t * (1.4 + r * 0.5)) * (3 + smoothAmplitude * 11) +
-              Math.cos(angle * 5 - t * 1.1) * (1.8 + smoothAmplitude * 5);
-            const rad = ringBase + wave;
-            const x = cx + Math.cos(angle) * rad;
-            const y = cy + Math.sin(angle) * rad;
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-          }
-          ctx.closePath();
-          ctx.strokeStyle = `rgba(${r % 2 === 0 ? primaryRgb : secondaryRgb}, ${0.35 - r * 0.08 + smoothAmplitude * 0.25})`;
-          ctx.lineWidth = r === 0 ? 2.2 : 1.4;
-          ctx.stroke();
-        }
-
-        // Core luminous sphere
-        const coreGrad = ctx.createRadialGradient(
-          cx - baseRadius * 0.24,
-          cy - baseRadius * 0.26,
-          baseRadius * 0.08,
-          cx,
-          cy,
-          baseRadius
-        );
-        coreGrad.addColorStop(0, `rgba(255, 255, 255, ${agentState === 'MUTED' ? 0.25 : 0.88})`);
-        coreGrad.addColorStop(0.32, `rgba(${primaryRgb}, ${agentState === 'MUTED' ? 0.35 : 0.85})`);
-        coreGrad.addColorStop(0.8, `rgba(${secondaryRgb}, ${agentState === 'MUTED' ? 0.25 : 0.72})`);
-        coreGrad.addColorStop(1, `rgba(${secondaryRgb}, 0.15)`);
-
-        ctx.fillStyle = coreGrad;
+        // 2. Organic fluid membrane clipping path (subtle liquid silhouette, zero hard edges)
+        ctx.save();
         ctx.beginPath();
-        ctx.arc(cx, cy, baseRadius * 0.88, 0, Math.PI * 2);
-        ctx.fill();
+        const pts = 72;
+        for (let i = 0; i <= pts; i += 1) {
+          const angle = (i / pts) * Math.PI * 2;
+          const wobble =
+            Math.sin(angle * 3 + t * 1.35) * (2.6 + energy * 6.5) +
+            Math.cos(angle * 5 - t * 1.1) * (1.4 + energy * 3.8);
+          const r = radius + wobble;
+          const x = cx + Math.cos(angle) * r;
+          const y = cy + Math.sin(angle) * r;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
 
-        // Thinking orbital spark
-        if (agentState === 'THINKING') {
-          const ox = cx + Math.cos(t * 2.4) * (baseRadius + 10);
-          const oy = cy + Math.sin(t * 2.4) * (baseRadius + 10);
-          ctx.fillStyle = '#B8FF2C';
+        // Dark translucent obsidian-emerald liquid glass interior
+        const baseFill = ctx.createRadialGradient(cx, cy, radius * 0.1, cx, cy, radius * 1.12);
+        if (isMuted) {
+          baseFill.addColorStop(0, 'rgba(34, 52, 49, 0.72)');
+          baseFill.addColorStop(1, 'rgba(9, 15, 17, 0.88)');
+        } else {
+          baseFill.addColorStop(0, 'rgba(13, 40, 34, 0.85)');
+          baseFill.addColorStop(0.65, 'rgba(8, 25, 28, 0.92)');
+          baseFill.addColorStop(1, 'rgba(4, 10, 13, 0.96)');
+        }
+        ctx.fillStyle = baseFill;
+        ctx.fill();
+        ctx.clip();
+
+        // 3. Layered counter-rotating volumetric plasma lobes (additive screen blend)
+        ctx.globalCompositeOperation = 'screen';
+        const lobes = isMuted
+          ? [
+              { angle: t * 0.5, dist: 0.28, size: 0.84, color: 'rgba(110, 165, 150, 0.34)' },
+              { angle: -t * 0.4 + 2.1, dist: 0.24, size: 0.78, color: 'rgba(72, 128, 138, 0.28)' },
+            ]
+          : [
+              {
+                angle: t * 1.05,
+                dist: 0.28 + energy * 0.12,
+                size: 0.92,
+                color: isThinking ? 'rgba(34, 211, 238, 0.88)' : 'rgba(16, 185, 129, 0.88)',
+              },
+              {
+                angle: -t * 0.85 + 2.0,
+                dist: 0.3 + energy * 0.1,
+                size: 0.86,
+                color: 'rgba(34, 211, 238, 0.78)',
+              },
+              {
+                angle: t * 1.35 + 4.1,
+                dist: 0.24 + energy * 0.14,
+                size: 0.8,
+                color: `rgba(184, 255, 44, ${0.65 + energy * 0.32})`,
+              },
+              {
+                angle: -t * 1.2 + 5.2,
+                dist: 0.18 + energy * 0.08,
+                size: 0.68,
+                color: 'rgba(232, 255, 245, 0.55)',
+              },
+            ];
+
+        for (const lobe of lobes) {
+          const lx = cx + Math.cos(lobe.angle) * radius * lobe.dist;
+          const ly = cy + Math.sin(lobe.angle) * radius * lobe.dist;
+          const lr = radius * lobe.size;
+          const grad = ctx.createRadialGradient(lx, ly, 0, lx, ly, lr);
+          grad.addColorStop(0, lobe.color);
+          grad.addColorStop(0.58, lobe.color.replace(/[\d.]+\)$/, '0.24)'));
+          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(ox, oy, 4, 0, Math.PI * 2);
+          ctx.arc(lx, ly, lr, 0, Math.PI * 2);
           ctx.fill();
         }
+
+        // 4. Soft liquid-glass inner refraction shimmer (feathered, zero crisp vector stroke)
+        const rimGrad = ctx.createRadialGradient(
+          cx - radius * 0.28,
+          cy - radius * 0.3,
+          radius * 0.06,
+          cx - radius * 0.16,
+          cy - radius * 0.18,
+          radius * 0.82
+        );
+        rimGrad.addColorStop(0, isMuted ? 'rgba(232, 255, 245, 0.18)' : 'rgba(232, 255, 245, 0.42)');
+        rimGrad.addColorStop(0.48, 'rgba(184, 255, 44, 0.12)');
+        rimGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = rimGrad;
+        ctx.fillRect(0, 0, cssSize, cssSize);
+
+        ctx.restore();
+
+        // 5. Soft feathered bioluminescent edge mist (no hard wireframe contour)
+        const featherGrad = ctx.createRadialGradient(cx, cy, radius * 0.72, cx, cy, radius * 1.18);
+        featherGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        featherGrad.addColorStop(
+          0.55,
+          isMuted ? 'rgba(110, 165, 150, 0.08)' : `rgba(52, 211, 153, ${0.14 + energy * 0.16})`
+        );
+        featherGrad.addColorStop(1, 'rgba(3, 5, 6, 0)');
+        ctx.fillStyle = featherGrad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius * 1.18, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
@@ -497,6 +668,16 @@ function startOrbCanvasLoop() {
   orbRafId = requestAnimationFrame(draw);
 }
 
+function scheduleGentleListenRecovery(turnId) {
+  clearNoiseResumeTimer();
+  if (!voicePrefs.autoListen || !isMicrophoneSupported()) return;
+  noiseResumeTimerId = setTimeout(() => {
+    noiseResumeTimerId = 0;
+    if (!isVoiceAgentOpen() || turnId !== getActiveTurnId() || agentState !== 'IDLE') return;
+    startListeningTurn({ silentEarcon: true });
+  }, 1500);
+}
+
 async function runVoiceTurnWithTranscript(transcript, turnId) {
   if (!isVoiceAgentOpen() || turnId !== getActiveTurnId()) return;
 
@@ -504,18 +685,21 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
   if (!trimmed) {
     agentState = 'IDLE';
     orbAmplitude = 0;
-    statusErrorText = 'Didn’t catch that — tap the orb to speak again.';
+    statusHintText = "Didn't catch that — try speaking closer";
     syncOverlayUI();
+    scheduleGentleListenRecovery(turnId);
     return;
   }
 
-  statusErrorText = '';
+  clearNoiseResumeTimer();
+  hasConversationStarted = true;
+  statusHintText = '';
   lastUserCaption = trimmed;
   lastAssistantCaption = '';
   lastExecutedActions = [];
   pendingViewCta = '';
   agentState = 'THINKING';
-  orbAmplitude = 0.22;
+  orbAmplitude = 0.35;
   syncOverlayUI();
 
   let result;
@@ -530,7 +714,7 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
   if (!result || !result.text) {
     agentState = 'IDLE';
     orbAmplitude = 0;
-    statusErrorText = 'NutriSense is busy right now. Please tap the orb to retry.';
+    statusHintText = 'NutriSense is busy right now — tap the orb to retry.';
     syncOverlayUI();
     return;
   }
@@ -542,7 +726,8 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
   const pdfAction = result.meta?.pdfAction || null;
   const actionRouting = classifyVoiceOverlayAction(executedActions, pdfAction);
 
-  lastAssistantCaption = sanitizeTextForSpeech(replyText) || replyText;
+  // Use dedicated formatCaptionText so literal \n-, **, [S1], :,, ≈ are cleanly formatted on screen
+  lastAssistantCaption = formatCaptionText(replyText) || replyText;
   lastExecutedActions = executedActions;
   pendingViewCta =
     actionRouting.behavior === 'show_view_cta' || actionRouting.behavior === 'auto_close_after_speech'
@@ -576,9 +761,9 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
     return;
   }
 
-  // Hands-Free Auto-Listen continuation if enabled & mic not muted
+  // Hands-Free continuous listening loop if enabled & mic available
   if (voicePrefs.autoListen && voicePrefs.handsFreeBargeIn && isMicrophoneSupported()) {
-    await startListeningTurn();
+    await startListeningTurn({ silentEarcon: true });
   } else {
     agentState = 'IDLE';
     syncOverlayUI();
@@ -588,20 +773,23 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
 async function finalizeListeningTurn(turnId) {
   if (!currentRecorder || turnId !== getActiveTurnId()) return;
 
+  clearNoiseResumeTimer();
   const rec = currentRecorder;
   currentRecorder = null;
   agentState = 'THINKING';
-  orbAmplitude = 0.18;
+  orbAmplitude = 0.25;
+  playVoiceEarcon('send', { enabled: voicePrefs.soundEffects });
   syncOverlayUI();
 
   const recorded = await rec.stop();
   if (!isVoiceAgentOpen() || turnId !== getActiveTurnId()) return;
 
-  if (recorded?.cancelled || !recorded?.blob || recorded.durationMs < 320 || recorded.peakRms < 0.004) {
+  if (recorded?.cancelled || !recorded?.blob || recorded.durationMs < 320 || recorded.peakRms < 0.005) {
     agentState = 'IDLE';
     orbAmplitude = 0;
-    statusErrorText = 'No speech detected — tap the orb and speak clearly.';
+    statusHintText = "Didn't catch that — try speaking closer";
     syncOverlayUI();
+    scheduleGentleListenRecovery(turnId);
     return;
   }
 
@@ -612,37 +800,52 @@ async function finalizeListeningTurn(turnId) {
       signal: controller.signal,
     });
     if (!isVoiceAgentOpen() || turnId !== getActiveTurnId()) return;
-    await runVoiceTurnWithTranscript(sttRes?.text || '', turnId);
+
+    // Smart noise/hallucination filter recovery — never creates a junk chat turn
+    if (sttRes?.filtered || !String(sttRes?.text || '').trim()) {
+      agentState = 'IDLE';
+      orbAmplitude = 0;
+      statusHintText = "Didn't catch that — try speaking closer";
+      syncOverlayUI();
+      scheduleGentleListenRecovery(turnId);
+      return;
+    }
+
+    await runVoiceTurnWithTranscript(sttRes.text, turnId);
   } catch (err) {
     if (err?.name === 'AbortError' || turnId !== getActiveTurnId()) return;
     agentState = 'IDLE';
     orbAmplitude = 0;
-    statusErrorText = String(err?.message || 'Could not transcribe audio. Please try again.');
+    statusHintText = String(err?.message || 'Could not transcribe audio. Please try again.');
     syncOverlayUI();
   } finally {
     release();
   }
 }
 
-async function startListeningTurn() {
+async function startListeningTurn({ silentEarcon = false } = {}) {
   if (!isVoiceAgentOpen()) return;
 
+  clearNoiseResumeTimer();
   unlockAudioPlayback();
   const turnId = advanceTurnId();
   stopAllPlayback();
   releaseActiveMicrophone();
   currentRecorder = null;
-  statusErrorText = '';
+  statusHintText = '';
 
   if (!isMicrophoneSupported()) {
     agentState = 'MUTED';
-    statusErrorText = 'Microphone is unavailable here. You can still type below.';
+    statusHintText = 'Microphone unavailable here — type below anytime.';
     syncOverlayUI();
     return;
   }
 
   agentState = 'LISTENING';
-  orbAmplitude = 0.08;
+  orbAmplitude = 0.14;
+  if (!silentEarcon) {
+    playVoiceEarcon('start', { enabled: voicePrefs.soundEffects });
+  }
   syncOverlayUI();
 
   try {
@@ -663,31 +866,33 @@ async function startListeningTurn() {
     if (turnId !== getActiveTurnId()) return;
     agentState = 'MUTED';
     orbAmplitude = 0;
-    statusErrorText = String(err?.message || 'Microphone access failed.');
+    statusHintText = String(err?.message || 'Microphone access failed.');
     syncOverlayUI();
   }
 }
 
 function handleOrbClick() {
+  triggerHaptic(10);
   unlockAudioPlayback();
   if (agentState === 'LISTENING') {
     finalizeListeningTurn(getActiveTurnId());
     return;
   }
   if (agentState === 'SPEAKING' || agentState === 'THINKING') {
-    // Immediate barge-in: abort current turn and start listening cleanly
-    startListeningTurn();
+    playVoiceEarcon('interrupt', { enabled: voicePrefs.soundEffects });
+    startListeningTurn({ silentEarcon: true });
     return;
   }
-  // IDLE or MUTED -> begin listening
   startListeningTurn();
 }
 
 function handleMuteToggle() {
+  triggerHaptic(10);
   if (agentState === 'MUTED') {
     startListeningTurn();
     return;
   }
+  clearNoiseResumeTimer();
   advanceTurnId();
   stopAllPlayback();
   if (currentRecorder) {
@@ -697,11 +902,12 @@ function handleMuteToggle() {
   releaseActiveMicrophone();
   agentState = 'MUTED';
   orbAmplitude = 0;
-  statusErrorText = '';
+  statusHintText = '';
   syncOverlayUI();
 }
 
 export function closeVoiceAgent() {
+  clearNoiseResumeTimer();
   if (currentRecorder) {
     currentRecorder.cancel();
     currentRecorder = null;
@@ -724,7 +930,8 @@ export function closeVoiceAgent() {
   orbAmplitude = 0;
   smoothAmplitude = 0;
   activeTtsProvider = '';
-  statusErrorText = '';
+  statusHintText = '';
+  hasConversationStarted = false;
 
   // Restore document body overflow without breaking Full-Page chatbot lock
   const ui = store.getUI?.();
@@ -749,13 +956,24 @@ export function openVoiceAgent({ autoStartListening = true } = {}) {
     lastAssistantCaption = '';
     lastExecutedActions = [];
     pendingViewCta = '';
-    statusErrorText = '';
+    statusHintText = '';
     activeTtsProvider = '';
+    hasConversationStarted = false;
     agentState = 'IDLE';
 
     prevBodyOverflow = document.body.style.overflow || '';
     document.body.style.overflow = 'hidden';
     setVoiceOverlayActive(true);
+
+    const quickChipsHtml = QUICK_VOICE_CHIPS.map(
+      (chip) => `
+        <button
+          type="button"
+          data-voice-quick-prompt="${escapeHtml(chip.prompt)}"
+          class="px-3.5 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.1] text-xs font-medium text-zinc-200/90 hover:text-white transition-all cursor-pointer backdrop-blur-md active:scale-95"
+        >${escapeHtml(chip.label)}</button>
+      `
+    ).join('');
 
     const el = document.createElement('div');
     el.id = OVERLAY_ID;
@@ -763,25 +981,42 @@ export function openVoiceAgent({ autoStartListening = true } = {}) {
     el.setAttribute('aria-modal', 'true');
     el.setAttribute('aria-label', 'NutriSense Hands-Free Voice Agent');
     el.setAttribute('data-voice-control', 'true');
+    el.setAttribute('data-voice-state', 'idle');
+    el.setAttribute('data-has-captions', 'false');
     el.className =
-      'voice-agent-overlay fixed inset-0 z-[10050] flex flex-col justify-between bg-[#07090D] text-white overflow-hidden select-none';
+      'voice-agent-overlay fixed inset-0 z-[10050] flex flex-col justify-between text-white overflow-hidden select-none';
 
     el.innerHTML = `
-      <!-- Top Bar -->
-      <header class="relative z-20 flex items-center justify-between gap-3 px-4 sm:px-6 pt-4 pb-2 shrink-0">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-full bg-[#B8FF2C]/15 border border-[#B8FF2C]/40 flex items-center justify-center shrink-0">
-            <span class="w-2.5 h-2.5 rounded-full bg-[#B8FF2C] shadow-[0_0_10px_#B8FF2C]"></span>
-          </div>
-          <div class="min-w-0">
-            <div class="text-sm font-bold tracking-tight text-white truncate">NutriSense Voice</div>
-            <div class="flex items-center gap-1.5">
-              <span class="text-[11px] text-zinc-400">বাংলা · Banglish · English</span>
-              <span id="voice-agent-provider-pill" class="hidden px-1.5 py-0.5 rounded-full bg-white/[0.08] border border-white/10 text-[10px] font-semibold text-zinc-300"></span>
-            </div>
+      <!-- Gemini-Style Multi-Layer Reactive Bottom Aurora Horizon Glow -->
+      <div id="voice-aurora-layer" class="voice-aurora-layer" aria-hidden="true">
+        <div class="voice-aurora-horizon"></div>
+        <div class="voice-aurora-ribbon"></div>
+        <div class="voice-aurora-edge-bloom"></div>
+      </div>
+
+      <!-- Ultra-Minimal Flagship Header -->
+      <header class="relative z-20 flex items-center justify-between gap-2 px-4 sm:px-6 pt-4 pb-2 shrink-0">
+        <!-- Minimal Brand Mark -->
+        <div class="flex items-center gap-2 shrink-0">
+          <div class="w-9 h-9 rounded-full bg-white/[0.05] border border-white/[0.1] flex items-center justify-center backdrop-blur-md">
+            <span class="w-2.5 h-2.5 rounded-full bg-gradient-to-tr from-emerald-400 via-[#B8FF2C] to-cyan-300 shadow-[0_0_12px_rgba(184,255,44,0.65)]"></span>
           </div>
         </div>
 
+        <!-- Centered Glass Voice & Language Pill -->
+        <button
+          type="button"
+          id="voice-header-pill-btn"
+          aria-label="Open voice and language settings"
+          aria-expanded="false"
+          class="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] backdrop-blur-xl text-xs font-semibold text-zinc-100 transition-colors cursor-pointer"
+        >
+          <span id="voice-header-fallback-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-400/70"></span>
+          <span id="voice-header-pill-label">${escapeHtml(voicePrefs.voice)} · ${escapeHtml(getLanguagePillLabel(voicePrefs.language))}</span>
+          <svg class="w-3.5 h-3.5 text-zinc-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+
+        <!-- Right Circular Glass Controls (CC + Settings) -->
         <div class="relative flex items-center gap-2 shrink-0">
           <button
             type="button"
@@ -789,11 +1024,8 @@ export function openVoiceAgent({ autoStartListening = true } = {}) {
             aria-label="Toggle live captions"
             aria-pressed="${voicePrefs.captions ? 'true' : 'false'}"
             title="Toggle Live Captions"
-            class="h-9 px-3 rounded-full border text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5"
-          >
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="5" rx="2"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/></svg>
-            <span class="hidden sm:inline">Captions</span>
-          </button>
+            class="w-9 h-9 rounded-full bg-[#B8FF2C]/15 border border-[#B8FF2C]/40 text-[#D8FF8A] flex items-center justify-center transition-colors cursor-pointer text-[11px] font-bold tracking-tight"
+          >CC</button>
 
           <button
             type="button"
@@ -808,82 +1040,100 @@ export function openVoiceAgent({ autoStartListening = true } = {}) {
 
           <div
             id="voice-agent-settings-popover"
-            class="hidden absolute right-0 top-12 w-[280px] sm:w-[300px] max-h-[70dvh] overflow-y-auto rounded-2xl bg-[#11151D]/95 backdrop-blur-xl border border-white/15 p-4 shadow-2xl z-30"
+            class="hidden absolute right-0 top-12 w-[280px] sm:w-[300px] max-h-[70dvh] overflow-y-auto rounded-2xl bg-[#0D1218]/95 backdrop-blur-2xl border border-white/15 p-4 shadow-2xl z-30"
           ></div>
         </div>
       </header>
 
-      <!-- Center Stage: Voice Orb + Status + Actions + Captions -->
-      <main class="relative z-10 flex-1 flex flex-col items-center justify-center px-5 py-2 min-h-0 overflow-hidden">
-        <button
-          type="button"
-          id="voice-orb-btn"
-          data-testid="voice-orb-btn"
-          aria-label="Start listening"
-          class="relative w-[220px] h-[220px] rounded-full flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B8FF2C]/70 transition-transform active:scale-95 cursor-pointer"
-        >
-          <canvas id="voice-orb-canvas" class="w-[220px] h-[220px] pointer-events-none"></canvas>
-        </button>
-
-        <div class="mt-3 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/[0.05] border border-white/10">
-          <span id="voice-agent-status-dot" class="w-2 h-2 rounded-full bg-zinc-400"></span>
-          <span id="voice-agent-status-label" class="text-xs sm:text-sm font-semibold text-zinc-200">Tap orb to speak</span>
-        </div>
-
-        <p id="voice-agent-error" class="hidden mt-2 text-xs text-amber-300 text-center max-w-sm px-3"></p>
-
+      <!-- Dynamic Top Action Pill (Floats cleanly under header when live app-control actions run) -->
+      <div class="relative z-20 px-4 min-h-[28px] flex items-center justify-center shrink-0">
         <div
           id="voice-agent-actions-wrap"
-          class="hidden mt-3 flex flex-wrap items-center justify-center gap-1.5 max-w-lg"
+          class="hidden flex flex-wrap items-center justify-center gap-1.5 max-w-lg"
         ></div>
+      </div>
 
+      <!-- Center Stage: Fluid Cloud Orb + Idle Welcome / Borderless Cinema Captions -->
+      <main class="relative z-10 flex-1 flex flex-col items-center justify-center px-5 min-h-0 overflow-hidden">
+        <div class="voice-orb-stage flex flex-col items-center shrink-0">
+          <button
+            type="button"
+            id="voice-orb-btn"
+            data-testid="voice-orb-btn"
+            aria-label="Start listening"
+            class="relative w-[224px] h-[224px] sm:w-[236px] sm:h-[236px] rounded-full flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-[#B8FF2C]/70 transition-transform active:scale-95 cursor-pointer"
+          >
+            <canvas id="voice-orb-canvas" class="w-[224px] h-[224px] sm:w-[236px] sm:h-[236px] pointer-events-none"></canvas>
+          </button>
+
+          <div class="mt-1 flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] backdrop-blur-md">
+            <span id="voice-agent-status-dot" class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            <span id="voice-agent-status-label" class="text-xs font-medium text-zinc-200">Tap orb to speak</span>
+          </div>
+
+          <p id="voice-agent-hint" class="hidden mt-2 text-xs text-amber-300/90 text-center max-w-xs px-2"></p>
+        </div>
+
+        <!-- Idle Welcome State + Quick Suggestion Chips -->
+        <div id="voice-agent-welcome" class="mt-5 flex flex-col items-center text-center max-w-sm px-2 transition-opacity duration-300">
+          <h2 class="text-xl sm:text-2xl font-semibold tracking-tight text-white/95">Ready when you are</h2>
+          <p class="mt-1 text-xs sm:text-sm text-zinc-400">বলো, কীভাবে সাহায্য করব?</p>
+          <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+            ${quickChipsHtml}
+          </div>
+        </div>
+
+        <!-- Borderless Cinema Captions (soft top/bottom CSS fade mask, zero heavy card border) -->
         <div
           id="voice-agent-captions-box"
-          class="hidden mt-4 w-full max-w-lg max-h-[24dvh] overflow-y-auto rounded-2xl bg-white/[0.04] border border-white/10 px-4 py-3 text-left select-text scanner-thin-scroll"
+          class="hidden voice-captions-mask mt-2 w-full max-w-md max-h-[28dvh] overflow-y-auto px-3 select-text scanner-thin-scroll"
         ></div>
       </main>
 
-      <!-- Bottom Controls: Compact Text Fallback + Mute + Close -->
-      <footer class="relative z-20 shrink-0 px-4 sm:px-6 pb-5 pt-2">
-        <div class="max-w-xl mx-auto flex items-center gap-2.5">
+      <!-- Unified Frosted-Glass Bottom Capsule (Gemini Style, safe-area aware) -->
+      <footer class="relative z-20 shrink-0 px-4 sm:px-6 pt-2 pb-[max(16px,env(safe-area-inset-bottom))]">
+        <div class="voice-dock-wrapper max-w-md mx-auto">
+          <div class="voice-dock-rim-glow" aria-hidden="true"></div>
           <form
             id="voice-agent-text-form"
-            class="flex-1 min-w-0 flex items-center gap-1.5 rounded-full bg-white/[0.07] border border-white/12 pl-4 pr-1.5 py-1.5 focus-within:border-[#B8FF2C]/60 transition-colors"
+            class="voice-dock-shell relative z-10 flex items-center gap-2 rounded-full p-1.5"
           >
+            <button
+              type="button"
+              id="voice-agent-mute-btn"
+              aria-label="Mute microphone"
+              aria-pressed="false"
+              class="w-10 h-10 rounded-full bg-white/[0.08] border border-white/10 text-zinc-100 flex items-center justify-center shrink-0 transition-all cursor-pointer"
+            ></button>
+
             <label for="voice-agent-text-input" class="sr-only">Ask NutriSense by typing</label>
             <input
               id="voice-agent-text-input"
               type="text"
               autocomplete="off"
               placeholder="Ask NutriSense..."
-              class="flex-1 min-w-0 bg-transparent border-0 text-sm text-white placeholder:text-zinc-400 focus:outline-none select-text"
+              class="flex-1 min-w-0 bg-transparent border-0 px-1.5 text-sm text-white placeholder:text-zinc-400/85 focus:outline-none select-text"
             />
+
             <button
               type="submit"
+              id="voice-agent-send-btn"
               aria-label="Send voice prompt"
-              class="w-8 h-8 rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] text-zinc-950 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              class="hidden w-9 h-9 rounded-full bg-[#B8FF2C] hover:bg-[#A8E51B] text-zinc-950 items-center justify-center shrink-0 transition-all cursor-pointer shadow-[0_0_16px_rgba(184,255,44,0.4)]"
             >
-              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
+            </button>
+
+            <button
+              type="button"
+              id="voice-agent-close-btn"
+              aria-label="Close Voice Agent"
+              title="Close Voice Agent (Esc)"
+              class="w-10 h-10 rounded-full bg-white/[0.07] hover:bg-white/[0.15] border border-white/10 text-zinc-200 hover:text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+            >
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
             </button>
           </form>
-
-          <button
-            type="button"
-            id="voice-agent-mute-btn"
-            aria-label="Mute microphone"
-            aria-pressed="false"
-            class="w-12 h-12 rounded-full bg-white/[0.08] border border-white/15 text-zinc-100 hover:bg-white/[0.14] flex items-center justify-center shrink-0 transition-all cursor-pointer"
-          ></button>
-
-          <button
-            type="button"
-            id="voice-agent-close-btn"
-            aria-label="Close Voice Agent"
-            title="Close Voice Agent (Esc)"
-            class="w-12 h-12 rounded-full bg-rose-500/85 hover:bg-rose-500 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer shadow-lg"
-          >
-            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-          </button>
         </div>
       </footer>
     `;
@@ -905,6 +1155,7 @@ export function openVoiceAgent({ autoStartListening = true } = {}) {
 
     el.querySelector('#voice-agent-close-btn')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      triggerHaptic(10);
       closeVoiceAgent();
     });
 
@@ -914,10 +1165,34 @@ export function openVoiceAgent({ autoStartListening = true } = {}) {
       syncOverlayUI();
     });
 
-    el.querySelector('#voice-agent-settings-btn')?.addEventListener('click', (e) => {
+    const toggleSettings = (e) => {
       e.stopPropagation();
       settingsOpen = !settingsOpen;
       syncOverlayUI();
+    };
+    el.querySelector('#voice-agent-settings-btn')?.addEventListener('click', toggleSettings);
+    el.querySelector('#voice-header-pill-btn')?.addEventListener('click', toggleSettings);
+
+    // Quick-tap voice suggestion chips
+    el.querySelectorAll('[data-voice-quick-prompt]').forEach((chipBtn) => {
+      chipBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerHaptic(10);
+        unlockAudioPlayback();
+        const prompt = chipBtn.getAttribute('data-voice-quick-prompt');
+        if (!prompt) return;
+        settingsOpen = false;
+        clearNoiseResumeTimer();
+        if (currentRecorder) {
+          currentRecorder.cancel();
+          currentRecorder = null;
+        }
+        releaseActiveMicrophone();
+        stopAllPlayback();
+        playVoiceEarcon('send', { enabled: voicePrefs.soundEffects });
+        const turnId = advanceTurnId();
+        runVoiceTurnWithTranscript(prompt, turnId);
+      });
     });
 
     // Close popover when clicking anywhere else on overlay
@@ -925,21 +1200,37 @@ export function openVoiceAgent({ autoStartListening = true } = {}) {
       if (!settingsOpen) return;
       const popover = el.querySelector('#voice-agent-settings-popover');
       const btn = el.querySelector('#voice-agent-settings-btn');
-      if (popover && !popover.contains(e.target) && btn && !btn.contains(e.target)) {
+      const pillBtn = el.querySelector('#voice-header-pill-btn');
+      if (
+        popover &&
+        !popover.contains(e.target) &&
+        btn &&
+        !btn.contains(e.target) &&
+        pillBtn &&
+        !pillBtn.contains(e.target)
+      ) {
         settingsOpen = false;
         syncOverlayUI();
       }
     });
 
-    // Fallback text form works even when mic is muted or unavailable
+    // Morphing Send button inside unified glass capsule
+    const textInputEl = el.querySelector('#voice-agent-text-input');
+    textInputEl?.addEventListener('input', () => {
+      syncDockSendButtonVisibility();
+    });
+
+    // Fallback text form works seamlessly even when mic is muted/unavailable
     el.querySelector('#voice-agent-text-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
+      triggerHaptic(10);
       unlockAudioPlayback();
-      const inputEl = el.querySelector('#voice-agent-text-input');
-      const text = String(inputEl?.value || '').trim();
+      const text = String(textInputEl?.value || '').trim();
       if (!text) return;
-      if (inputEl) inputEl.value = '';
+      if (textInputEl) textInputEl.value = '';
+      syncDockSendButtonVisibility();
       settingsOpen = false;
+      clearNoiseResumeTimer();
 
       if (currentRecorder) {
         currentRecorder.cancel();
@@ -947,18 +1238,19 @@ export function openVoiceAgent({ autoStartListening = true } = {}) {
       }
       releaseActiveMicrophone();
       stopAllPlayback();
+      playVoiceEarcon('send', { enabled: voicePrefs.soundEffects });
       const turnId = advanceTurnId();
       runVoiceTurnWithTranscript(text, turnId);
     });
 
     syncOverlayUI();
-    startOrbCanvasLoop();
+    startOrbAndAuroraLoop();
 
     if (autoStartListening && isMicrophoneSupported()) {
       startListeningTurn();
     } else if (!isMicrophoneSupported()) {
       agentState = 'MUTED';
-      statusErrorText = 'Microphone is unavailable in this browser. You can still type below.';
+      statusHintText = 'Microphone unavailable here — type below anytime.';
       syncOverlayUI();
     }
   } catch (err) {

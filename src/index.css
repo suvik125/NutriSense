@@ -1163,7 +1163,7 @@
 @keyframes voice-overlay-fade-in {
   from {
     opacity: 0;
-    transform: scale(0.985);
+    transform: scale(0.988);
   }
   to {
     opacity: 1;
@@ -1171,10 +1171,221 @@
   }
 }
 
+@keyframes voice-aurora-sweep {
+  0% {
+    transform: translate3d(-22%, 0, 0) scaleX(1.06);
+  }
+  50% {
+    transform: translate3d(22%, -4px, 0) scaleX(1.16);
+  }
+  100% {
+    transform: translate3d(-22%, 0, 0) scaleX(1.06);
+  }
+}
+
+@keyframes voice-aurora-breathe {
+  0%, 100% {
+    opacity: 0.72;
+    transform: translate3d(0, 6px, 0) scaleX(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scaleX(1.06);
+  }
+}
+
+@keyframes voice-action-pill-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
 .voice-agent-overlay {
+  --voice-level: 0;
+  background-color: #030506;
   background-image:
-    radial-gradient(62% 45% at 50% 42%, rgba(184, 255, 44, 0.08) 0%, rgba(16, 185, 129, 0.04) 45%, rgba(7, 9, 13, 0) 100%);
-  animation: voice-overlay-fade-in 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    radial-gradient(70% 42% at 50% 34%, rgba(16, 185, 129, 0.06) 0%, rgba(3, 5, 6, 0) 100%);
+  animation: voice-overlay-fade-in 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Gemini-Style Multi-Layer Reactive Bottom Aurora Horizon Glow */
+.voice-aurora-layer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 44dvh;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 4;
+}
+
+.voice-aurora-horizon {
+  position: absolute;
+  left: -14%;
+  right: -14%;
+  bottom: -24%;
+  height: 82%;
+  border-radius: 50% 50% 0 0;
+  background:
+    radial-gradient(ellipse 68% 64% at 50% 100%, rgba(184, 255, 44, 0.42) 0%, rgba(16, 185, 129, 0.32) 34%, rgba(34, 211, 238, 0.22) 60%, rgba(3, 5, 6, 0) 84%);
+  filter: blur(36px);
+  opacity: calc(0.42 + var(--voice-level, 0) * 0.56);
+  transform: translate3d(0, calc((1 - var(--voice-level, 0)) * 22px), 0)
+    scaleY(calc(0.76 + var(--voice-level, 0) * 0.58));
+  transform-origin: bottom center;
+  transition: opacity 110ms linear, transform 110ms linear;
+  will-change: transform, opacity;
+}
+
+.voice-aurora-ribbon {
+  position: absolute;
+  left: -18%;
+  right: -18%;
+  bottom: -22px;
+  height: 118px;
+  background: linear-gradient(
+    90deg,
+    rgba(34, 211, 238, 0) 0%,
+    rgba(34, 211, 238, 0.55) 22%,
+    rgba(16, 185, 129, 0.78) 44%,
+    rgba(184, 255, 44, 0.85) 56%,
+    rgba(232, 255, 245, 0.75) 68%,
+    rgba(34, 211, 238, 0.45) 84%,
+    rgba(34, 211, 238, 0) 100%
+  );
+  filter: blur(26px);
+  opacity: calc(0.32 + var(--voice-level, 0) * 0.68);
+  animation: voice-aurora-breathe 4.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.voice-aurora-edge-bloom {
+  position: absolute;
+  left: 6%;
+  right: 6%;
+  bottom: -2px;
+  height: 5px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    rgba(34, 211, 238, 0) 0%,
+    rgba(34, 211, 238, 0.8) 20%,
+    rgba(232, 255, 245, 0.96) 50%,
+    rgba(184, 255, 44, 0.88) 80%,
+    rgba(16, 185, 129, 0) 100%
+  );
+  filter: blur(3px);
+  opacity: calc(0.42 + var(--voice-level, 0) * 0.58);
+  transition: opacity 110ms linear;
+}
+
+/* State-tuned aurora choreography */
+.voice-agent-overlay[data-voice-state='idle'] .voice-aurora-horizon {
+  opacity: 0.34;
+}
+
+.voice-agent-overlay[data-voice-state='idle'] .voice-aurora-ribbon {
+  opacity: 0.24;
+  animation: voice-aurora-breathe 5.4s ease-in-out infinite;
+}
+
+.voice-agent-overlay[data-voice-state='muted'] .voice-aurora-horizon {
+  opacity: 0.16;
+  filter: blur(42px) saturate(0.45);
+}
+
+.voice-agent-overlay[data-voice-state='muted'] .voice-aurora-ribbon,
+.voice-agent-overlay[data-voice-state='muted'] .voice-aurora-edge-bloom {
+  opacity: 0.12;
+}
+
+.voice-agent-overlay[data-voice-state='thinking'] .voice-aurora-ribbon {
+  opacity: 0.92;
+  animation: voice-aurora-sweep 2.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.voice-agent-overlay[data-voice-state='thinking'] .voice-aurora-edge-bloom {
+  opacity: 0.95;
+  animation: voice-aurora-sweep 2.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+.voice-agent-overlay[data-voice-state='speaking'] .voice-aurora-horizon {
+  background:
+    radial-gradient(ellipse 72% 68% at 50% 100%, rgba(16, 185, 129, 0.5) 0%, rgba(34, 211, 238, 0.36) 36%, rgba(184, 255, 44, 0.26) 62%, rgba(3, 5, 6, 0) 86%);
+}
+
+/* Unified Frosted-Glass Bottom Capsule + Reactive Bottom Rim Bloom */
+.voice-dock-wrapper {
+  position: relative;
+}
+
+.voice-dock-rim-glow {
+  position: absolute;
+  left: 10%;
+  right: 10%;
+  bottom: -6px;
+  height: 20px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    90deg,
+    rgba(34, 211, 238, 0.45) 0%,
+    rgba(16, 185, 129, 0.78) 34%,
+    rgba(232, 255, 245, 0.85) 50%,
+    rgba(184, 255, 44, 0.75) 72%,
+    rgba(34, 211, 238, 0.42) 100%
+  );
+  filter: blur(14px);
+  opacity: calc(0.28 + var(--voice-level, 0) * 0.65);
+  pointer-events: none;
+  transition: opacity 120ms linear;
+}
+
+.voice-agent-overlay[data-voice-state='thinking'] .voice-dock-rim-glow {
+  opacity: 0.82;
+  animation: voice-aurora-sweep 2.2s ease-in-out infinite;
+}
+
+.voice-agent-overlay[data-voice-state='muted'] .voice-dock-rim-glow {
+  opacity: 0.12;
+}
+
+.voice-dock-shell {
+  background: rgba(14, 19, 23, 0.68);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(232, 255, 245, 0.12);
+  box-shadow:
+    0 12px 34px rgba(0, 0, 0, 0.55),
+    inset 0 -1px 0 rgba(184, 255, 44, calc(0.18 + var(--voice-level, 0) * 0.35)),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Smooth Spring Shift for Fluid Orb when Captions Appear */
+.voice-orb-stage {
+  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.voice-agent-overlay[data-has-captions='true'] .voice-orb-stage {
+  transform: translate3d(0, -10px, 0) scale(0.76);
+}
+
+/* Borderless Cinema Captions Vertical Fade Mask */
+.voice-captions-mask {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 8%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 8%, #000 90%, transparent 100%);
+}
+
+/* Dynamic Top Action Pill */
+.voice-action-toast-pill {
+  animation: voice-action-pill-in 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .voice-inline-wave-bar {
@@ -1196,4 +1407,5 @@
 .voice-rec-dot {
   animation: voice-rec-dot-pulse 1.1s ease-in-out infinite;
 }
+
 
