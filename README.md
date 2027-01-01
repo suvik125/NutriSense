@@ -62,11 +62,12 @@
 
 - [Why NutriSense?](#why-nutrisense)
 - [Core Features & Engineering Highlights](#features)
+  - [$0 Bilingual Voice System (Dictation + Hands-Free Agent)](#voice-system)
 - [Flagship Engine & Core Business Model: Scan-to-Recipe-to-Shop](#scanner-business-model)
 - [Visual Showcase & Video Demos](#visual-showcase)
 - [Data Engineering & Full Data Lifecycle](#data-lifecycle)
 - [AI Architecture Deep Dive & Anti-Hallucination Verification](#ai-verification)
-- [System Architecture](#architecture)
+- [System Architecture & API Security](#architecture)
 - [Tech Stack & Project Structure](#tech-stack)
 - [Dynamic MCP Server (`/api/mcp`)](#mcp-server)
 - [Build Provenance & AI Development Lifecycle](#build-provenance)
@@ -89,7 +90,7 @@ Most calorie trackers are built exclusively around packaged Western foods, rely 
 | **LLM hallucination risk** when chatbots invent BMR, macro splits, or hydration goals. | Runs **100% deterministic math in code** (`nutrition.js`, `hydrationEngine.js`, `portionAdvisor.js`) and injects verified live profile + retrieved `[S1]..[Sn]` RAG chunks before generation. |
 | **Rigid meal plans break down** when users catch a fever, cold, or stomach upset. | **Illness Recovery Mode** (`Fever`, `Cold & Congestion`, `Stomach Upset`, `Sore Throat`, `Fatigue`) dynamically recalibrates 7-day meals and adds automatic `+250ml` / `+500ml` hydration boosts. |
 | **Nutrition & workout logs stay siloed** away from users' favorite AI assistants. | Exposes a stateless **Dynamic MCP Server (`/api/mcp`)** with **15 user-scoped tools**, SHA-256 Personal Access Tokens, and 1-paste setup for ChatGPT, Claude, Cursor, Windsurf, and Gemini CLI. |
-| **Client-side API key leaks** in static frontend apps. | Routes all production AI, Vision, MCP, and automation traffic through **server-only proxy endpoints** (`/api/chat`, `/api/scan`, `/api/mcp`, `/api/fitjourney-automation`) with zero secrets in browser bundles. |
+| **Client-side API key leaks** in static frontend apps. | Routes all production AI, Vision, Voice (STT/TTS), MCP, and automation traffic through **server-only proxy endpoints** (`/api/chat`, `/api/scan`, `/api/stt`, `/api/tts`, `/api/mcp`, `/api/fitjourney-automation`) with zero secrets in browser bundles. |
 
 ---
 
@@ -103,36 +104,50 @@ Most calorie trackers are built exclusively around packaged Western foods, rely 
 - **Live App-Control Actions (`ragChatbotService.js`):** Executes real-time UI & data commands directly from chat (`navigate`, `set_theme`, `set_illness_mode`, `regenerate_meal_plan`, `regenerate_day_plan`, `swap_meal`, `log_water`, `log_food`, `open_notifications`, `mark_notifications_read`, `open_weekly_nutricard`, `export_pdf`).
 - **Multi-Session Supabase Chat History & Workspace UI (`ragChatbot.js`):** Features a resizable floating window, double-click Full-Page mode with a ChatGPT-style auto-open session history sidebar & collapsible mini icon rail (Pinned & date-grouped conversations with search, pin, rename, delete), plus a **zero-crash deterministic local fallback** when offline.
 
-### 📸 2. AI Food Photo Scanner & Clinical Portion Advisor (`/api/scan`)
+<a id="voice-system"></a>
+### 🎙️ 2. $0 Bilingual Voice System (`বাংলা · Banglish · English`)
+- **ChatGPT-Style Inline Voice Dictation (`🎤`, `ragChatbot.js`):** Renders a live multi-bar audio waveform and recording timer directly inside the AI Copilot composer (`#assistant-form`), with **`✕ Cancel`**, **`■ Stop & Insert`** (editable Bangla/Banglish/English draft), and **`↑ Stop & Auto-Send`**. Responsive **`[Voice Orb] ↔ [Send ↑]`** morphing keeps the composer crisp down to `360px` mobile viewports without disrupting the Winter Snowman canvas.
+- **Flagship Full-Screen Hands-Free Voice Agent (`🔵`, `voiceAgentOverlay.js`):** Mounted directly on `document.body` (`z-[10050]`, immune to `#app` re-renders) with:
+  - Reactive **Bottom Aurora Light Effect** and **Volumetric Fluid Voice Orb** driven at 60fps across `IDLE`, `LISTENING`, `THINKING`, and `SPEAKING` states.
+  - **Unified Frosted-Glass Bottom Dock** (`Mute/Unmute`, `Ask NutriSense...` fallback text input, conditional `↑ Send`, `✕ Close`), minimal top voice pill, and a **Settings Popover** supporting 5 voices (`Kore`, `Puck`, `Zephyr`, `Charon`, `Fenrir`), `Neural (Gemini)` vs `Fast Browser` TTS, `Auto` / `বাংলা` / `English` language preference, Captions toggle, Auto-Listen VAD, and Hands-Free Barge-In.
+  - **Borderless Cinema Captions & Dynamic Top Action Pill:** Strips Markdown and `[S1]` tags, expands Bangla nutrition units naturally for speech (`৪৫g → ৪৫ গ্রাম`, `২৫০ml → ২৫০ মিলিলিটার`, `৩২০kcal → ৩২০ ক্যালোরি`), and surfaces executed live actions cleanly.
+  - **Full NutriSense Brain & Smart Visual Action Routing:** Every spoken turn runs through the existing BM25 hybrid RAG pipeline, all **12 Live App-Control Actions**, and Supabase/localStorage chat history persistence. Automatically closes the overlay after spoken confirmation for visual modals/exports (`open_weekly_nutricard`, `export_pdf`) and displays a `View now ↗` action chip for `navigate` / `open_notifications`.
+- **Zero-Cost Voice Reliability Engineering (`voiceAudioEngine.js`, `voiceSpeech.js`, `api/stt.js`, `api/tts.js`):**
+  - **STT Pipeline (`/api/stt`):** Client-side `MediaRecorder` (`48 kbps`, auto-selecting `audio/webm;codecs=opus` on Chrome/Android/Desktop and `audio/mp4` on iOS Safari) → **Groq `whisper-large-v3-turbo`** (Bangla-first South Asian nutrition domain prompt + Bengali UTF-8 segment thresholds) → automatic server-side fallback to **Gemini `gemini-3.5-transcribe`** (`v1beta`) on rate limits, upstream errors, or filtered desktop audio.
+  - **TTS Pipeline (`/api/tts`):** **Gemini `gemini-3.8-flash-lite-tts`** (`v1beta/interactions` direct REST with `10s` `AbortController`, client-disconnect upstream abort via `res.on('close')`, and secondary `generateContent` raw `audio/L16` PCM → 44-byte RIFF/WAVE wrapping). Enforces serialized concurrency (`max = 1`), `2.5s` post-abort cooldown, `<= 220` char spoken summary cap while keeping full captions on screen, and fail-safe HTTP 200 `{ ok: false, fallback: 'browser' }` diagnostics.
+  - **Cross-Device Audio & Stability Safeguards:** Monotonic `turnId` + `AbortController` instant barge-in (zero ghost audio), Web Audio `decodeAudioData` playback fallback when desktop `<audio>.play()` hits autoplay restrictions, strict Bangla-only `findBestBrowserVoice` matching (`1200ms` voice-load wait for Windows Edge online Bangla voices; skips English OS voices on macOS/Windows so Bangla Unicode is never spelled aloud), desktop VAD calibration (`650ms`, `0.055` cap, `0.0025` quiet-mic RMS floor), Web Audio micro-earcons + mobile haptics, and `isVoiceCaptureActive()` guards on background timers, `focus`, and `visibilitychange`.
+- **Free-Tier & Cross-Platform Behavior Note:** `gemini-3.8-flash-lite-tts` free tier is subject to project-level quotas (`http_429`). When Neural TTS hits quota and falls back for a turn, **Android Chrome** (`bn-BD` Google Speech Services) and **Windows 11 Microsoft Edge** (online Bangla neural voices) continue speaking Bangla via browser TTS; **macOS 12 / default desktop Chrome** without installed Bangla OS voices safely skip English speech, display clean Bangla captions with a clear status hint, and automatically retry Neural TTS on the next turn.
+
+### 📸 3. AI Food Photo Scanner & Clinical Portion Advisor (`/api/scan`)
 - **Multi-Item Plate Vision (`geminiVisionScanner.js` + `api/scan.js`):** Compresses uploaded or live-camera photos (`max 1280px`, `88%` JPEG) and runs **Google Gemini Vision** (`gemini-3.5-flash-lite` primary, `gemini-helium` fallback) to detect every distinct dish on a plate with normalized `0–1000` `box_2d` bounding boxes, bilingual English + Bengali dish names, estimated cooked weights, calories, protein, carbs, fat, fiber, sodium, iron, and allergens.
 - **Grounded Food Catalog & Instant Presets:** Cross-references detected dishes against `yoloFoodCatalog.js` (40 South Asian & global profiles) and `ragFoodRecipeKb.js` (101 items across 10 categories), and includes 4 built-in sample dish presets for instant zero-upload testing.
 - **Clinical Portion Advisor (`portionAdvisor.js`) & Rings (`scannerRings.js`):** Computes the remaining calorie budget for the selected meal slot (`Breakfast 25%`, `Lunch 35%`, `Snack 10%`, `Dinner 30%`), recommends exact personalized gram adjustments, flags allergy conflicts, and supports 1-tap logging with date picker selection.
 
-### 🗓️ 3. Adaptive 7-Day Meal Planner, Illness Recovery & Smart Recipe Finder
+### 🗓️ 4. Adaptive 7-Day Meal Planner, Illness Recovery & Smart Recipe Finder
 - **Personalized Mon–Sun Meal Plans (`plannerView.js`):** Generates balanced 4-slot daily plans (`Breakfast`, `Lunch`, `Snack`, `Dinner`) tailored to calorie/macro targets, health conditions, and 8 standard allergens (`Dairy`, `Gluten`, `Peanuts`, `Tree Nuts`, `Shellfish`, `Soy`, `Eggs`, `Fish`). Supports single-slot swaps, single-day or full-week regeneration, and customizable **Meal Reminders**.
 - **`I'm Feeling Unwell` Recovery Modes:** One-click adaptation across **5 recovery protocols** (`Fever`, `Cold & Congestion`, `Stomach Upset`, `Sore Throat`, `Fatigue`) with dedicated gentle recovery meals (`RECOVERY_MEALS`) and automatic hydration adjustments.
 - **Smart Recipe Finder (`smartFoodMenuWidget.js`, `fuzzyFoodSearch.js`, `foodPriorityEngine.js`):** Features fuzzy English/Bangla/Banglish ingredient autocomplete and a live **5-Pillar Health Priority Filter Bar** (`Allergy Trigger`, `GYM Priority`, `Diabetic (Low GI)`, `Pressure (Low Salt)`, `Asthma Safe`) that ranks 5+ recipe variations with match percentages, step-by-step instructions, and Shwapno online grocery links.
 
-### 💧 4. Photorealistic WebGL Liquid Hydration Tracker
+### 💧 5. Photorealistic WebGL Liquid Hydration Tracker
 - **Zero-Dependency Native GLSL Fragment Shader (`webglWaterEngine.js`):** Renders photorealistic dark-glass liquid water inside the Meal Plan hydration card using 5-octave asymmetric Gerstner waves, backlit subsurface scattering, underwater Voronoi caustics, lacy foam bursts, and a 2D transient mist-spray + aerated micro-bubble overlay—with automatic graceful 2D fallback if WebGL is unavailable.
 - **GPU-Conscious Controls:** Automatically pauses via `IntersectionObserver` and `document.hidden`, and converts the top-left circular water droplet into an interactive, persistent **Neon Water Animation ON/OFF Toggle** (`localStorage`-backed).
 - **Deterministic Profile-Driven Hydration Math (`hydrationEngine.js`):** Calculates daily targets from body weight & physiology (`35 ml/kg` male, `31 ml/kg` female, `33 ml/kg` standard), daily job activity (`+0` to `+600ml`), weekly exercise load (`+0` to `+700ml`), fitness goal (`+250ml` / `+300ml`), and active illness symptoms (`+500ml` Fever/Stomach Upset, `+250ml` Cold/Sore Throat/Fatigue), complete with a **fluid-restriction medical guardrail** (pausing boosts for kidney/heart-failure/edema conditions), allergy-safe drink tips, and an expandable **`Why XL?`** breakdown drawer.
 
-### 🎴 5. Weekly NutriCard Studio (Spotify Wrapped–Style Shareable Posters)
+### 🎴 6. Weekly NutriCard Studio (Spotify Wrapped–Style Shareable Posters)
 - **Pure HTML5 2D Canvas HD Renderer (`weeklyCardRenderer.js`):** Generates ultra-crisp **`1080×1920` (9:16 Story)** and **`1080×1350` (4:5 Post)** lossless PNG graphics directly on canvas—**zero `html2canvas` dependency**, zero font-blur or CSS drift.
 - **Designer Themes & Real Scannable QR Code (`weeklyStatsEngine.js`):** Includes 3 signature themes (**Obsidian Neon**, **Aqua Depth**, **Winter Frost**), NutriSense's auto-cropped circular team-leaf-star emblem, a deterministic Weekly NutriScore ring & persona badge, top logged dishes, and a **real ISO-compliant scannable QR code** (`qrcode`, Error Correction `M`) pointing to `https://nutri-sense-gamma.vercel.app/`.
 - **Privacy, Sample & Zero-Freeze Cross-Platform Sharing (`weeklyCardShare.js`):** Includes **Hide Exact Numbers** privacy mode, **Preview Sample Full Week** demo toggle, HD PNG download, caption copy, **Web Share API Level 2** native file sharing on touch mobile browsers, and a zero-freeze **Smart Desktop App Share Sheet** (protecting Windows/iframe browsers from hanging native share dialogs).
 
-### 🏋️ 6. FitJourney Workout & Body Tracking Suite
+### 🏋️ 7. FitJourney Workout & Body Tracking Suite
 - **Isolated 8-Tab Fitness Workspace (`fitjourneyView.js`):** `Overview`, `My Plan`, `Workouts`, `Progress`, `Body Stats`, `Recovery`, `History`, and `Profile`, backed by a dedicated onboarding wizard (`onboardingWizard.js`).
 - **32-Exercise Structured Library (`fitjourneyExercises.js`):** Categorized across `Strength`, `Cardio`, `Mobility`, `Warm-up`, `Cool-down`, and `Recovery`, with 5 equipment tiers (`no_equipment` to `full_gym`), MET burn values, start/end visual form demos, common-mistake cues, and **automatic injury/limitation contraindication flags** (`knee`, `lower_back`, `shoulder`, `wrist`, `high_impact`).
 - **Interactive Anatomy Map, Live Workout Timer & Net Calorie Balance:** Includes a clickable SVG muscle heatmap (`anatomyMap.js`), guided set/rest live workout player (`liveWorkoutModal.js`), reviewable adaptive plan proposals (`increase_progression`, `maintain_steady`, `deload_recovery`, `rebalance_schedule`), body circumference & weight logs, muscle soreness/fatigue recovery logs, and optional **n8n + Gmail email automation** (`/api/fitjourney-automation`).
 
-### 🧮 7. Biometric Calculator, My Foods Dashboard & Zero-Dependency A4 PDF Export
+### 🧮 8. Biometric Calculator, My Foods Dashboard & Zero-Dependency A4 PDF Export
 - **Clinical Biometrics (`calculatorView.js`, `nutrition.js`):** Computes **Mifflin-St Jeor BMR, TDEE, BMI** (with visual gauge), goal-adjusted macro splits (`lose`, `maintain`, `recomp`, `gain`), and micronutrient targets (fiber, iron, calcium, vitamin D, sodium) synced to `My Foods` 7-day/30-day adherence charts (`myFoodsView.js`, `charts.js`).
 - **Hidden-Iframe A4 PDF Engine (`pdfExportService.js`):** Generates clean, print-ready A4 PDF reports directly in the browser with full **Bangla + English Unicode support** across 4 report types (`7-Day Adaptive Meal Plan`, `Food Log & Intake History`, `Personal Nutrition Profile & Targets`, `Complete NutriSense Health & Diet Report`)—no heavy PDF dependencies required.
 
-### ❄️ 8. Interactive Micro-Delights, Docs Studio & Community
+### ❄️ 9. Interactive Micro-Delights, Docs Studio & Community
 - **Winter Snowfall & Interactive Snowman Mini-Game (`winterSnowfall.js`, `snowmanGame.js`):** Layered 60fps 3-depth snowfall + interactive **"Roll · Stack · Throw" Snowman Mini-Game** perched above both the AI Copilot composer and the Meal Plan Smart Recipe Finder, controlled by a single `❄️` toggle with strict **0% background CPU/GPU pause** when off or tab-hidden.
 - **Obsidian + Neon Lime Design System:** Full Dark & Light mode support, responsive mobile/desktop navigation, in-app **Docs & Architecture Studio** (`docsView.js`), and the **NutriSense Community** hub (`communityView.js`, `communityButton.js`).
 
@@ -223,7 +238,7 @@ NutriSense implements an end-to-end, privacy-first nutrition and fitness data pi
 | **3. Formats Handled & Storage Targets** | **Structured Data:** ES Module / JSON catalogs, normalized `0–1000` `box_2d` vision payloads, JPEG/PNG dish & avatar imagery, and lossless `1080×1920` / `1080×1350` Canvas PNG exports.<br/>**Primary Cloud Persistence:** **Supabase PostgreSQL** (25+ tables across 6 idempotent migrations in `supabase/migrations/` with strict `auth.uid()` RLS) + **Supabase Storage** (`avatars` bucket with user-folder RLS).<br/>**Browser Local State:** `src/state/store.js` + `localStorage` for instant UI preferences (theme, hydration animation toggle, winter snowfall toggle, guest fallback). |
 | **4. Analytics (Deterministic + AI/ML) & Insights Delivery** | **Non-AI Deterministic Clinical Math:** `nutrition.js` (Mifflin-St Jeor BMR/TDEE/BMI & macro/micro targets), `hydrationEngine.js` (weight/activity/illness ml targets + fluid-restriction guardrail), `portionAdvisor.js` (meal-slot calorie budgets & gram adjustments), `foodPriorityEngine.js` (5-pillar recipe scoring), `fitjourneyEngine.js` (MET burn, net calorie balance & progression/deload proposals), and `weeklyStatsEngine.js` (NutriScore & persona classification).<br/>**AI/ML & Visual Delivery:** Multi-item Vision detection (`/api/scan`), Hybrid BM25 + LLM Copilot synthesis (`/api/chat`), 7-day/30-day adherence charts (`charts.js`), SVG muscle heatmap (`anatomyMap.js`), and shareable Weekly NutriCards (`weeklyCardRenderer.js`). |
 | **5. Orchestration, Real-Time Sync, Outbound APIs & Exports** | **State & Sync:** Reactive browser store (`store.js`) synchronized with Supabase (`supabaseDb.js`, `fitjourneyDb.js`), plus client-side Meal & Hydration reminder scheduling.<br/>**Serverless & Outbound Integrations:** Express + Vercel Serverless proxies (`server.ts`, `api/*.js`), stateless Streamable HTTP MCP Server (`/api/mcp`, 15 tools), and optional idempotent n8n + Gmail webhook dispatcher (`/api/fitjourney-automation`).<br/>**Portable Exports:** Lossless HTML5 Canvas PNG download/Web Share (`weeklyCardShare.js`) and zero-dependency hidden-iframe A4 Unicode PDF reports (`pdfExportService.js`). |
-| **6. Quality, Privacy, Observability & Cost/Performance** | **Automated Quality:** **20 deterministic `node:test` suites** (`src/utils/*.test.mjs`) + TypeScript static validation (`npm run lint`).<br/>**Privacy & Security:** Zero server secrets in browser bundles, SHA-256 hashed MCP keys (`mcp_api_keys`), account-wide atomic PostgreSQL quotas (`mcp_user_quotas`), and `Hide Exact Numbers` privacy mode on Weekly NutriCards.<br/>**Cost & GPU Efficiency:** `IntersectionObserver` + `document.hidden` 0% idle pause on WebGL/Snowfall animations, 10-minute cached Groq `/models` discovery, client image downscaling, and compact top-K RAG prompts. |
+| **6. Quality, Privacy, Observability & Cost/Performance** | **Automated Quality:** **21 deterministic `node:test` suites** (`src/utils/*.test.mjs`, **144/144 passing tests**) + TypeScript static validation (`npm run lint`).<br/>**Privacy & Security:** Zero server secrets in browser bundles, `25 req/min` per-IP voice limiters with `Cache-Control: no-store` & `redactSecrets()`, SHA-256 hashed MCP keys (`mcp_api_keys`), account-wide atomic PostgreSQL quotas (`mcp_user_quotas`), and `Hide Exact Numbers` privacy mode on Weekly NutriCards.<br/>**Cost & GPU Efficiency:** `IntersectionObserver` + `document.hidden` 0% idle pause on WebGL/Snowfall animations, 10-minute cached Groq `/models` discovery, client image downscaling, serialized TTS concurrency (`max = 1`), and compact top-K RAG prompts. |
 
 ---
 
@@ -236,7 +251,7 @@ NutriSense treats nutrition guidance as a **verification-first engineering probl
 1. **Profile Data Verification Layer (`src/utils/profileValidation.js` + Supabase RLS)**
    Every biometric input (age `13–100`, height `100–240 cm`, weight `30–250 kg`), health condition (7 allowlisted clinical states), allergy (8 standard allergens), and illness recovery mode (`none` | `fever` | `cold` | `stomach` | `sore_throat` | `fatigue`) is validated and sanitized before persistence and before any context reaches an LLM.
 2. **Deterministic Math First — Never Guessed by the LLM (`nutrition.js`, `hydrationEngine.js`, `portionAdvisor.js`, `weeklyStatsEngine.js`)**
-   All Mifflin-St Jeor BMR/TDEE/BMI equations, macro/micronutrient targets, personalized hydration ml targets + illness fluid boosts, meal-slot calorie budgets, and Weekly NutriScore ratings are computed deterministically in pure, unit-tested JavaScript modules (**20 automated `node:test` suites** under `src/utils/*.test.mjs`).
+   All Mifflin-St Jeor BMR/TDEE/BMI equations, macro/micronutrient targets, personalized hydration ml targets + illness fluid boosts, meal-slot calorie budgets, and Weekly NutriScore ratings are computed deterministically in pure, unit-tested JavaScript modules (**21 automated `node:test` suites / 144 passing unit tests** under `src/utils/*.test.mjs`).
 3. **Grounded Hybrid RAG Pipeline (`ragKnowledgeBase.js` + `/api/chat`)**
    User questions are tokenized with Bangla/Banglish synonym & phonetic expansion, ranked via BM25 over NutriSense's structured local/global food databases and live Supabase user state, and injected as cited `[S1]..[Sn]` context chunks into Groq / Gemini with strict JSON action schemas. If upstream LLM providers fail, a deterministic local RAG responder ensures zero crashes.
 4. **Programmatic Safety Guardrails & Clinical Roadmap**
@@ -245,46 +260,51 @@ NutriSense treats nutrition guidance as a **verification-first engineering probl
    - **Data Verification Roadmap:** Cross-verifying local South Asian nutrient profiles against **INFS-DU (Institute of Nutrition and Food Science, University of Dhaka)** Food Composition Tables and **USDA FoodData Central**, followed by registered dietitian review.
 
 ### 5 Pillars of NutriSense's AI Architecture
-- **1. Multi-Provider LLM & Vision Routing (`/api/chat`, `/api/scan`):**
-  - **Groq Cloud (Primary Copilot Chat):** Dynamically queries Groq's `/models` catalog (10-minute warm cache, filtering retired/non-chat models) and ranks high-reasoning/multilingual models — preferring **`openai/gpt-oss-120b`** (complex reasoning & clinical synthesis), **`qwen/qwen3.8-27b`** (strong multilingual/Bangla fluency), and **`openai/gpt-oss-20b`** (ultra-low-latency fallback).
-  - **Google Gemini via `@google/genai` Interactions API (Primary Vision & Chat Backup):** Runs **`gemini-3.5-flash-lite`** as the primary multi-item plate Vision detector (`/api/scan`, returning `box_2d` coordinates + bilingual dish nutrition) with **`gemini-helium`** as automatic resilience fallback for both Vision and Copilot chat.
+- **1. Multi-Provider LLM, Vision & Voice Routing (`/api/chat`, `/api/scan`, `/api/stt`, `/api/tts`):**
+  - **Groq Cloud (Primary Copilot Chat & Sub-Second STT):** Dynamically queries Groq's `/models` catalog (10-minute warm cache, filtering retired/non-chat models) and ranks high-reasoning/multilingual models — preferring **`openai/gpt-oss-120b`**, **`qwen/qwen3.8-27b`**, and **`openai/gpt-oss-20b`** — and runs **`whisper-large-v3-turbo`** on `/api/stt` with Bangla-first nutrition prompting and Bengali UTF-8 segment thresholds.
+  - **Google Gemini via `@google/genai` Interactions API (Primary Vision, Neural TTS & STT/Chat Backup):** Runs **`gemini-3.5-flash-lite`** for multi-item plate Vision (`/api/scan`, returning `box_2d` coordinates + bilingual dish nutrition) with **`gemini-helium`** fallback, **`gemini-3.5-transcribe`** as automatic server-side STT rescue (`/api/stt`), and **`gemini-3.8-flash-lite-tts`** (`v1beta/interactions` direct REST + `generateContent` PCM→RIFF WAV secondary fallback) for bilingual Neural TTS (`/api/tts`).
 - **2. Contextual RAG & Domain Chunking (`src/services/ragKnowledgeBase.js`):**
   Instead of hosting an external vector database, NutriSense pre-indexes structured domain chunks — live user profile, daily intake, hydration stats, 7-day meal schedule, `RAG_FOOD_ITEMS`, `YOLO_NUTRITION_DB`, `MEAL_CATALOG`, and `RECOVERY_MEALS` — using a lightweight **Hybrid BM25 (`k1=1.4`, `b=0.7`)** retriever enhanced with Bangla/Banglish phonetic synonyms and suffix stripping. Retrieval runs in single-digit milliseconds directly against live state with `[S1]..[Sn]` citations.
 - **3. Prompt Engineering & Token Optimization:**
-  Enforces a strict JSON response contract (`{ reply, actions, mode }`), strips model `<think>` traces server-side, offloads all biometric/calorie math to deterministic code before prompting, compresses plate photos (`max 1280px`, `88%` JPEG) prior to Vision inference, bounds retrieved context windows for free-tier token efficiency, and degrades gracefully to a local deterministic responder when offline or rate-limited.
+  Enforces a strict JSON response contract (`{ reply, actions, mode }`), strips model `<think>` traces server-side, switches to concise plain-speech rules in `voiceMode` (without altering typed Markdown chat), offloads all biometric/calorie math to deterministic code before prompting, compresses plate photos (`max 1280px`, `88%` JPEG) prior to Vision inference, bounds retrieved context windows for free-tier token efficiency, and degrades gracefully to a local deterministic responder when offline or rate-limited.
 - **4. Agentic Orchestration & South Asian Domain Adaptation (`src/services/ragChatbotService.js`):**
-  Maps natural-language intents across **English, Bangla (`বাংলা`), and Banglish** (mirroring the user's language cleanly) into **12 verified live app actions** (`navigate`, `set_theme`, `set_illness_mode`, `regenerate_meal_plan`, `regenerate_day_plan`, `swap_meal`, `log_water`, `log_food`, `open_notifications`, `mark_notifications_read`, `open_weekly_nutricard`, `export_pdf`), grounded in Bangladeshi/South Asian cooking styles, household servings, and Shwapno grocery items.
+  Maps typed and spoken natural-language intents across **English, Bangla (`বাংলা`), and Banglish** (mirroring the user's language cleanly and respecting Voice Settings language overrides) into **12 verified live app actions** (`navigate`, `set_theme`, `set_illness_mode`, `regenerate_meal_plan`, `regenerate_day_plan`, `swap_meal`, `log_water`, `log_food`, `open_notifications`, `mark_notifications_read`, `open_weekly_nutricard`, `export_pdf`), grounded in Bangladeshi/South Asian cooking styles, household servings, and Shwapno grocery items.
 - **5. Evaluation, Guardrails & Workflow Automation:**
-  Core clinical engines, RAG retrieval, hydration math, portion budgeting, and FitJourney progression are verified by **20 `node:test` suites** (`src/utils/*.test.mjs`) and `tsc --noEmit`. Optional scheduled workout and progress email workflows run through an SSRF-safe, idempotent **n8n + Gmail** webhook proxy (`/api/fitjourney-automation`), and visual/GLSL shader assets were iterated with AI-assisted creative tooling under human engineering review.
+  Core clinical engines, RAG retrieval, hydration math, portion budgeting, voice speech/PCM/Whisper utilities, and FitJourney progression are verified by **21 `node:test` suites (144/144 passing tests)** (`src/utils/*.test.mjs`) and `tsc --noEmit`. Optional scheduled workout and progress email workflows run through an SSRF-safe, idempotent **n8n + Gmail** webhook proxy (`/api/fitjourney-automation`), and visual/GLSL shader assets were iterated with AI-assisted creative tooling under human engineering review.
 
 ---
 
 <a id="architecture"></a>
-## 🏗️ System Architecture
+## 🏗️ System Architecture & API Security
 
 ```mermaid
 flowchart TB
   subgraph Client["Browser SPA (Vanilla ES Modules · Vite 8 · Tailwind CSS v4)"]
     UI["Views & Studios<br/>Home · Calculator · Meal Plan · Scanner<br/>My Foods · FitJourney · Weekly NutriCard · AI Copilot"]
+    VOICE["$0 Voice Client Engine (voiceAudioEngine.js + voiceAgentOverlay.js)<br/>48kbps MediaRecorder · Adaptive VAD · Web Audio Fallback · Fluid Orb"]
     GFX["Client GPU & Canvas Engines<br/>WebGL GLSL Water · HD Poster Canvas<br/>Winter Snowfall & Snowman Physics · A4 PDF Iframe"]
     STORE["Reactive State Store (store.js)<br/>+ Deterministic Engines (Nutrition · Hydration · Portion · FitJourney)"]
     RAG["Hybrid BM25 + Phonetic Banglish RAG<br/>140+ South Asian & Global Foods + Live User State"]
     UI --> STORE
     UI --> GFX
     UI --> RAG
+    UI --> VOICE
+    VOICE --> RAG
     RAG --> STORE
   end
 
   subgraph Serverless["Serverless / Express API Layer (Zero Secrets in Browser)"]
     CHAT["/api/chat<br/>Groq Auto-Discovery + Gemini Fallback"]
     SCAN["/api/scan<br/>Gemini Vision Multi-Item Plate Analyzer"]
+    STT["/api/stt<br/>Groq Whisper v3 Turbo + Gemini Transcribe Fallback"]
+    TTS["/api/tts<br/>Gemini 3.8 Flash Lite TTS + PCM-to-WAV + Browser Fallback"]
     MCP["/api/mcp<br/>Stateless MCP JSON-RPC 2.0<br/>SHA-256 Token Auth + 2-Tier Rate Limiter"]
     AUTO["/api/fitjourney-automation<br/>SSRF-Safe n8n + Gmail Webhook Proxy"]
   end
 
   subgraph External["AI Providers, Database & External MCP Clients"]
-    GROQ["Groq Cloud API<br/>(gpt-oss-120b · qwen3.8-27b · auto-ranked)"]
-    GEMINI["Google Gemini API<br/>(@google/genai Interactions API)"]
+    GROQ["Groq Cloud API<br/>(gpt-oss-120b · qwen3.8-27b · whisper-large-v3-turbo)"]
+    GEMINI["Google Gemini API<br/>(@google/genai Interactions · Vision · Transcribe · TTS)"]
     SUPA["Supabase Platform<br/>PostgreSQL + Row-Level Security<br/>Auth · Avatars Storage · MCP Quotas"]
     CLIENTS["External AI Clients<br/>ChatGPT · Claude · Cursor<br/>Windsurf · Gemini CLI"]
     N8N["Optional n8n + Gmail<br/>Scheduled Workout & Progress Emails"]
@@ -292,17 +312,33 @@ flowchart TB
 
   RAG -->|"POST prompt + context"| CHAT
   UI -->|"POST compressed plate JPEG"| SCAN
+  VOICE -->|"POST base64 audio (<3 MB)"| STT
+  VOICE -->|"POST spoken summary (<=220 chars)"| TTS
   UI -->|"Auth + RLS Sync"| SUPA
   UI -->|"Optional workflow trigger"| AUTO
 
   CHAT -->|"Primary"| GROQ
   CHAT -->|"Fallback"| GEMINI
+  STT -->|"Primary"| GROQ
+  STT -->|"Rescue Fallback"| GEMINI
+  TTS --> GEMINI
   SCAN --> GEMINI
   AUTO --> N8N
 
   CLIENTS -->|"Bearer ns_mcp_... / Magic URL"| MCP
   MCP -->|"Service Role RPC + Scoped Queries"| SUPA
 ```
+
+### Serverless API Endpoints & Security Hardening (`server.ts` & `vercel.json`)
+
+| Endpoint | Source File | Timeout (`vercel.json`) | Primary / Fallback Providers | Security & Reliability Controls |
+| :--- | :--- | :---: | :--- | :--- |
+| `POST /api/chat` | `api/chat.js` | `30s` | Groq Cloud auto-discovery → Gemini Interactions | Server-only keys, `<think>` stripping, strict JSON parsing, secret redaction |
+| `POST /api/scan` | `api/scan.js` | `60s` | Gemini `gemini-3.5-flash-lite` → `gemini-helium` | Client JPEG compression (`1280px` / `88%`), structured `box_2d` schema, zero client secrets |
+| `POST /api/stt` | `api/stt.js` | `30s` | Groq `whisper-large-v3-turbo` → Gemini `gemini-3.5-transcribe` | `POST`-only, `Cache-Control: no-store`, `< 3.0 MB` raw audio cap, `25 req/min` per-IP rate limit, Bengali UTF-8 segment thresholds, `redactSecrets()` |
+| `POST /api/tts` | `api/tts.js` | `30s` | Gemini `gemini-3.8-flash-lite-tts` (`v1beta/interactions` → `generateContent` PCM→RIFF WAV) | `POST`-only, `Cache-Control: no-store`, `<= 500` char hard cap, strict 5-voice allowlist, `10s` `AbortController`, `res.on('close')` abort, `25 req/min` per-IP limiter, fail-safe HTTP 200 browser fallback diagnostics, `redactSecrets()` |
+| `POST /api/mcp` | `api/mcp.js` | `30s` | Stateless JSON-RPC 2.0 (`2025-03-26` & `2024-11-05`) | SHA-256 `ns_mcp_` token hashing, 2-tier IP + PostgreSQL quotas, `64 KB` body cap, `X-Frame-Options: DENY` |
+| `POST /api/fitjourney-automation` | `api/fitjourney-automation.js` | Default | Optional n8n + Gmail webhook dispatcher | SSRF-safe HTTPS allowlist, shared secret header, idempotent dispatch keys |
 
 ---
 
@@ -313,11 +349,11 @@ flowchart TB
 | :--- | :--- |
 | **Frontend Runtime** | Vanilla JavaScript (ES Modules), HTML5, **Vite `8.3`**, **Tailwind CSS `v4.3`** (`@tailwindcss/vite`), `lucide-react` |
 | **Graphics, Shaders & Export** | Native **WebGL1/WebGL2 GLSL** fragment shader (`webglWaterEngine.js`), Pure **HTML5 2D Canvas** HD poster renderer (`weeklyCardRenderer.js`), **`qrcode` `1.5`** (ISO QR matrix), Hidden-Iframe A4 Print Engine (`pdfExportService.js`) |
-| **AI, RAG & Vision** | **Groq Cloud API** (live `/models` discovery), **Google Gemini API** via **`@google/genai` `2.4`** Interactions API (Vision + backup chat), Custom Pre-Indexed BM25 + Phonetic Banglish RAG Retriever |
+| **AI, RAG, Vision & Voice** | **Groq Cloud API** (live `/models` discovery + `whisper-large-v3-turbo` STT), **Google Gemini API** via **`@google/genai` `2.4`** Interactions API (Vision + backup chat + `gemini-3.5-transcribe` STT + `gemini-3.8-flash-lite-tts` TTS), Client `MediaRecorder` (`48 kbps`) + Web Audio API + `speechSynthesis`, Custom Pre-Indexed BM25 + Phonetic Banglish RAG Retriever |
 | **Backend & Dev Server** | **Vercel Serverless Functions** (`api/*.js`), **Express `4.21`** + **`tsx`** local full-stack dev server (`server.ts`) |
 | **Database, Auth & Storage** | **Supabase** (`@supabase/supabase-js` `2.119`) — PostgreSQL with strict `auth.uid()` RLS across 25+ tables, Supabase Auth, `avatars` Storage bucket, atomic PL/pgSQL MCP quota RPCs |
 | **MCP & Automation** | Stateless Streamable HTTP **MCP Server** (JSON-RPC 2.0, protocols `2025-03-26` & `2024-11-05`), Optional **n8n + Gmail** webhook automation (`/api/fitjourney-automation`) |
-| **Testing & Typecheck** | **20 deterministic Node unit test suites** (`src/utils/*.test.mjs` via `node:test`), TypeScript `tsc --noEmit` (`npm run lint`) |
+| **Testing & Typecheck** | **21 deterministic Node unit test suites** (**144/144 passing tests** across `src/utils/*.test.mjs` via `node:test`), TypeScript `tsc --noEmit` (`npm run lint`) |
 
 <details>
 <summary>📂 <strong>View Complete Project Structure</strong></summary>
@@ -332,7 +368,9 @@ NutriSense/
 │   ├── chat.js                           # Serverless AI Copilot proxy (Groq auto-discovery + Gemini Interactions fallback)
 │   ├── fitjourney-automation.js          # SSRF-safe, idempotent n8n + Gmail webhook dispatcher (5 workflows)
 │   ├── mcp.js                            # Stateless Streamable HTTP JSON-RPC 2.0 MCP server endpoint
-│   └── scan.js                           # Accuracy-first Gemini Vision multi-item food analyzer proxy
+│   ├── scan.js                           # Accuracy-first Gemini Vision multi-item food analyzer proxy
+│   ├── stt.js                            # Hardened $0 STT proxy (Groq whisper-large-v3-turbo + Gemini transcribe rescue)
+│   └── tts.js                            # Hardened $0 Neural TTS proxy (Gemini 3.8 Flash Lite TTS + PCM-to-WAV + fallback)
 ├── public/
 │   ├── assets/aistudio/                  # Brand logos (circular team-leaf-star logo, copilot badge) & visual assets
 │   ├── nutricard-badge-logo.png          # Edge-to-edge cropped card emblem for Weekly NutriCard Studio header
@@ -356,10 +394,11 @@ NutriSense/
 │   │   ├── mealActionStrip.js            # Meal date selector & logging action bar
 │   │   ├── modals.js                     # Auth, notification center, reminder & confirmation modals
 │   │   ├── profileForm.js                # Biometrics, health conditions & allergy editor
-│   │   ├── ragChatbot.js                 # Floating/Full-Page AI Copilot, session sidebar, mini rail & Snowman composer
+│   │   ├── ragChatbot.js                 # Floating/Full-Page AI Copilot, inline dictation bar, history sidebar & Snowman
 │   │   ├── recipeItemsModal.js           # Detailed recipe instructions & Shwapno grocery link modal
 │   │   ├── smartFoodMenuWidget.js        # 5-pillar Smart Priority Filter bar & ranked recipe cards
 │   │   ├── toast.js                      # Non-blocking toast notifications
+│   │   ├── voiceAgentOverlay.js          # Full-screen Hands-Free Voice Agent (Fluid Orb, Aurora, Captions, Settings)
 │   │   └── weeklyNutriCardModal.js       # Weekly NutriCard Studio modal & Cross-Platform Smart Share Sheet
 │   ├── data/
 │   │   ├── catalog.js / catalogData.js   # Core 4-slot meal catalog, 5 illness recovery protocols & dietary constants
@@ -376,28 +415,30 @@ NutriSense/
 │   │   ├── pdfExportService.js           # Zero-dependency hidden-iframe A4 PDF report generator
 │   │   ├── ragChatbotService.js          # Agentic prompt builder, /api/chat caller, action executor & local fallback
 │   │   ├── ragKnowledgeBase.js           # Hybrid BM25 + Phonetic Banglish chunk indexer & retriever
-│   │   └── supabaseDb.js                 # Full Supabase PostgreSQL + Auth + Storage persistence layer
+│   │   ├── supabaseDb.js                 # Full Supabase PostgreSQL + Auth + Storage persistence layer
+│   │   └── voiceAudioEngine.js           # Client MediaRecorder, VAD, Web Audio fallback, serialized /api/tts & barge-in
 │   ├── state/
 │   │   └── store.js                      # Centralized reactive client store & Supabase hydration sync
-│   ├── utils/                            # Pure deterministic engines & 20 *.test.mjs unit test suites
+│   ├── utils/                            # Pure deterministic engines & 21 *.test.mjs unit test suites (144 tests)
 │   │   ├── hydrationEngine.js            # Personalized hydration target + symptom boost + fluid-restriction guardrail
 │   │   ├── nutrition.js                  # Mifflin-St Jeor BMR/TDEE/BMI, macro splits & findAllergyConflicts
 │   │   ├── portionAdvisor.js             # Meal-slot budget calculator & clinical gram portion recommendations
 │   │   ├── profileValidation.js          # Strict personal & biometric profile validator/sanitizer
 │   │   ├── snowmanGame.js / winterSnowfall.js # 60fps winter snowfall & interactive Roll·Stack·Throw Snowman engine
+│   │   ├── voiceSpeech.js / voiceSpeech.test.mjs # Caption/TTS sanitizer, Bangla unit expansion, voice picker & tests
 │   │   ├── webglWaterEngine.js           # Native WebGL GLSL liquid water simulation & 2D splash/mist overlay
 │   │   ├── weeklyCardRenderer.js         # Pure HTML5 2D Canvas 1080×1920 & 1080×1350 poster renderer
 │   │   ├── weeklyCardShare.js            # Cross-platform mobile/desktop share router (zero Windows-freeze)
 │   │   └── weeklyStatsEngine.js          # Weekly NutriScore aggregator, persona classifier & ISO QR matrix generator
 │   ├── views/                            # 9 views: home, calculator, planner, scanner, myFoods, fitjourney, profile, community, docs
-│   ├── index.css                         # Tailwind CSS v4 entry + custom animations & responsive Studio styles
-│   ├── main.js                           # Application bootstrapper & view router
+│   ├── index.css                         # Tailwind CSS v4 entry + custom animations, Voice System & Studio styles
+│   ├── main.js                           # Application bootstrapper, view router & voice-safe lifecycle guards
 │   └── supabaseClient.js                 # Supabase browser client initializer
 ├── .env.example                          # Documented environment variable template
 ├── index.html                            # SPA HTML entry point
 ├── package.json                          # Scripts & dependencies
-├── server.ts                             # Express + Vite middleware dev/start server mounting /api/*
-├── vercel.json                           # Serverless maxDuration (scan 60s, mcp 30s) & SPA rewrites
+├── server.ts                             # Express + Vite middleware dev/start server mounting /api/* (incl. stt & tts)
+├── vercel.json                           # Serverless maxDuration (scan 60s; mcp/chat/stt/tts 30s) & SPA rewrites
 └── vite.config.ts                        # Vite 8 + Tailwind CSS v4 configuration
 ```
 
@@ -502,10 +543,10 @@ cp .env.example .env
 ```
 
 ```env
-# Primary AI Copilot engine (server-side /api/chat)
+# Primary AI Copilot engine (/api/chat) & primary Whisper STT (/api/stt)
 GROQ_API_KEY="gsk_your_groq_api_key"
 
-# Required for Gemini Vision Food Scanner (/api/scan) & backup chat fallback
+# Required for Gemini Vision Scanner (/api/scan), Neural TTS (/api/tts), STT rescue (/api/stt) & backup chat
 GEMINI_API_KEY="AIza_your_gemini_api_key"
 
 # Required for Dynamic Authenticated MCP Server (/api/mcp) — NEVER prefix with VITE_
@@ -518,6 +559,8 @@ N8N_WEBHOOK_SECRET=""
 FITJOURNEY_AUTOMATION_TIMEZONE="Asia/Dhaka"
 ```
 
+> **No New API Keys Required for Voice:** `/api/stt` and `/api/tts` automatically reuse your existing server-side `GROQ_API_KEY` and `GEMINI_API_KEY` — zero extra paid keys or client-side secrets needed.
+
 ### 3. Apply Supabase SQL Migrations (In Order)
 Run each idempotent script inside **Supabase Dashboard → SQL Editor**:
 1. `supabase/migrations/001_nutrisense_schema.sql` — Core user profiles, biometrics, targets, meal plans, food logs, notifications & AI chat messages + RLS
@@ -529,13 +572,13 @@ Run each idempotent script inside **Supabase Dashboard → SQL Editor**:
 
 ### 4. Run Dev Server, Tests & Build
 ```bash
-# Start Express + Vite full-stack dev server on http://localhost:3000 (mounts /api/* automatically)
+# Start Express + Vite full-stack dev server on http://localhost:3000 (mounts /api/* including /api/stt & /api/tts)
 npm run dev
 
 # Run TypeScript check
 npm run lint
 
-# Run all 20 pure-logic unit test suites
+# Run all 21 pure-logic unit test suites (144/144 passing tests, including voiceSpeech.test.mjs)
 node --test src/utils/*.test.mjs
 
 # Create production bundle in dist/
@@ -547,13 +590,13 @@ npm run build
 <a id="deployment"></a>
 ## ☁️ Production Deployment (Vercel)
 
-NutriSense is pre-configured for **Vercel** via `vercel.json` (SPA rewrites + `60s` timeout for `/api/scan` and `30s` timeout for `/api/mcp`). Configure the following **server-only** variables in **Vercel → Project Settings → Environment Variables**:
+NutriSense is pre-configured for **Vercel** via `vercel.json` (SPA rewrites + `60s` `maxDuration` for `/api/scan` and `30s` `maxDuration` for `/api/mcp`, `/api/chat`, `/api/stt`, and `/api/tts`). Configure the following **server-only** variables in **Vercel → Project Settings → Environment Variables** *(no additional keys are required for the $0 Voice System)*:
 
 | Variable | Required? | Purpose | Scope |
 | :--- | :---: | :--- | :--- |
-| `GROQ_API_KEY` | Recommended | Primary sub-second LLM engine for `/api/chat` | Production, Preview, Dev (Secret) |
+| `GROQ_API_KEY` | Recommended | Primary sub-second LLM engine (`/api/chat`) & Whisper STT (`/api/stt`) | Production, Preview, Dev (Secret) |
 | `GROQ_MODEL` | Optional | Preferred Groq model override (auto-discovered if omitted) | Production, Preview, Dev |
-| `GEMINI_API_KEY` | **Required** | Powers Gemini Vision Food Scanner (`/api/scan`) & `/api/chat` backup | Production, Preview, Dev (Secret) |
+| `GEMINI_API_KEY` | **Required** | Powers Vision Scanner (`/api/scan`), Neural TTS (`/api/tts`), STT fallback (`/api/stt`) & `/api/chat` backup | Production, Preview, Dev (Secret) |
 | `GEMINI_MODEL` | Optional | Preferred Gemini chat model override for `/api/chat` | Production, Preview, Dev |
 | `GEMINI_VISION_MODEL` | Optional | Preferred Gemini Vision model override for `/api/scan` | Production, Preview, Dev |
 | `SUPABASE_URL` | **Required for MCP** | Supabase Project URL (`https://...supabase.co`) | Production, Preview, Dev |
@@ -563,6 +606,8 @@ NutriSense is pre-configured for **Vercel** via `vercel.json` (SPA rewrites + `6
 | `FITJOURNEY_AUTOMATION_TIMEZONE` | Optional | Default IANA timezone for email digests (default: `Asia/Dhaka`) | Production, Preview, Dev |
 
 > **Zero-Leak Security Rule:** Never prefix `GROQ_API_KEY`, `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, or `N8N_WEBHOOK_SECRET` with `VITE_` in Vercel. Always redeploy with Build Cache disabled after changing environment variables.
+
+> **Free-Tier Voice Quota & Cross-Platform Behavior:** `gemini-3.8-flash-lite-tts` free tier enforces project-level rate/daily quotas (`http_429`). If Neural TTS falls back on a given turn, **Android Chrome** (native Google `bn-BD` Speech Services) and **Windows 11 Microsoft Edge** (online Bangla neural voices, `1200ms` voice-load wait) continue speaking Bangla via browser TTS, while **macOS 12 and default desktop Chrome** without installed Bangla OS voices safely skip English speech, display clean Bangla captions, and automatically retry Neural TTS on the next turn.
 
 ---
 
