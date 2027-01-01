@@ -4,14 +4,17 @@ import {
   DEFAULT_VOICE_PREFS,
   classifyVoiceOverlayAction,
   detectSpeechLanguage,
+  findBestBrowserVoice,
   formatCaptionText,
   formatVoiceTimer,
   isLikelyWhisperHallucination,
   loadVoicePrefs,
   pickSupportedRecordingMimeType,
+  prepareSpokenSummary,
   sanitizeTextForSpeech,
   saveVoicePrefs,
   splitTextIntoSpeechChunks,
+  stripVoiceDisclaimers,
   summarizeForVoicePlayback,
 } from './voiceSpeech.js';
 
@@ -182,4 +185,79 @@ test('loadVoicePrefs and saveVoicePrefs enforce defaults and validate persisted 
   assert.equal(sanitized.voice, 'Kore');
   assert.equal(sanitized.ttsMode, 'neural');
   assert.equal(sanitized.speechRate, 1.0);
+});
+
+test('formatCaptionText inserts clean spacing around ≈/≤/≥, glued প্রায়, and Bangla/Latin kcal units', () => {
+  assert.equal(formatCaptionText('মোট≈৩২০kcal').normalize('NFC'), 'মোট প্রায় ৩২০ kcal'.normalize('NFC'));
+  assert.equal(
+    formatCaptionText('মোটপ্রায় ৩২০kcal').normalize('NFC'),
+    'মোট প্রায় ৩২০ kcal'.normalize('NFC')
+  );
+  assert.equal(formatCaptionText('খাবারপ্রায়').normalize('NFC'), 'খাবার প্রায়'.normalize('NFC'));
+  assert.equal(formatCaptionText('লক্ষ্য≤২,০০০kcal এবং প্রোটিন≥৬০g').normalize('NFC'), 'লক্ষ্য সর্বোচ্চ ২,০০০ kcal এবং প্রোটিন কমপক্ষে ৬০g'.normalize('NFC'));
+  assert.equal(formatCaptionText('Total≈320kcal  today'), 'Total about 320 kcal today');
+});
+
+test('findBestBrowserVoice strictly returns only Bangla voices for bn*/Bangla text and null when none exist', () => {
+  const macEnglishOnly = [
+    { name: 'Samantha', lang: 'en-US', default: true },
+    { name: 'Daniel', lang: 'en-GB', default: false },
+  ];
+  assert.equal(findBestBrowserVoice(macEnglishOnly, 'bn-BD'), null);
+  assert.equal(findBestBrowserVoice(macEnglishOnly, 'en-US', 'আপনার ২ গ্লাস পানি লগ হয়েছে।'), null);
+  assert.equal(findBestBrowserVoice(macEnglishOnly, 'en-US')?.name, 'Samantha');
+
+  const mixedBangla = [
+    { name: 'Samantha', lang: 'en-US', default: true },
+    { name: 'Google বাংলা', lang: 'bn-IN', default: false },
+    { name: 'Bangla Generic', lang: 'bn', default: false },
+    { name: 'Microsoft Nabanita', lang: 'bn-BD', default: false },
+  ];
+  // Priority: bn-BD > bn-IN > bn* > name includes bangla/bengali
+  assert.equal(findBestBrowserVoice(mixedBangla, 'bn-BD')?.name, 'Microsoft Nabanita');
+  assert.equal(
+    findBestBrowserVoice(
+      mixedBangla.filter((v) => v.lang !== 'bn-BD'),
+      'bn-BD'
+    )?.name,
+    'Google বাংলা'
+  );
+  assert.equal(
+    findBestBrowserVoice([{ name: 'Custom Bengali Voice', lang: 'und' }], 'bn-BD')?.name,
+    'Custom Bengali Voice'
+  );
+});
+
+test('prepareSpokenSummary strips Bangla/English disclaimers and truncates cleanly to <= 220 chars', () => {
+  const longBanglaMeal = [
+    'আজকের ডিনারে ১৮০ গ্রাম গ্রিলড রুই মাছ, ১ কাপ ভাত এবং মিশ্র সবজি খেতে পারেন।',
+    'এতে মোট≈৪৮০kcal, ৩৮ গ্রাম প্রোটিন এবং ৪৫ গ্রাম কার্বোহাইড্রেট আছে।',
+    'রাত ৯টার আগে খাওয়া শেষ করলে হজম ও ঘুম অনেক ভালো হবে এবং সকালের এনার্জি বাড়বে।',
+    'দ্রষ্টব্য: এটি সাধারণ পুষ্টি পরামর্শ, কোনো চিকিৎসা পরামর্শ নয়। আপনার কোনো শারীরিক সমস্যা থাকলে অবশ্যই ডাক্তারের পরামর্শ নিন।',
+  ].join('\n');
+
+  const withoutDisc = stripVoiceDisclaimers(longBanglaMeal);
+  assert.doesNotMatch(withoutDisc, /দ্রষ্টব্য/);
+
+  const summaryBn = prepareSpokenSummary(longBanglaMeal, { maxChars: 220, maxSentences: 2 });
+  assert.ok(summaryBn.length > 20);
+  assert.ok(summaryBn.length <= 220, `Expected <= 220 chars, got ${summaryBn.length}: ${summaryBn}`);
+  assert.doesNotMatch(summaryBn, /দ্রষ্টব্য/);
+  assert.doesNotMatch(summaryBn, /চিকিৎসা পরামর্শ/);
+  assert.ok(
+    summaryBn.normalize('NFC').includes('মোট প্রায় ৪৮০ kcal'.normalize('NFC')),
+    `Expected spaced approximation in summary: ${summaryBn}`
+  );
+
+  const longEnglishWithNote =
+    'For dinner, eat 180g grilled chicken with 150g brown rice and steamed broccoli for balanced macros. ' +
+    'This gives about 490 kcal and 46g protein while keeping saturated fat low for heart health. ' +
+    'Drink a full glass of water thirty minutes before your meal to support steady digestion and satiety. ' +
+    'Disclaimer: This is general nutrition information and not medical advice. Consult a physician.';
+
+  const summaryEn = prepareSpokenSummary(longEnglishWithNote, { maxChars: 220, maxSentences: 2 });
+  assert.ok(summaryEn.length > 20);
+  assert.ok(summaryEn.length <= 220, `Expected <= 220 chars, got ${summaryEn.length}: ${summaryEn}`);
+  assert.doesNotMatch(summaryEn, /disclaimer/i);
+  assert.doesNotMatch(summaryEn, /medical advice/i);
 });

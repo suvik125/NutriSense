@@ -54,9 +54,28 @@ function unescapeLiteralControlSequences(raw = '') {
 
 function normalizeMathSymbols(text, isBangla) {
   let out = String(text || '');
-  out = out.replace(/≈\s*/g, isBangla ? 'প্রায় ' : 'about ');
-  out = out.replace(/≤\s*/g, isBangla ? 'সর্বোচ্চ ' : 'up to ');
-  out = out.replace(/≥\s*/g, isBangla ? 'কমপক্ষে ' : 'at least ');
+  const approxWord = isBangla ? 'প্রায়' : 'about';
+  const lteWord = isBangla ? 'সর্বোচ্চ' : 'up to';
+  const gteWord = isBangla ? 'কমপক্ষে' : 'at least';
+
+  // Insert single spaces around symbol replacements without collapsing newlines
+  out = out.replace(/[ \t]*≈[ \t]*/g, ` ${approxWord} `);
+  out = out.replace(/[ \t]*≤[ \t]*/g, ` ${lteWord} `);
+  out = out.replace(/[ \t]*≥[ \t]*/g, ` ${gteWord} `);
+
+  // Separate already-glued Bangla approximations like "মোটপ্রায়" or "খাবারপ্রায়"
+  if (isBangla) {
+    out = out.replace(/(?<!অভি)(?<=[A-Za-z0-9\u0980-\u09FF])(প্রায়|প্রায়)/g, ' $1');
+    out = out.replace(/(প্রায়|প্রায়)(?=[0-9\u09E6-\u09EF])/g, '$1 ');
+  }
+
+  // Insert a clean space between Latin/Bangla digits and common nutrition units (e.g. ৩২০kcal -> ৩২০ kcal)
+  out = out.replace(/([0-9\u09E6-\u09EF])(kcal|cal|mg|ml|kg)\b/gi, '$1 $2');
+
+  // Avoid unwanted space right after opening brackets or right before closing punctuation
+  out = out.replace(/([(\[{“"‘'])[ \t]+/g, '$1');
+  out = out.replace(/[ \t]+([)\]}”"’'.,!?;:।])/g, '$1');
+  out = out.replace(/[ \t]{2,}/g, ' ');
   return out;
 }
 
@@ -127,16 +146,70 @@ export function formatCaptionText(rawText = '') {
   return lines.join('\n').trim();
 }
 
+const DISCLAIMER_LINE_RE =
+  /^\s*(?:[*_>#•\-–—]+\s*)?(?:দ্রষ্টব্য|বিঃ\s*দ্রঃ|বি\.\s*দ্র\.?|নোট|সতর্কতা|medical\s+disclaimer|disclaimer|please\s+note|note)\s*[:：\-—]/i;
+
+const INLINE_DISCLAIMER_AFTER_TERM_RE =
+  /([.!?।])\s*(?:দ্রষ্টব্য|বিঃ\s*দ্রঃ|বি\.\s*দ্র\.?|medical\s+disclaimer|disclaimer|please\s+note)\s*[:：\-—][\s\S]*$/i;
+
+const STANDALONE_DISCLAIMER_RE =
+  /^\s*(?:দ্রষ্টব্য|বিঃ\s*দ্রঃ|বি\.\s*দ্র\.?|medical\s+disclaimer|disclaimer|please\s+note)\s*[:：\-—][\s\S]*$/i;
+
 /**
- * Keeps spoken TTS concise (2-4 natural spoken sentences, under maxWords) so long profile
- * or fast-path summaries stay crisp in Voice Mode while full text remains scrollable in captions.
+ * Strips trailing nutrition/medical disclaimers (e.g. `দ্রষ্টব্য:`, `বিঃদ্রঃ`, `Disclaimer:`, `Note:`)
+ * from spoken TTS payloads while leaving the full on-screen caption intact.
  */
-export function summarizeForVoicePlayback(text = '', { maxWords = 70, maxSentences = 4 } = {}) {
+export function stripVoiceDisclaimers(rawText = '') {
+  const unescaped = unescapeLiteralControlSequences(rawText);
+  if (!unescaped.trim()) return '';
+
+  const lines = unescaped.split('\n');
+  const kept = [];
+  for (const line of lines) {
+    if (DISCLAIMER_LINE_RE.test(line)) {
+      break;
+    }
+    kept.push(line);
+  }
+
+  let out = kept.join('\n');
+  out = out.replace(INLINE_DISCLAIMER_AFTER_TERM_RE, '$1');
+  out = out.replace(STANDALONE_DISCLAIMER_RE, '');
+  return out.trim();
+}
+
+function truncateTextToMaxChars(text, maxChars) {
+  const cleaned = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || !maxChars || cleaned.length <= maxChars) return cleaned;
+
+  const isBangla = /[\u0980-\u09FF]/.test(cleaned);
+  const terminator = isBangla ? '।' : '.';
+  const budget = Math.max(16, maxChars - 1);
+  const slice = cleaned.slice(0, budget);
+  const lastSpace = slice.lastIndexOf(' ');
+  const base = (lastSpace > budget * 0.45 ? slice.slice(0, lastSpace) : slice)
+    .replace(/[,;:\-–—\s]+$/, '')
+    .trim();
+
+  if (!base) return cleaned.slice(0, maxChars).trim();
+  return /[.!?।]$/.test(base) ? base : `${base}${terminator}`;
+}
+
+/**
+ * Keeps spoken TTS concise (capped by sentences, words, and optional maxChars) so long profile
+ * or meal breakdown replies synthesize rapidly in a single TTS request while full text stays in captions.
+ */
+export function summarizeForVoicePlayback(
+  text = '',
+  { maxWords = 70, maxSentences = 4, maxChars = 0 } = {}
+) {
   const cleaned = String(text || '').replace(/\s+/g, ' ').trim();
   if (!cleaned) return '';
 
   const words = cleaned.split(/\s+/);
-  if (words.length <= maxWords) {
+  const withinWordCap = words.length <= maxWords;
+  const withinCharCap = !maxChars || cleaned.length <= maxChars;
+  if (withinWordCap && withinCharCap) {
     return cleaned;
   }
 
@@ -147,29 +220,58 @@ export function summarizeForVoicePlayback(text = '', { maxWords = 70, maxSentenc
 
   const selected = [];
   let wordCount = 0;
+  let charCount = 0;
 
   for (const sentence of sentences) {
     const sWords = sentence.split(/\s+/).length;
+    const nextCharCount = charCount === 0 ? sentence.length : charCount + 1 + sentence.length;
     if (selected.length >= maxSentences) break;
     if (selected.length > 0 && wordCount + sWords > maxWords) break;
+    if (maxChars > 0 && nextCharCount > maxChars) {
+      if (selected.length === 0) {
+        return truncateTextToMaxChars(sentence, maxChars);
+      }
+      break;
+    }
     selected.push(sentence);
     wordCount += sWords;
+    charCount = nextCharCount;
     if (wordCount >= maxWords) break;
   }
 
   if (selected.length > 0) {
     const joined = selected.join(' ').trim();
-    if (joined.split(/\s+/).length <= maxWords + 8) {
+    if (joined.split(/\s+/).length <= maxWords + 8 && (!maxChars || joined.length <= maxChars)) {
       return joined;
+    }
+    if (maxChars > 0 && joined.length > maxChars) {
+      return truncateTextToMaxChars(joined, maxChars);
     }
   }
 
   // Fallback word-level trim ending cleanly without cutting a word in half
   const trimmedWords = words.slice(0, maxWords).join(' ').replace(/[,;:\-]+$/, '').trim();
   const isBangla = /[\u0980-\u09FF]/.test(trimmedWords);
-  return /[.!?।]$/.test(trimmedWords)
+  const ended = /[.!?।]$/.test(trimmedWords)
     ? trimmedWords
     : `${trimmedWords}${isBangla ? '।' : '.'}`;
+  return maxChars > 0 && ended.length > maxChars ? truncateTextToMaxChars(ended, maxChars) : ended;
+}
+
+/**
+ * Prepares a single-request spoken TTS payload: strips disclaimers, sanitizes Markdown/symbols,
+ * and caps the spoken summary to the first `maxSentences` sentences and `<= maxChars` characters.
+ */
+export function prepareSpokenSummary(rawText = '', { maxChars = 220, maxSentences = 2 } = {}) {
+  const withoutDisclaimer = stripVoiceDisclaimers(rawText);
+  if (!withoutDisclaimer) return '';
+  const sanitized = sanitizeTextForSpeech(withoutDisclaimer, { concise: false });
+  if (!sanitized) return '';
+  return summarizeForVoicePlayback(sanitized, {
+    maxWords: 60,
+    maxSentences,
+    maxChars,
+  });
 }
 
 /**
@@ -251,6 +353,49 @@ export function detectSpeechLanguage(text = '', preferredLang = 'auto') {
     return preferredLang;
   }
   return 'en-US';
+}
+
+/**
+ * Selects the best browser SpeechSynthesisVoice for a target language.
+ * CRITICAL: For Bangla (`bn*` or text containing Bengali script \u0980-\u09FF), returns ONLY a true
+ * Bangla voice (`bn-BD` > `bn-IN` > `bn*` > name includes `bangla`/`bengali`), and returns `null`
+ * otherwise — NEVER falling back to an English/system voice that spells out Unicode codepoint names.
+ */
+export function findBestBrowserVoice(voices = [], langCode = 'en-US', text = '') {
+  const list = Array.isArray(voices) ? voices.filter(Boolean) : [];
+  if (list.length === 0) return null;
+
+  const normalizedLang = String(langCode || '').trim().toLowerCase().replace(/_/g, '-');
+  const isBangla = normalizedLang.startsWith('bn') || /[\u0980-\u09FF]/.test(String(text || ''));
+
+  const normVoiceLang = (v) => String(v?.lang || '').trim().toLowerCase().replace(/_/g, '-');
+  const normVoiceName = (v) => String(v?.name || '').trim().toLowerCase();
+
+  if (isBangla) {
+    const bnBd = list.find((v) => normVoiceLang(v) === 'bn-bd');
+    if (bnBd) return bnBd;
+
+    const bnIn = list.find((v) => normVoiceLang(v) === 'bn-in');
+    if (bnIn) return bnIn;
+
+    const bnAny = list.find((v) => /^bn(?:-|$)/.test(normVoiceLang(v)));
+    if (bnAny) return bnAny;
+
+    const bnByName = list.find((v) => {
+      const name = normVoiceName(v);
+      return name.includes('bangla') || name.includes('bengali');
+    });
+    return bnByName || null;
+  }
+
+  const targetPrefix = normalizedLang.split('-')[0] || 'en';
+  const exact = normalizedLang ? list.find((v) => normVoiceLang(v) === normalizedLang) : null;
+  if (exact) return exact;
+
+  const prefixMatch = list.find((v) => normVoiceLang(v).startsWith(`${targetPrefix}-`) || normVoiceLang(v) === targetPrefix);
+  if (prefixMatch) return prefixMatch;
+
+  return list.find((v) => v.default) || list[0] || null;
 }
 
 /**

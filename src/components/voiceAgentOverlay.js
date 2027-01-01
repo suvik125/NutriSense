@@ -693,6 +693,7 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
 
   clearNoiseResumeTimer();
   hasConversationStarted = true;
+  activeTtsProvider = '';
   statusHintText = '';
   lastUserCaption = trimmed;
   lastAssistantCaption = '';
@@ -737,12 +738,15 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
   agentState = 'SPEAKING';
   syncOverlayUI();
 
-  await speakAssistantReply(replyText, {
+  const speakRes = await speakAssistantReply(replyText, {
     turnId,
     prefs: voicePrefs,
-    onProvider: (provider) => {
+    onProvider: (provider, reason) => {
       if (turnId !== getActiveTurnId()) return;
       activeTtsProvider = provider;
+      if (reason === 'no_bangla_browser_voice') {
+        statusHintText = 'No Bangla voice on this device — retrying Neural next turn';
+      }
       syncOverlayUI();
     },
     onAmplitude: (level) => {
@@ -758,6 +762,14 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
   // Auto-close smoothly after confirmation speech for visual modals / PDF print views
   if (actionRouting.behavior === 'auto_close_after_speech') {
     closeVoiceAgent();
+    return;
+  }
+
+  // If Bangla browser TTS was skipped, keep caption & hint cleanly visible in IDLE
+  if (speakRes?.reason === 'no_bangla_browser_voice') {
+    statusHintText = speakRes.statusHint || 'No Bangla voice on this device — retrying Neural next turn';
+    agentState = 'IDLE';
+    syncOverlayUI();
     return;
   }
 

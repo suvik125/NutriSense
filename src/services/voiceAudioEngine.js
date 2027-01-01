@@ -6,10 +6,10 @@
 
 import {
   detectSpeechLanguage,
+  findBestBrowserVoice,
   isLikelyWhisperHallucination,
   pickSupportedRecordingMimeType,
-  sanitizeTextForSpeech,
-  splitTextIntoSpeechChunks,
+  prepareSpokenSummary,
 } from '../utils/voiceSpeech.js';
 
 const MAX_RECORDING_MS = 60 * 1000;
@@ -17,6 +17,9 @@ const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 const SILENT_WAV_DATA_URI =
   'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
 const TTS_CACHE_MAX_ENTRIES = 16;
+const TTS_ABORT_COOLDOWN_MS = 2500;
+const VOICES_WAIT_TIMEOUT_MS = 250;
+const NO_BANGLA_VOICE_HINT = 'No Bangla voice on this device — retrying Neural next turn';
 
 let activeTurnId = 0;
 let inlineCaptureActive = false;
@@ -28,6 +31,10 @@ let sharedAudioUrl = '';
 
 const activeAbortControllers = new Set();
 const ttsMemoryCache = new Map(); // key -> { audioBase64, mimeType }
+
+// Strict max concurrency = 1 for /api/tts + cooldown timestamp after aborting an in-flight call
+let activeTtsFetchController = null;
+let lastTtsAbortedAt = 0;
 
 let activeRecorder = null;
 let activeStream = null;
@@ -67,6 +74,15 @@ export function createTurnAbortController() {
 }
 
 export function abortAllInFlightRequests() {
+  if (activeTtsFetchController) {
+    lastTtsAbortedAt = Date.now();
+    try {
+      activeTtsFetchController.abort();
+    } catch {
+      // Ignore abort errors
+    }
+    activeTtsFetchController = null;
+  }
   for (const ctrl of activeAbortControllers) {
     try {
       ctrl.abort();
@@ -608,8 +624,34 @@ function setCachedTtsChunk(key, value) {
   }
 }
 
-async function fetchNeuralTtsChunk({ text, language, voice, signal }) {
-  const cacheKey = text.length <= 120 ? `${voice}|${language}|${text}` : '';
+function waitWithAbortSignal(ms, signal) {
+  if (ms <= 0) return Promise.resolve(true);
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        signal?.removeEventListener?.('abort', onAbort);
+      } catch {
+        // ignore
+      }
+      resolve(ok);
+    };
+    const onAbort = () => done(false);
+    const timer = setTimeout(() => done(true), ms);
+    try {
+      signal?.addEventListener?.('abort', onAbort, { once: true });
+    } catch {
+      // ignore
+    }
+  });
+}
+
+async function fetchNeuralTtsSingle({ text, language, voice, signal, turnId }) {
+  const cacheKey = text.length <= 220 ? `${voice}|${language}|${text}` : '';
   if (cacheKey) {
     const cached = getCachedTtsChunk(cacheKey);
     if (cached) {
@@ -617,12 +659,57 @@ async function fetchNeuralTtsChunk({ text, language, voice, signal }) {
     }
   }
 
+  // Enforce strict max concurrency = 1 for /api/tts
+  if (activeTtsFetchController) {
+    lastTtsAbortedAt = Date.now();
+    try {
+      activeTtsFetchController.abort();
+    } catch {
+      // ignore
+    }
+    activeTtsFetchController = null;
+  }
+
+  // Brief 2.5s cooldown after aborting an in-flight /api/tts request to avoid overlapping upstream hangs
+  if (lastTtsAbortedAt > 0) {
+    const elapsedSinceAbort = Date.now() - lastTtsAbortedAt;
+    if (elapsedSinceAbort < TTS_ABORT_COOLDOWN_MS) {
+      const waited = await waitWithAbortSignal(TTS_ABORT_COOLDOWN_MS - elapsedSinceAbort, signal);
+      if (!waited || turnId !== activeTurnId) {
+        return { ok: false, aborted: true };
+      }
+    }
+  }
+
+  if (signal?.aborted || turnId !== activeTurnId) {
+    return { ok: false, aborted: true };
+  }
+
+  const ttsController = new AbortController();
+  activeTtsFetchController = ttsController;
+
+  const onParentAbort = () => {
+    if (activeTtsFetchController === ttsController) {
+      lastTtsAbortedAt = Date.now();
+    }
+    try {
+      ttsController.abort();
+    } catch {
+      // ignore
+    }
+  };
+  try {
+    signal?.addEventListener?.('abort', onParentAbort, { once: true });
+  } catch {
+    // ignore
+  }
+
   try {
     const res = await fetch('/api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, language, voice }),
-      signal,
+      signal: ttsController.signal,
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.ok && data?.audioBase64) {
@@ -639,12 +726,25 @@ async function fetchNeuralTtsChunk({ text, language, voice, signal }) {
       ok: false,
       fallback: 'browser',
       reason: data?.reason || 'tts_unavailable',
+      stage: data?.stage,
+      elapsedMs: data?.elapsedMs,
+      upstreamStatus: data?.upstreamStatus,
     };
   } catch (err) {
-    if (err?.name === 'AbortError') {
+    if (err?.name === 'AbortError' || ttsController.signal.aborted || signal?.aborted) {
+      lastTtsAbortedAt = Date.now();
       return { ok: false, aborted: true };
     }
     return { ok: false, fallback: 'browser', reason: 'network_error' };
+  } finally {
+    if (activeTtsFetchController === ttsController) {
+      activeTtsFetchController = null;
+    }
+    try {
+      signal?.removeEventListener?.('abort', onParentAbort);
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -727,33 +827,81 @@ function playWavBase64({ audioBase64, mimeType, speechRate = 1.0, turnId, onAmpl
   });
 }
 
-function selectBestBrowserVoice(language) {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
-  const voices = window.speechSynthesis.getVoices?.() || [];
-  if (voices.length === 0) return null;
+function waitForBrowserVoices(timeoutMs = VOICES_WAIT_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      resolve([]);
+      return;
+    }
+    const synth = window.speechSynthesis;
+    const initial = synth.getVoices?.() || [];
+    if (initial.length > 0) {
+      resolve(initial);
+      return;
+    }
 
-  const targetPrefix = language === 'bn-BD' ? 'bn' : 'en';
-  const exact = voices.find((v) => String(v.lang || '').toLowerCase() === language.toLowerCase());
-  if (exact) return exact;
+    let settled = false;
+    let timer = 0;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      try {
+        synth.removeEventListener?.('voiceschanged', onVoicesChanged);
+      } catch {
+        // ignore
+      }
+      resolve(synth.getVoices?.() || []);
+    };
+    const onVoicesChanged = () => {
+      const loaded = synth.getVoices?.() || [];
+      if (loaded.length > 0) {
+        finish();
+      }
+    };
 
-  const langMatch = voices.find((v) =>
-    String(v.lang || '')
-      .toLowerCase()
-      .startsWith(targetPrefix)
-  );
-  if (langMatch) return langMatch;
-
-  return voices.find((v) => v.default) || voices[0] || null;
+    try {
+      synth.addEventListener?.('voiceschanged', onVoicesChanged);
+    } catch {
+      // ignore
+    }
+    timer = setTimeout(finish, timeoutMs);
+  });
 }
 
-function speakChunkWithBrowserSynthesis({ text, language, speechRate = 1.0, turnId, onAmplitude }) {
+async function speakWithBrowserSynthesis({ text, language, speechRate = 1.0, turnId, onAmplitude }) {
+  if (turnId !== activeTurnId) {
+    return { cancelled: true };
+  }
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return { ok: false, error: 'speech_synthesis_unavailable' };
+  }
+
+  const voices = await waitForBrowserVoices(VOICES_WAIT_TIMEOUT_MS);
+  if (turnId !== activeTurnId) {
+    return { cancelled: true };
+  }
+
+  const chosenVoice = findBestBrowserVoice(voices, language, text);
+  const needsBangla =
+    String(language || '')
+      .trim()
+      .toLowerCase()
+      .startsWith('bn') || /[\u0980-\u09FF]/.test(String(text || ''));
+
+  // Never let macOS/Chrome English voices spell out Bangla Unicode character names
+  if (needsBangla && !chosenVoice) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: 'no_bangla_browser_voice',
+      statusHint: NO_BANGLA_VOICE_HINT,
+    };
+  }
+
   return new Promise((resolve) => {
     if (turnId !== activeTurnId) {
       resolve({ cancelled: true });
-      return;
-    }
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      resolve({ ok: false, error: 'speech_synthesis_unavailable' });
       return;
     }
 
@@ -764,9 +912,8 @@ function speakChunkWithBrowserSynthesis({ text, language, speechRate = 1.0, turn
     }
 
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = language || 'en-US';
+    utterance.lang = chosenVoice?.lang || language || 'en-US';
     utterance.rate = Math.max(0.8, Math.min(1.3, Number(speechRate) || 1.0));
-    const chosenVoice = selectBestBrowserVoice(language);
     if (chosenVoice) {
       utterance.voice = chosenVoice;
     }
@@ -827,27 +974,23 @@ function speakChunkWithBrowserSynthesis({ text, language, speechRate = 1.0, turn
 }
 
 /**
- * Speaks a NutriSense reply using sentence-chunked pipelining.
- * Uses Gemini Neural TTS (/api/tts) by default and automatically falls back to browser speechSynthesis
- * if quota is hit, network fails, or the user selects Fast Browser mode.
+ * Speaks a concise NutriSense reply (disclaimer-stripped, <= 220 chars / first 2 sentences)
+ * via a single serialized /api/tts request (max concurrency = 1, zero parallel prefetching).
+ * Falls back cleanly to browser speechSynthesis for the current turn only (never mutating saved prefs),
+ * and skips Bangla browser synthesis when no Bangla voice exists on the device.
  */
 export async function speakAssistantReply(rawText, { turnId, prefs = {}, onProvider, onAmplitude } = {}) {
-  const sanitized = sanitizeTextForSpeech(rawText, {
-    concise: true,
-    maxWords: 70,
-    maxSentences: 4,
+  const spokenText = prepareSpokenSummary(rawText, {
+    maxChars: 220,
+    maxSentences: 2,
   });
-  if (!sanitized || turnId !== activeTurnId) {
+  if (!spokenText || turnId !== activeTurnId) {
     return { ok: true, provider: 'none' };
   }
 
-  const language = detectSpeechLanguage(sanitized, prefs.language || 'auto');
+  const language = detectSpeechLanguage(spokenText, prefs.language || 'auto');
   const voice = prefs.voice || 'Kore';
   const speechRate = Number(prefs.speechRate) || 1.0;
-  const chunks = splitTextIntoSpeechChunks(sanitized, 210);
-  if (chunks.length === 0) {
-    return { ok: true, provider: 'none' };
-  }
 
   let useBrowserFallback = prefs.ttsMode === 'browser';
   let activeProvider = useBrowserFallback ? 'browser' : 'neural';
@@ -856,78 +999,65 @@ export async function speakAssistantReply(rawText, { turnId, prefs = {}, onProvi
   const { controller, release } = createTurnAbortController();
 
   try {
-    let prefetchedPromise = null;
+    if (!useBrowserFallback) {
+      const ttsRes = await fetchNeuralTtsSingle({
+        text: spokenText,
+        language,
+        voice,
+        signal: controller.signal,
+        turnId,
+      });
 
-    for (let i = 0; i < chunks.length; i += 1) {
-      if (turnId !== activeTurnId) {
+      if (turnId !== activeTurnId || ttsRes?.aborted) {
         return { ok: false, cancelled: true };
       }
 
-      const chunk = chunks[i];
-
-      if (!useBrowserFallback) {
-        const currentFetch =
-          prefetchedPromise ||
-          fetchNeuralTtsChunk({
-            text: chunk,
-            language,
-            voice,
-            signal: controller.signal,
-          });
-        prefetchedPromise = null;
-
-        // Pipeline pre-fetch of next sentence while awaiting/playing current sentence
-        if (i + 1 < chunks.length) {
-          prefetchedPromise = fetchNeuralTtsChunk({
-            text: chunks[i + 1],
-            language,
-            voice,
-            signal: controller.signal,
-          });
-        }
-
-        const ttsRes = await currentFetch;
-        if (turnId !== activeTurnId || ttsRes?.aborted) {
+      if (ttsRes?.ok && ttsRes.audioBase64) {
+        const playRes = await playWavBase64({
+          audioBase64: ttsRes.audioBase64,
+          mimeType: ttsRes.mimeType,
+          speechRate,
+          turnId,
+          onAmplitude,
+        });
+        if (turnId !== activeTurnId || playRes?.cancelled) {
           return { ok: false, cancelled: true };
         }
-
-        if (ttsRes?.ok && ttsRes.audioBase64) {
-          const playRes = await playWavBase64({
-            audioBase64: ttsRes.audioBase64,
-            mimeType: ttsRes.mimeType,
-            speechRate,
-            turnId,
-            onAmplitude,
-          });
-          if (turnId !== activeTurnId || playRes?.cancelled) {
-            return { ok: false, cancelled: true };
-          }
-          if (playRes?.ok) {
-            continue;
-          }
+        if (playRes?.ok) {
+          return { ok: true, provider: 'neural' };
         }
-
-        // Seamless automatic fallback to browser TTS for this & remaining chunks
-        useBrowserFallback = true;
-        prefetchedPromise = null;
-        activeProvider = 'browser-fallback';
-        onProvider?.(activeProvider, ttsRes?.reason || 'fallback');
       }
 
-      if (turnId !== activeTurnId) {
-        return { ok: false, cancelled: true };
-      }
+      // Temporary fallback for this turn ONLY (never overwrites saved Neural preference)
+      useBrowserFallback = true;
+      activeProvider = 'browser-fallback';
+      onProvider?.(activeProvider, ttsRes?.reason || 'fallback');
+    }
 
-      const synthRes = await speakChunkWithBrowserSynthesis({
-        text: chunk,
-        language,
-        speechRate,
-        turnId,
-        onAmplitude,
-      });
-      if (turnId !== activeTurnId || synthRes?.cancelled) {
-        return { ok: false, cancelled: true };
-      }
+    if (turnId !== activeTurnId) {
+      return { ok: false, cancelled: true };
+    }
+
+    const synthRes = await speakWithBrowserSynthesis({
+      text: spokenText,
+      language,
+      speechRate,
+      turnId,
+      onAmplitude,
+    });
+    if (turnId !== activeTurnId || synthRes?.cancelled) {
+      return { ok: false, cancelled: true };
+    }
+
+    if (synthRes?.reason === 'no_bangla_browser_voice') {
+      activeProvider = 'caption-only';
+      onProvider?.(activeProvider, 'no_bangla_browser_voice');
+      return {
+        ok: true,
+        provider: activeProvider,
+        reason: 'no_bangla_browser_voice',
+        statusHint: NO_BANGLA_VOICE_HINT,
+      };
     }
 
     return { ok: true, provider: activeProvider };
