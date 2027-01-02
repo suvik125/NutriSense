@@ -17,7 +17,16 @@ import {
   stripVoiceDisclaimers,
   summarizeForVoicePlayback,
 } from './voiceSpeech.js';
-import { ensureWavBase64, hasRiffWavHeader, parsePcmSampleRate } from '../../api/tts.js';
+import ttsHandler, {
+  buildAzureSsml,
+  ensureWavBase64,
+  escapeXml,
+  hasRiffWavHeader,
+  isValidAzureRegion,
+  parsePcmSampleRate,
+  redactSecrets,
+  selectAzureVoice,
+} from '../../api/tts.js';
 import { evaluateWhisperSegments } from '../../api/stt.js';
 
 function createMemoryStorage() {
@@ -351,3 +360,313 @@ test('evaluateWhisperSegments tolerates valid Bangla desktop speech while still 
   );
   assert.equal(latinNoisySilence.filtered, true);
 });
+
+test('api/tts.js Azure SSML helpers escape XML, validate regions, map Bangla/English voices, and redact secrets', () => {
+  assert.equal(
+    escapeXml(`Eat <180g> & "2 eggs" 'today'\u0007`),
+    'Eat &lt;180g&gt; &amp; &quot;2 eggs&quot; &apos;today&apos;'
+  );
+
+  assert.equal(isValidAzureRegion('southeastasia'), true);
+  assert.equal(isValidAzureRegion('eastus2'), true);
+  assert.equal(isValidAzureRegion('eastus.evil.com/path'), false);
+  assert.equal(isValidAzureRegion(''), false);
+
+  assert.deepEqual(selectAzureVoice('আপনার ২ গ্লাস পানি লগ হয়েছে।', 'en-US', 'Kore'), {
+    xmlLang: 'bn-BD',
+    voiceName: 'bn-BD-NabanitaNeural',
+  });
+  assert.deepEqual(selectAzureVoice('আপনার ২ গ্লাস পানি লগ হয়েছে।', 'bn-BD', 'Puck'), {
+    xmlLang: 'bn-BD',
+    voiceName: 'bn-BD-PradeepNeural',
+  });
+  assert.deepEqual(selectAzureVoice('Logged 2 glasses of water.', 'en-US', 'Zephyr'), {
+    xmlLang: 'en-US',
+    voiceName: 'en-US-JennyNeural',
+  });
+  assert.deepEqual(selectAzureVoice('Logged 2 glasses of water.', 'en-US', 'Fenrir'), {
+    xmlLang: 'en-US',
+    voiceName: 'en-US-GuyNeural',
+  });
+
+  const ssml = buildAzureSsml({
+    text: 'আজকে <২০০> & "প্রোটিন"',
+    language: 'bn-BD',
+    voice: 'Kore',
+  });
+  assert.match(ssml, /<voice xml:lang='bn-BD' name='bn-BD-NabanitaNeural'>/);
+  assert.match(ssml, /&lt;২০০&gt; &amp; &quot;প্রোটিন&quot;/);
+  assert.doesNotMatch(ssml, /<২০০>/);
+
+  const redacted = redactSecrets(
+    'Failed with AIzaSyTestKey1234567890123456 and myAzureSecretKey99887766',
+    ['myAzureSecretKey99887766']
+  );
+  assert.doesNotMatch(redacted, /AIzaSyTestKey/);
+  assert.doesNotMatch(redacted, /myAzureSecretKey99887766/);
+});
+
+function createMockReqRes(body, ip = '10.0.0.1') {
+  const headers = {};
+  let statusCode = 200;
+  let jsonBody = null;
+  const req = {
+    method: 'POST',
+    headers: { 'x-forwarded-for': ip },
+    body,
+  };
+  const res = {
+    writableEnded: false,
+    setHeader(k, v) {
+      headers[k.toLowerCase()] = v;
+    },
+    on() {},
+    off() {},
+    status(code) {
+      statusCode = code;
+      return this;
+    },
+    json(payload) {
+      jsonBody = payload;
+      this.writableEnded = true;
+      return this;
+    },
+  };
+  return {
+    req,
+    res,
+    getResult: () => ({ statusCode, jsonBody, headers }),
+  };
+}
+
+function makeTinyValidWavBase64() {
+  const wrapped = ensureWavBase64(Buffer.alloc(64, 0x22).toString('base64'), 'audio/L16;rate=24000');
+  return wrapped.data;
+}
+
+async function withMockedTtsEnv(envOverrides, mockFetch, fn) {
+  const prevEnv = {
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    GEMINI_API_KEY_BACKUP: process.env.GEMINI_API_KEY_BACKUP,
+    AZURE_SPEECH_KEY: process.env.AZURE_SPEECH_KEY,
+    AZURE_SPEECH_REGION: process.env.AZURE_SPEECH_REGION,
+  };
+  const prevFetch = globalThis.fetch;
+
+  for (const [k, v] of Object.entries(envOverrides)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  globalThis.fetch = mockFetch;
+
+  try {
+    return await fn();
+  } finally {
+    globalThis.fetch = prevFetch;
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+test('api/tts.js multi-tier waterfall: Tier 1 429 -> Tier 2 flash-tts -> Tier 3 backup key -> Tier 4 Azure F0 -> Tier 5 browser fallback', async () => {
+  const validWav = makeTinyValidWavBase64();
+  const fakeMp3 = Buffer.alloc(256, 0x49);
+
+  // Case 1: Tier 1 hits 429 -> Tier 2 (gemini-3.8-flash-tts) rescues on same key
+  {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, body: JSON.parse(opts.body), key: opts.headers['x-goog-api-key'] });
+      if (calls.length === 1) {
+        return { ok: false, status: 429, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ output_audio: { data: validWav, mime_type: 'audio/wav' } }),
+      };
+    };
+
+    const { req, res, getResult } = createMockReqRes(
+      { text: 'আপনার ২ গ্লাস পানি লগ হয়েছে।', language: 'bn-BD', voice: 'Kore' },
+      '10.1.0.1'
+    );
+    await withMockedTtsEnv(
+      {
+        GEMINI_API_KEY: 'AIzaSyPrimaryKeyForTtsTest123456',
+        GEMINI_API_KEY_BACKUP: undefined,
+        AZURE_SPEECH_KEY: undefined,
+        AZURE_SPEECH_REGION: undefined,
+      },
+      mockFetch,
+      () => ttsHandler(req, res)
+    );
+    const { statusCode, jsonBody } = getResult();
+    assert.equal(statusCode, 200);
+    assert.equal(jsonBody.ok, true);
+    assert.equal(jsonBody.stage, 'interactions_tier2');
+    assert.equal(jsonBody.provider, 'gemini:gemini-3.8-flash-tts');
+    assert.equal(jsonBody.mimeType, 'audio/wav');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].body.model, 'gemini-3.8-flash-lite-tts');
+    assert.equal(calls[1].body.model, 'gemini-3.8-flash-tts');
+  }
+
+  // Case 2: Tiers 1 & 2 hit 429 -> Tier 3 (GEMINI_API_KEY_BACKUP) rescues on flash-lite-tts
+  {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, body: JSON.parse(opts.body), key: opts.headers['x-goog-api-key'] });
+      if (calls.length <= 2) {
+        return { ok: false, status: 429, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ output_audio: { data: validWav, mime_type: 'audio/wav' } }),
+      };
+    };
+
+    const { req, res, getResult } = createMockReqRes(
+      { text: 'আজকের ক্যালরি লক্ষ্য ২,০০০।', language: 'bn-BD', voice: 'Kore' },
+      '10.1.0.2'
+    );
+    await withMockedTtsEnv(
+      {
+        GEMINI_API_KEY: 'AIzaSyPrimaryKeyForTtsTest123456',
+        GEMINI_API_KEY_BACKUP: 'AIzaSyBackupKeyForTtsTest6543210',
+        AZURE_SPEECH_KEY: undefined,
+        AZURE_SPEECH_REGION: undefined,
+      },
+      mockFetch,
+      () => ttsHandler(req, res)
+    );
+    const { statusCode, jsonBody } = getResult();
+    assert.equal(statusCode, 200);
+    assert.equal(jsonBody.ok, true);
+    assert.equal(jsonBody.stage, 'interactions_tier3_backup');
+    assert.equal(jsonBody.provider, 'gemini:gemini-3.8-flash-lite-tts:backup');
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2].key, 'AIzaSyBackupKeyForTtsTest6543210');
+    assert.equal(calls[2].body.model, 'gemini-3.8-flash-lite-tts');
+  }
+
+  // Case 3: Tiers 1–3 all hit 429 -> Tier 4 (Azure AI Speech F0 REST) rescues with Bangla neural MP3
+  {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, headers: opts.headers, body: opts.body });
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return { ok: false, status: 429, json: async () => ({}) };
+      }
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => fakeMp3.buffer.slice(fakeMp3.byteOffset, fakeMp3.byteOffset + fakeMp3.byteLength),
+      };
+    };
+
+    const { req, res, getResult } = createMockReqRes(
+      { text: 'আজকে <২> গ্লাস & পানি লগ হয়েছে।', language: 'bn-BD', voice: 'Puck' },
+      '10.1.0.3'
+    );
+    await withMockedTtsEnv(
+      {
+        GEMINI_API_KEY: 'AIzaSyPrimaryKeyForTtsTest123456',
+        GEMINI_API_KEY_BACKUP: 'AIzaSyBackupKeyForTtsTest6543210',
+        AZURE_SPEECH_KEY: 'azure-secret-key-for-test-9999',
+        AZURE_SPEECH_REGION: 'southeastasia',
+      },
+      mockFetch,
+      () => ttsHandler(req, res)
+    );
+    const { statusCode, jsonBody } = getResult();
+    assert.equal(statusCode, 200);
+    assert.equal(jsonBody.ok, true);
+    assert.equal(jsonBody.stage, 'azure_tier4');
+    assert.equal(jsonBody.provider, 'azure:speech-f0');
+    assert.equal(jsonBody.mimeType, 'audio/mpeg');
+    assert.equal(jsonBody.voice, 'bn-BD-PradeepNeural');
+    assert.equal(calls.length, 4);
+    assert.equal(calls[3].url, 'https://southeastasia.tts.speech.microsoft.com/cognitiveservices/v1');
+    assert.equal(calls[3].headers['Ocp-Apim-Subscription-Key'], 'azure-secret-key-for-test-9999');
+    assert.equal(calls[3].headers['X-Microsoft-OutputFormat'], 'audio-24khz-48kbitrate-mono-mp3');
+    assert.equal(calls[3].headers['User-Agent'], 'NutriSenseVoice');
+    assert.match(calls[3].body, /&lt;২&gt; গ্লাস &amp; পানি/);
+  }
+
+  // Case 4: Non-429 schema errors on Tiers 1 & 2 still invoke generateContent PCM->WAV rescue
+  {
+    const calls = [];
+    const rawPcmBase64 = Buffer.alloc(64, 0x15).toString('base64');
+    const mockFetch = async (url) => {
+      calls.push(url);
+      if (url.includes(':generateContent')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                content: {
+                  parts: [{ inlineData: { data: rawPcmBase64, mimeType: 'audio/L16;codec=pcm;rate=24000' } }],
+                },
+              },
+            ],
+          }),
+        };
+      }
+      return { ok: false, status: 400, json: async () => ({}) };
+    };
+
+    const { req, res, getResult } = createMockReqRes(
+      { text: 'Logged 2 glasses of water.', language: 'en-US', voice: 'Kore' },
+      '10.1.0.4'
+    );
+    await withMockedTtsEnv(
+      {
+        GEMINI_API_KEY: 'AIzaSyPrimaryKeyForTtsTest123456',
+        GEMINI_API_KEY_BACKUP: undefined,
+        AZURE_SPEECH_KEY: undefined,
+        AZURE_SPEECH_REGION: undefined,
+      },
+      mockFetch,
+      () => ttsHandler(req, res)
+    );
+    const { statusCode, jsonBody } = getResult();
+    assert.equal(statusCode, 200);
+    assert.equal(jsonBody.ok, true);
+    assert.equal(jsonBody.stage, 'generateContent');
+    assert.equal(hasRiffWavHeader(jsonBody.audioBase64), true);
+    assert.equal(calls.length, 3);
+  }
+
+  // Case 5: All tiers fail (and optional keys unset) -> Tier 5 HTTP 200 browser fallback, zero leaks
+  {
+    const mockFetch = async () => ({ ok: false, status: 429, json: async () => ({}) });
+    const { req, res, getResult } = createMockReqRes(
+      { text: 'আজকের ক্যালরি কত?', language: 'bn-BD', voice: 'Kore' },
+      '10.1.0.5'
+    );
+    await withMockedTtsEnv(
+      {
+        GEMINI_API_KEY: 'AIzaSyPrimaryKeyForTtsTest123456',
+        GEMINI_API_KEY_BACKUP: undefined,
+        AZURE_SPEECH_KEY: undefined,
+        AZURE_SPEECH_REGION: undefined,
+      },
+      mockFetch,
+      () => ttsHandler(req, res)
+    );
+    const { statusCode, jsonBody } = getResult();
+    assert.equal(statusCode, 200);
+    assert.equal(jsonBody.ok, false);
+    assert.equal(jsonBody.fallback, 'browser');
+    assert.equal(jsonBody.reason, 'http_429');
+    assert.equal(jsonBody.upstreamStatus, 429);
+    assert.doesNotMatch(JSON.stringify(jsonBody), /AIzaSy/);
+  }
+});
+

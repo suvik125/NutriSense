@@ -1,18 +1,28 @@
 // api/tts.js
-// Hardened $0 Serverless Text-to-Speech endpoint for NutriSense Voice Agent.
-// Primary: Direct REST call to Gemini v1beta /interactions with gemini-3.8-flash-lite-tts
-// Zero stacked SDK retries, explicit 10s AbortController timeout, immediate abort on client disconnect,
-// RIFF WAV verification, and rich secret-free diagnostics on HTTP 200 browser fallback.
+// Hardened $0 Multi-Tier Serverless Text-to-Speech endpoint for NutriSense Voice Agent.
+// Sequential failover waterfall within a strict 11.5s total budget, respecting client-disconnect abort
+// and full secret redaction:
+//   Tier 1: Gemini v1beta /interactions (gemini-3.8-flash-lite-tts, GEMINI_API_KEY, 8.5s cap)
+//   Tier 2: Gemini v1beta /interactions (gemini-3.8-flash-tts, separate free-tier quota, same key)
+//           + non-429 generateContent PCM->RIFF/WAVE rescue when time remains
+//   Tier 3: Optional backup project key (GEMINI_API_KEY_BACKUP -> gemini-3.8-flash-lite-tts)
+//   Tier 4: Optional official Azure AI Speech F0 REST API (500k chars/mo $0 Bangla/English Neural)
+//   Tier 5: Fail-safe HTTP 200 browser fallback diagnostics (secrets redacted)
 
-const GEMINI_TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+const GEMINI_PRIMARY_MODEL = 'gemini-3.8-flash-lite-tts';
+const GEMINI_SECONDARY_MODEL = 'gemini-3.8-flash-tts';
 const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
-const GEMINI_GENERATE_CONTENT_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_TTS_MODEL}:generateContent`;
+const GEMINI_GENERATE_CONTENT_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_PRIMARY_MODEL}:generateContent`;
 
 const MAX_TTS_CHARS = 500;
-const UPSTREAM_TIMEOUT_MS = 10000;
+const TOTAL_BUDGET_MS = 11500;
+const TIER1_TIMEOUT_MS = 8500;
+const TIER2_FAST_ERROR_MAX_ELAPSED_MS = 6000;
 const SECONDARY_FALLBACK_MAX_ELAPSED_MS = 7500;
+const MIN_TIER_BUDGET_MS = 1500;
 
 const ALLOWED_VOICES = new Set(['Kore', 'Puck', 'Zephyr', 'Charon', 'Fenrir']);
+const MALE_VOICES = new Set(['Puck', 'Charon', 'Fenrir']);
 const ALLOWED_LANGUAGES = new Set(['bn-BD', 'en-US']);
 
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -51,16 +61,61 @@ function checkRateLimit(ip) {
   return { allowed: true };
 }
 
-function redactSecrets(text, secrets = []) {
+export function redactSecrets(text, secrets = []) {
   let out = String(text || '');
   for (const s of secrets) {
-    if (s && s.length > 6) {
+    if (typeof s === 'string' && s.length > 6) {
       out = out.split(s).join('[REDACTED]');
     }
   }
   return out
     .replace(/gsk_[A-Za-z0-9_-]{12,}/g, '[REDACTED_GROQ_KEY]')
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_GEMINI_KEY]');
+}
+
+export function escapeXml(text) {
+  return String(text || '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+export function isValidAzureRegion(region) {
+  return /^[a-z0-9-]{2,32}$/.test(String(region || '').trim().toLowerCase());
+}
+
+export function selectAzureVoice(text, language = 'en-US', voice = 'Kore') {
+  const isBangla =
+    /[\u0980-\u09FF]/.test(String(text || '')) ||
+    String(language || '')
+      .trim()
+      .toLowerCase()
+      .startsWith('bn');
+  const isMale = MALE_VOICES.has(String(voice || '').trim());
+
+  if (isBangla) {
+    return {
+      xmlLang: 'bn-BD',
+      voiceName: isMale ? 'bn-BD-PradeepNeural' : 'bn-BD-NabanitaNeural',
+    };
+  }
+  return {
+    xmlLang: 'en-US',
+    voiceName: isMale ? 'en-US-GuyNeural' : 'en-US-JennyNeural',
+  };
+}
+
+export function buildAzureSsml({ text, language, voice }) {
+  const { xmlLang, voiceName } = selectAzureVoice(text, language, voice);
+  const safeText = escapeXml(text);
+  return (
+    `<speak version='1.0' xml:lang='${xmlLang}'>` +
+    `<voice xml:lang='${xmlLang}' name='${voiceName}'>${safeText}</voice>` +
+    `</speak>`
+  );
 }
 
 export function hasRiffWavHeader(base64) {
@@ -221,6 +276,245 @@ function classifyHttpReason(status) {
   return `http_${status}`;
 }
 
+function createTierAbortController(clientSignal, timeoutMs) {
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onClientAbort = () => {
+    try {
+      controller.abort();
+    } catch {
+      // ignore
+    }
+  };
+
+  if (clientSignal?.aborted) {
+    controller.abort();
+  } else if (clientSignal) {
+    clientSignal.addEventListener('abort', onClientAbort, { once: true });
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    try {
+      controller.abort();
+    } catch {
+      // ignore
+    }
+  }, Math.max(100, timeoutMs));
+
+  return {
+    signal: controller.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (clientSignal) {
+        clientSignal.removeEventListener('abort', onClientAbort);
+      }
+    },
+  };
+}
+
+async function callGeminiInteractionsTts({
+  apiKey,
+  model,
+  text,
+  stylePrompt,
+  language,
+  voice,
+  clientSignal,
+  timeoutMs,
+}) {
+  const tierAbort = createTierAbortController(clientSignal, timeoutMs);
+  try {
+    const upstream = await fetch(GEMINI_INTERACTIONS_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+        'User-Agent': 'aistudio-build',
+      },
+      body: JSON.stringify({
+        model,
+        input: [
+          {
+            type: 'text',
+            text,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style: stylePrompt,
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language,
+              voice,
+            },
+          ],
+        },
+        store: false,
+      }),
+      signal: tierAbort.signal,
+    });
+
+    const status = upstream.status;
+    if (upstream.ok) {
+      const parsed = await upstream.json().catch(() => null);
+      const audio = extractAudioFromInteractions(parsed);
+      const wav = audio?.data ? ensureWavBase64(audio.data, audio.mimeType) : null;
+      if (wav?.data) {
+        return { ok: true, audioBase64: wav.data, mimeType: 'audio/wav', status };
+      }
+      return { ok: false, status, reason: 'empty_audio', timedOut: false };
+    }
+
+    return {
+      ok: false,
+      status,
+      reason: classifyHttpReason(status),
+      timedOut: false,
+    };
+  } catch (err) {
+    const timedOut = tierAbort.didTimeout();
+    if (clientSignal?.aborted && !timedOut) {
+      return { ok: false, aborted: true, status: null, reason: 'client_aborted', timedOut: false };
+    }
+    const isAbort = timedOut || err?.name === 'AbortError';
+    return {
+      ok: false,
+      status: null,
+      reason: isAbort ? 'timeout' : 'network_error',
+      timedOut: isAbort,
+    };
+  } finally {
+    tierAbort.cleanup();
+  }
+}
+
+async function callGeminiGenerateContentTts({ apiKey, text, voice, clientSignal, timeoutMs }) {
+  const tierAbort = createTierAbortController(clientSignal, timeoutMs);
+  try {
+    const upstream = await fetch(GEMINI_GENERATE_CONTENT_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+        'User-Agent': 'aistudio-build',
+      },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text }] }],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: voice,
+              },
+            },
+          },
+        },
+      }),
+      signal: tierAbort.signal,
+    });
+
+    const status = upstream.status;
+    if (upstream.ok) {
+      const parsed = await upstream.json().catch(() => null);
+      const audio = extractAudioFromGenerateContent(parsed);
+      const wav = audio?.data ? ensureWavBase64(audio.data, audio.mimeType) : null;
+      if (wav?.data) {
+        return { ok: true, audioBase64: wav.data, mimeType: 'audio/wav', status };
+      }
+      return { ok: false, status, reason: 'empty_audio', timedOut: false };
+    }
+
+    return {
+      ok: false,
+      status,
+      reason: classifyHttpReason(status),
+      timedOut: false,
+    };
+  } catch (err) {
+    const timedOut = tierAbort.didTimeout();
+    if (clientSignal?.aborted && !timedOut) {
+      return { ok: false, aborted: true, status: null, reason: 'client_aborted', timedOut: false };
+    }
+    const isAbort = timedOut || err?.name === 'AbortError';
+    return {
+      ok: false,
+      status: null,
+      reason: isAbort ? 'timeout' : 'network_error',
+      timedOut: isAbort,
+    };
+  } finally {
+    tierAbort.cleanup();
+  }
+}
+
+async function callAzureSpeechTts({ apiKey, region, text, language, voice, clientSignal, timeoutMs }) {
+  const tierAbort = createTierAbortController(clientSignal, timeoutMs);
+  const { xmlLang, voiceName } = selectAzureVoice(text, language, voice);
+  const ssml = buildAzureSsml({ text, language, voice });
+  const endpoint = `https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`;
+
+  try {
+    const upstream = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Ocp-Apim-Subscription-Key': apiKey,
+        'Content-Type': 'application/ssml+xml',
+        'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3',
+        'User-Agent': 'NutriSenseVoice',
+      },
+      body: ssml,
+      signal: tierAbort.signal,
+    });
+
+    const status = upstream.status;
+    if (upstream.ok) {
+      const arrayBuf = await upstream.arrayBuffer();
+      const buf = Buffer.from(arrayBuf);
+      if (buf.length >= 128) {
+        return {
+          ok: true,
+          audioBase64: buf.toString('base64'),
+          mimeType: 'audio/mpeg',
+          voiceName,
+          xmlLang,
+          status,
+        };
+      }
+      return { ok: false, status, reason: 'empty_audio', timedOut: false };
+    }
+
+    return {
+      ok: false,
+      status,
+      reason: classifyHttpReason(status),
+      timedOut: false,
+    };
+  } catch (err) {
+    const timedOut = tierAbort.didTimeout();
+    if (clientSignal?.aborted && !timedOut) {
+      return { ok: false, aborted: true, status: null, reason: 'client_aborted', timedOut: false };
+    }
+    const isAbort = timedOut || err?.name === 'AbortError';
+    return {
+      ok: false,
+      status: null,
+      reason: isAbort ? 'timeout' : 'network_error',
+      timedOut: isAbort,
+    };
+  } finally {
+    tierAbort.cleanup();
+  }
+}
+
 function sendFallback(res, { reason, stage, startedAt, textLen, upstreamStatus = null, secrets = [] }) {
   if (res.writableEnded) return;
   return res.status(200).json({
@@ -288,13 +582,21 @@ export default async function handler(req, res) {
       : 'en-US';
 
   const geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
-  if (!geminiKey) {
+  const geminiBackupKey = String(process.env.GEMINI_API_KEY_BACKUP || '').trim();
+  const azureKey = String(process.env.AZURE_SPEECH_KEY || '').trim();
+  const azureRegionRaw = String(process.env.AZURE_SPEECH_REGION || '').trim().toLowerCase();
+  const azureRegion = isValidAzureRegion(azureRegionRaw) ? azureRegionRaw : '';
+  const hasAzure = Boolean(azureKey && azureRegion);
+  const allSecrets = [geminiKey, geminiBackupKey, azureKey].filter(Boolean);
+
+  if (!geminiKey && !geminiBackupKey && !hasAzure) {
     return sendFallback(res, {
       reason: 'missing_key',
       stage: 'config',
       startedAt,
       textLen,
       upstreamStatus: null,
+      secrets: allSecrets,
     });
   }
 
@@ -303,192 +605,247 @@ export default async function handler(req, res) {
       ? 'Warm, clear, conversational Bangladeshi nutrition coach speaking naturally'
       : 'Warm, clear, conversational nutrition coach speaking naturally and concisely';
 
-  const controller = new AbortController();
-  let didTimeout = false;
+  const clientAbortController = new AbortController();
   let clientDisconnected = false;
-
-  const timeoutId = setTimeout(() => {
-    didTimeout = true;
-    controller.abort();
-  }, UPSTREAM_TIMEOUT_MS);
 
   const onClientClose = () => {
     if (!res.writableEnded) {
       clientDisconnected = true;
-      controller.abort();
+      try {
+        clientAbortController.abort();
+      } catch {
+        // ignore
+      }
     }
   };
   if (typeof res.on === 'function') {
     res.on('close', onClientClose);
   }
 
-  const restHeaders = {
-    'Content-Type': 'application/json',
-    'x-goog-api-key': geminiKey,
-    'User-Agent': 'aistudio-build',
-  };
+  const remainingBudgetMs = () => TOTAL_BUDGET_MS - (Date.now() - startedAt);
 
-  let stage = 'interactions';
-  let upstreamStatus = null;
+  let lastStage = 'interactions_tier1';
+  let lastReason = 'tts_unavailable';
+  let lastUpstreamStatus = null;
+  let sawQuota429 = false;
+  let tier1Status = null;
+  let tier1Elapsed = 0;
 
   try {
-    // Primary: Gemini v1beta Interactions API (official documented TTS path for gemini-3.8-flash-lite-tts)
-    const primaryRes = await fetch(GEMINI_INTERACTIONS_URL, {
-      method: 'POST',
-      headers: restHeaders,
-      body: JSON.stringify({
-        model: GEMINI_TTS_MODEL,
-        input: [
-          {
-            type: 'text',
-            text,
-            annotations: [
-              {
-                type: 'speech_metadata',
-                style: stylePrompt,
-              },
-            ],
-          },
-        ],
-        response_format: { type: 'audio' },
-        generation_config: {
-          speech_config: [
-            {
-              language,
-              voice,
-            },
-          ],
-        },
-        store: false,
-      }),
-      signal: controller.signal,
-    });
+    // Tier 1 (Primary): gemini-3.8-flash-lite-tts via v1beta/interactions (8.5s timeout cap)
+    if (geminiKey) {
+      lastStage = 'interactions_tier1';
+      const tier1 = await callGeminiInteractionsTts({
+        apiKey: geminiKey,
+        model: GEMINI_PRIMARY_MODEL,
+        text,
+        stylePrompt,
+        language,
+        voice,
+        clientSignal: clientAbortController.signal,
+        timeoutMs: Math.min(TIER1_TIMEOUT_MS, remainingBudgetMs()),
+      });
 
-    upstreamStatus = primaryRes.status;
+      if (clientDisconnected || res.writableEnded || tier1.aborted) return;
 
-    if (primaryRes.ok) {
-      const parsed = await primaryRes.json().catch(() => null);
-      const audio = extractAudioFromInteractions(parsed);
-      const wav = audio?.data ? ensureWavBase64(audio.data, audio.mimeType) : null;
-      if (wav?.data) {
-        if (clientDisconnected || res.writableEnded) return;
+      if (tier1.ok) {
         return res.status(200).json({
           ok: true,
-          audioBase64: wav.data,
+          audioBase64: tier1.audioBase64,
           mimeType: 'audio/wav',
-          provider: `gemini:${GEMINI_TTS_MODEL}`,
-          stage: 'interactions',
+          provider: `gemini:${GEMINI_PRIMARY_MODEL}`,
+          stage: 'interactions_tier1',
           voice,
           language,
           durationMs: Date.now() - startedAt,
         });
       }
 
-      // Primary succeeded HTTP 200 but returned empty or invalid audio
-      return sendFallback(res, {
-        reason: 'empty_audio',
-        stage: 'interactions_decode',
-        startedAt,
-        textLen,
-        upstreamStatus,
-        secrets: [geminiKey],
-      });
+      tier1Status = tier1.status;
+      tier1Elapsed = Date.now() - startedAt;
+      lastReason = tier1.reason;
+      lastUpstreamStatus = tier1.status;
+      if (tier1.status === 429) {
+        sawQuota429 = true;
+      }
+
+      // Tier 2 (Separate Per-Model Free Quota — Same Key): gemini-3.8-flash-tts
+      const isAuthFailure = tier1Status === 401 || tier1Status === 403;
+      const shouldTryTier2 =
+        !isAuthFailure &&
+        remainingBudgetMs() >= MIN_TIER_BUDGET_MS &&
+        (tier1Status === 429 || tier1Elapsed < TIER2_FAST_ERROR_MAX_ELAPSED_MS);
+
+      if (shouldTryTier2) {
+        lastStage = 'interactions_tier2';
+        const tier2 = await callGeminiInteractionsTts({
+          apiKey: geminiKey,
+          model: GEMINI_SECONDARY_MODEL,
+          text,
+          stylePrompt,
+          language,
+          voice,
+          clientSignal: clientAbortController.signal,
+          timeoutMs: Math.min(6000, remainingBudgetMs()),
+        });
+
+        if (clientDisconnected || res.writableEnded || tier2.aborted) return;
+
+        if (tier2.ok) {
+          return res.status(200).json({
+            ok: true,
+            audioBase64: tier2.audioBase64,
+            mimeType: 'audio/wav',
+            provider: `gemini:${GEMINI_SECONDARY_MODEL}`,
+            stage: 'interactions_tier2',
+            voice,
+            language,
+            durationMs: Date.now() - startedAt,
+          });
+        }
+
+        lastReason = tier2.reason;
+        lastUpstreamStatus = tier2.status;
+        if (tier2.status === 429) {
+          sawQuota429 = true;
+        }
+      }
+
+      // Non-429 schema/format fallback: v1beta generateContent with PCM->RIFF/WAVE wrapping
+      const elapsedAfterGeminiInteractions = Date.now() - startedAt;
+      const shouldTryGenerateContent =
+        !sawQuota429 &&
+        !isAuthFailure &&
+        remainingBudgetMs() >= MIN_TIER_BUDGET_MS &&
+        elapsedAfterGeminiInteractions < SECONDARY_FALLBACK_MAX_ELAPSED_MS;
+
+      if (shouldTryGenerateContent) {
+        lastStage = 'generateContent';
+        const gcRes = await callGeminiGenerateContentTts({
+          apiKey: geminiKey,
+          text,
+          voice,
+          clientSignal: clientAbortController.signal,
+          timeoutMs: remainingBudgetMs(),
+        });
+
+        if (clientDisconnected || res.writableEnded || gcRes.aborted) return;
+
+        if (gcRes.ok) {
+          return res.status(200).json({
+            ok: true,
+            audioBase64: gcRes.audioBase64,
+            mimeType: 'audio/wav',
+            provider: `gemini:${GEMINI_PRIMARY_MODEL}`,
+            stage: 'generateContent',
+            voice,
+            language,
+            durationMs: Date.now() - startedAt,
+          });
+        }
+
+        lastReason = gcRes.reason;
+        lastUpstreamStatus = gcRes.status;
+        if (gcRes.status === 429) {
+          sawQuota429 = true;
+        }
+      }
     }
 
-    // Do not waste budget on a second call if quota/auth failed or elapsed >= 8000ms
-    const elapsedAfterPrimary = Date.now() - startedAt;
-    const isTerminalStatus =
-      upstreamStatus === 401 || upstreamStatus === 403 || upstreamStatus === 429;
+    // Tier 3 (Optional Backup Project Key): retry gemini-3.8-flash-lite-tts once on 429 (or if primary key unset)
+    const shouldTryTier3Backup =
+      Boolean(geminiBackupKey) &&
+      geminiBackupKey !== geminiKey &&
+      (sawQuota429 || !geminiKey) &&
+      !clientDisconnected &&
+      remainingBudgetMs() >= MIN_TIER_BUDGET_MS;
 
-    if (
-      isTerminalStatus ||
-      didTimeout ||
-      clientDisconnected ||
-      elapsedAfterPrimary >= SECONDARY_FALLBACK_MAX_ELAPSED_MS
-    ) {
-      return sendFallback(res, {
-        reason: didTimeout ? 'timeout_10s' : classifyHttpReason(upstreamStatus),
-        stage: 'interactions',
-        startedAt,
-        textLen,
-        upstreamStatus,
+    if (shouldTryTier3Backup) {
+      lastStage = 'interactions_tier3_backup';
+      const tier3 = await callGeminiInteractionsTts({
+        apiKey: geminiBackupKey,
+        model: GEMINI_PRIMARY_MODEL,
+        text,
+        stylePrompt,
+        language,
+        voice,
+        clientSignal: clientAbortController.signal,
+        timeoutMs: Math.min(6000, remainingBudgetMs()),
       });
-    }
 
-    // Fast secondary fallback: v1beta generateContent (only if primary failed quickly with non-auth/non-429 error)
-    stage = 'generateContent';
-    const secondaryRes = await fetch(GEMINI_GENERATE_CONTENT_URL, {
-      method: 'POST',
-      headers: restHeaders,
-      body: JSON.stringify({
-        contents: [{ parts: [{ text }] }],
-        generationConfig: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName: voice,
-              },
-            },
-          },
-        },
-      }),
-      signal: controller.signal,
-    });
+      if (clientDisconnected || res.writableEnded || tier3.aborted) return;
 
-    upstreamStatus = secondaryRes.status;
-
-    if (secondaryRes.ok) {
-      const parsed = await secondaryRes.json().catch(() => null);
-      const audio = extractAudioFromGenerateContent(parsed);
-      const wav = audio?.data ? ensureWavBase64(audio.data, audio.mimeType) : null;
-      if (wav?.data) {
-        if (clientDisconnected || res.writableEnded) return;
+      if (tier3.ok) {
         return res.status(200).json({
           ok: true,
-          audioBase64: wav.data,
+          audioBase64: tier3.audioBase64,
           mimeType: 'audio/wav',
-          provider: `gemini:${GEMINI_TTS_MODEL}`,
-          stage: 'generateContent',
+          provider: `gemini:${GEMINI_PRIMARY_MODEL}:backup`,
+          stage: 'interactions_tier3_backup',
           voice,
           language,
           durationMs: Date.now() - startedAt,
         });
       }
 
-      return sendFallback(res, {
-        reason: 'empty_audio',
-        stage: 'generateContent_decode',
-        startedAt,
-        textLen,
-        upstreamStatus,
-        secrets: [geminiKey],
-      });
+      lastReason = tier3.reason;
+      lastUpstreamStatus = tier3.status;
     }
 
+    // Tier 4 (Optional Official Azure AI Speech Free Tier F0 — 500k Chars/Month $0 Bangla/English Neural)
+    if (hasAzure && !clientDisconnected && remainingBudgetMs() >= MIN_TIER_BUDGET_MS) {
+      lastStage = 'azure_tier4';
+      const tier4 = await callAzureSpeechTts({
+        apiKey: azureKey,
+        region: azureRegion,
+        text,
+        language,
+        voice,
+        clientSignal: clientAbortController.signal,
+        timeoutMs: remainingBudgetMs(),
+      });
+
+      if (clientDisconnected || res.writableEnded || tier4.aborted) return;
+
+      if (tier4.ok) {
+        return res.status(200).json({
+          ok: true,
+          audioBase64: tier4.audioBase64,
+          mimeType: tier4.mimeType,
+          provider: 'azure:speech-f0',
+          stage: 'azure_tier4',
+          voice: tier4.voiceName,
+          language: tier4.xmlLang,
+          durationMs: Date.now() - startedAt,
+        });
+      }
+
+      lastReason = tier4.reason;
+      lastUpstreamStatus = tier4.status;
+    }
+
+    // Tier 5 (Final Graceful Browser Fallback)
     return sendFallback(res, {
-      reason: classifyHttpReason(upstreamStatus),
-      stage,
+      reason: lastReason,
+      stage: lastStage,
       startedAt,
       textLen,
-      upstreamStatus,
-      secrets: [geminiKey],
+      upstreamStatus: lastUpstreamStatus,
+      secrets: allSecrets,
     });
   } catch (err) {
     if (clientDisconnected || res.writableEnded) {
       return;
     }
-    const isAbort = didTimeout || err?.name === 'AbortError';
     return sendFallback(res, {
-      reason: isAbort ? 'timeout_10s' : 'network_error',
-      stage,
+      reason: err?.name === 'AbortError' ? 'timeout' : 'network_error',
+      stage: lastStage,
       startedAt,
       textLen,
-      upstreamStatus,
-      secrets: [geminiKey],
+      upstreamStatus: lastUpstreamStatus,
+      secrets: allSecrets,
     });
   } finally {
-    clearTimeout(timeoutId);
     if (typeof res.off === 'function') {
       res.off('close', onClientClose);
     } else if (typeof res.removeListener === 'function') {
