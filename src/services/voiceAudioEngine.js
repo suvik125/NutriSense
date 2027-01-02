@@ -18,6 +18,7 @@ const SILENT_WAV_DATA_URI =
   'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
 const TTS_CACHE_MAX_ENTRIES = 16;
 const TTS_ABORT_COOLDOWN_MS = 2500;
+const TTS_CLIENT_TIMEOUT_MS = 15000;
 const VOICES_WAIT_TIMEOUT_MS = 1200;
 const NO_BANGLA_VOICE_HINT = 'No Bangla voice on this device — retrying Neural next turn';
 
@@ -702,6 +703,16 @@ async function fetchNeuralTtsSingle({ text, language, voice, signal, turnId }) {
 
   const ttsController = new AbortController();
   activeTtsFetchController = ttsController;
+  let didClientTimeout = false;
+
+  const clientTimeoutId = setTimeout(() => {
+    didClientTimeout = true;
+    try {
+      ttsController.abort();
+    } catch {
+      // ignore
+    }
+  }, TTS_CLIENT_TIMEOUT_MS);
 
   const onParentAbort = () => {
     if (activeTtsFetchController === ttsController) {
@@ -746,12 +757,17 @@ async function fetchNeuralTtsSingle({ text, language, voice, signal, turnId }) {
       upstreamStatus: data?.upstreamStatus,
     };
   } catch (err) {
+    if (didClientTimeout && !signal?.aborted && turnId === activeTurnId) {
+      lastTtsAbortedAt = Date.now();
+      return { ok: false, fallback: 'browser', reason: 'timeout' };
+    }
     if (err?.name === 'AbortError' || ttsController.signal.aborted || signal?.aborted) {
       lastTtsAbortedAt = Date.now();
       return { ok: false, aborted: true };
     }
     return { ok: false, fallback: 'browser', reason: 'network_error' };
   } finally {
+    clearTimeout(clientTimeoutId);
     if (activeTtsFetchController === ttsController) {
       activeTtsFetchController = null;
     }

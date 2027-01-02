@@ -737,14 +737,15 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
 
   const buildFallbackHint = (reason, upstreamReason = '') => {
     const primary = String(upstreamReason || reason || '').trim();
+    const isTimeout = primary === 'timeout' || primary === 'timeout_10s';
     if (reason === 'no_bangla_browser_voice') {
       if (primary === 'autoplay_blocked') {
         return 'Tap orb to allow audio playback';
       }
       if (primary === 'http_429') {
-        return 'Gemini quota reached & no Bangla voice on this device — tap orb when ready';
+        return 'Neural voice quota reached & no Bangla voice on this device — tap orb when ready';
       }
-      if (primary === 'timeout_10s') {
+      if (isTimeout) {
         return 'Neural voice timed out & no Bangla voice on this device — tap orb when ready';
       }
       return 'No Bangla voice on this device — retrying Neural next turn · tap orb to continue';
@@ -753,9 +754,9 @@ async function runVoiceTurnWithTranscript(transcript, turnId) {
       return 'Tap orb to allow audio playback';
     }
     if (primary === 'http_429') {
-      return 'Gemini quota reached — using browser voice this turn';
+      return 'Neural voice quota reached — using browser voice this turn';
     }
-    if (primary === 'timeout_10s') {
+    if (isTimeout) {
       return 'Neural timed out — using browser voice this turn';
     }
     return '';

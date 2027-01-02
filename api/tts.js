@@ -15,8 +15,10 @@ const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1bet
 const GEMINI_GENERATE_CONTENT_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_PRIMARY_MODEL}:generateContent`;
 
 const MAX_TTS_CHARS = 500;
-const TOTAL_BUDGET_MS = 11500;
+const TOTAL_BUDGET_MS = 12000;
 const TIER1_TIMEOUT_MS = 8500;
+const TIER1_TIMEOUT_WITH_AZURE_MS = 6500;
+const AZURE_RESERVED_MS = 3500;
 const TIER2_FAST_ERROR_MAX_ELAPSED_MS = 6000;
 const SECONDARY_FALLBACK_MAX_ELAPSED_MS = 7500;
 const MIN_TIER_BUDGET_MS = 1500;
@@ -26,8 +28,15 @@ const MALE_VOICES = new Set(['Puck', 'Charon', 'Fenrir']);
 const ALLOWED_LANGUAGES = new Set(['bn-BD', 'en-US']);
 
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const RATE_LIMIT_MAX_REQ = 25;
+const RATE_LIMIT_MAX_REQ = 20;
 const ipRateBuckets = new Map();
+
+export function cleanEnv(val) {
+  return String(val || '')
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim();
+}
 
 function getClientIp(req) {
   const fwd = req.headers?.['x-forwarded-for'];
@@ -70,7 +79,8 @@ export function redactSecrets(text, secrets = []) {
   }
   return out
     .replace(/gsk_[A-Za-z0-9_-]{12,}/g, '[REDACTED_GROQ_KEY]')
-    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_GEMINI_KEY]');
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_GEMINI_KEY]')
+    .replace(/(Ocp-Apim-Subscription-Key\s*[:=]\s*)([^\s,;'"`]+)/gi, '$1[REDACTED_AZURE_KEY]');
 }
 
 export function escapeXml(text) {
@@ -112,10 +122,17 @@ export function buildAzureSsml({ text, language, voice }) {
   const { xmlLang, voiceName } = selectAzureVoice(text, language, voice);
   const safeText = escapeXml(text);
   return (
-    `<speak version='1.0' xml:lang='${xmlLang}'>` +
+    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${xmlLang}'>` +
     `<voice xml:lang='${xmlLang}' name='${voiceName}'>${safeText}</voice>` +
     `</speak>`
   );
+}
+
+export function hasValidMp3Header(buf) {
+  if (!buf || typeof buf.length !== 'number' || buf.length < 128) return false;
+  const isId3 = buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33; // 'ID3'
+  const isMpegFrameSync = buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0;
+  return isId3 || isMpegFrameSync;
 }
 
 export function hasRiffWavHeader(base64) {
@@ -477,9 +494,15 @@ async function callAzureSpeechTts({ apiKey, region, text, language, voice, clien
 
     const status = upstream.status;
     if (upstream.ok) {
+      const contentType = String(upstream.headers?.get?.('content-type') || '')
+        .trim()
+        .toLowerCase();
+      if (!contentType.startsWith('audio/')) {
+        return { ok: false, status, reason: 'invalid_content_type', timedOut: false };
+      }
       const arrayBuf = await upstream.arrayBuffer();
       const buf = Buffer.from(arrayBuf);
-      if (buf.length >= 128) {
+      if (hasValidMp3Header(buf)) {
         return {
           ok: true,
           audioBase64: buf.toString('base64'),
@@ -489,7 +512,7 @@ async function callAzureSpeechTts({ apiKey, region, text, language, voice, clien
           status,
         };
       }
-      return { ok: false, status, reason: 'empty_audio', timedOut: false };
+      return { ok: false, status, reason: 'invalid_audio', timedOut: false };
     }
 
     return {
@@ -581,12 +604,13 @@ export default async function handler(req, res) {
       ? 'bn-BD'
       : 'en-US';
 
-  const geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
-  const geminiBackupKey = String(process.env.GEMINI_API_KEY_BACKUP || '').trim();
-  const azureKey = String(process.env.AZURE_SPEECH_KEY || '').trim();
-  const azureRegionRaw = String(process.env.AZURE_SPEECH_REGION || '').trim().toLowerCase();
+  const geminiKey = cleanEnv(process.env.GEMINI_API_KEY);
+  const geminiBackupKey = cleanEnv(process.env.GEMINI_API_KEY_BACKUP);
+  const azureKey = cleanEnv(process.env.AZURE_SPEECH_KEY);
+  const azureRegionRaw = cleanEnv(process.env.AZURE_SPEECH_REGION).toLowerCase();
   const azureRegion = isValidAzureRegion(azureRegionRaw) ? azureRegionRaw : '';
   const hasAzure = Boolean(azureKey && azureRegion);
+  const preferAzure = hasAzure && cleanEnv(process.env.TTS_PREFER_AZURE) === '1';
   const allSecrets = [geminiKey, geminiBackupKey, azureKey].filter(Boolean);
 
   if (!geminiKey && !geminiBackupKey && !hasAzure) {
@@ -623,8 +647,10 @@ export default async function handler(req, res) {
   }
 
   const remainingBudgetMs = () => TOTAL_BUDGET_MS - (Date.now() - startedAt);
+  const geminiBudgetRemainingMs = () =>
+    Math.max(0, remainingBudgetMs() - (hasAzure ? AZURE_RESERVED_MS : 0));
 
-  let lastStage = 'interactions_tier1';
+  let lastStage = preferAzure ? 'azure_tier4' : 'interactions_tier1';
   let lastReason = 'tts_unavailable';
   let lastUpstreamStatus = null;
   let sawQuota429 = false;
@@ -632,9 +658,14 @@ export default async function handler(req, res) {
   let tier1Elapsed = 0;
 
   try {
-    // Tier 1 (Primary): gemini-3.8-flash-lite-tts via v1beta/interactions (8.5s timeout cap)
-    if (geminiKey) {
+    // Tier 1 (Primary): gemini-3.8-flash-lite-tts via v1beta/interactions
+    // (skipped when server-only TTS_PREFER_AZURE=1 is active for Preview/local Azure verification)
+    if (!preferAzure && geminiKey && geminiBudgetRemainingMs() >= MIN_TIER_BUDGET_MS) {
       lastStage = 'interactions_tier1';
+      const tier1Timeout = Math.min(
+        hasAzure ? TIER1_TIMEOUT_WITH_AZURE_MS : TIER1_TIMEOUT_MS,
+        geminiBudgetRemainingMs()
+      );
       const tier1 = await callGeminiInteractionsTts({
         apiKey: geminiKey,
         model: GEMINI_PRIMARY_MODEL,
@@ -643,7 +674,7 @@ export default async function handler(req, res) {
         language,
         voice,
         clientSignal: clientAbortController.signal,
-        timeoutMs: Math.min(TIER1_TIMEOUT_MS, remainingBudgetMs()),
+        timeoutMs: tier1Timeout,
       });
 
       if (clientDisconnected || res.writableEnded || tier1.aborted) return;
@@ -673,7 +704,8 @@ export default async function handler(req, res) {
       const isAuthFailure = tier1Status === 401 || tier1Status === 403;
       const shouldTryTier2 =
         !isAuthFailure &&
-        remainingBudgetMs() >= MIN_TIER_BUDGET_MS &&
+        !tier1.timedOut &&
+        geminiBudgetRemainingMs() >= MIN_TIER_BUDGET_MS &&
         (tier1Status === 429 || tier1Elapsed < TIER2_FAST_ERROR_MAX_ELAPSED_MS);
 
       if (shouldTryTier2) {
@@ -686,7 +718,7 @@ export default async function handler(req, res) {
           language,
           voice,
           clientSignal: clientAbortController.signal,
-          timeoutMs: Math.min(6000, remainingBudgetMs()),
+          timeoutMs: Math.min(6000, geminiBudgetRemainingMs()),
         });
 
         if (clientDisconnected || res.writableEnded || tier2.aborted) return;
@@ -716,7 +748,8 @@ export default async function handler(req, res) {
       const shouldTryGenerateContent =
         !sawQuota429 &&
         !isAuthFailure &&
-        remainingBudgetMs() >= MIN_TIER_BUDGET_MS &&
+        !tier1.timedOut &&
+        geminiBudgetRemainingMs() >= MIN_TIER_BUDGET_MS &&
         elapsedAfterGeminiInteractions < SECONDARY_FALLBACK_MAX_ELAPSED_MS;
 
       if (shouldTryGenerateContent) {
@@ -726,7 +759,7 @@ export default async function handler(req, res) {
           text,
           voice,
           clientSignal: clientAbortController.signal,
-          timeoutMs: remainingBudgetMs(),
+          timeoutMs: geminiBudgetRemainingMs(),
         });
 
         if (clientDisconnected || res.writableEnded || gcRes.aborted) return;
@@ -754,11 +787,12 @@ export default async function handler(req, res) {
 
     // Tier 3 (Optional Backup Project Key): retry gemini-3.8-flash-lite-tts once on 429 (or if primary key unset)
     const shouldTryTier3Backup =
+      !preferAzure &&
       Boolean(geminiBackupKey) &&
       geminiBackupKey !== geminiKey &&
       (sawQuota429 || !geminiKey) &&
       !clientDisconnected &&
-      remainingBudgetMs() >= MIN_TIER_BUDGET_MS;
+      geminiBudgetRemainingMs() >= MIN_TIER_BUDGET_MS;
 
     if (shouldTryTier3Backup) {
       lastStage = 'interactions_tier3_backup';
@@ -770,7 +804,7 @@ export default async function handler(req, res) {
         language,
         voice,
         clientSignal: clientAbortController.signal,
-        timeoutMs: Math.min(6000, remainingBudgetMs()),
+        timeoutMs: Math.min(6000, geminiBudgetRemainingMs()),
       });
 
       if (clientDisconnected || res.writableEnded || tier3.aborted) return;
